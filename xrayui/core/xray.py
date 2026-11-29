@@ -101,6 +101,7 @@ class XrayProcess:
                 env=env,
                 creationflags=proc.CREATE_NO_WINDOW,
                 startupinfo=proc._startupinfo(),
+                **proc.xray_launch_kwargs(),
             )
         except OSError as exc:
             # Leave a readable reason in the log so failure doesn't show "no log output".
