@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.15.0
+
+### Added
+- **macOS: route system services through the tunnel** (Security > Advanced, off by default). Some macOS services (Siri and Apple Intelligence, iCloud, Apple search) open connections bound directly to Wi-Fi, so they skip the tunnel's routes and reach Apple from your real IP; Apple then refuses them with "network issue". With the switch on, a pf rule in sushTun's own anchor sends that traffic into the tunnel too. Xray itself runs with a dedicated group id that the rule skips, so its direct traffic is not caught again: Iranian sites, the LAN, DHCP and the proxy server still go direct exactly as before. The rule is removed on disconnect and after a crash.
+
+### Notes
+- Checked by hand on one Mac before writing the feature: a pf `route-to` rule moved a root process's traffic into the tunnel (exit US) while the same process with Xray's group id was left alone (exit IR). Not yet verified: the released app end to end with the switch on, IPv6 (the rule is IPv4 only), and the tun2socks fallback.
+
+<!-- fa -->
+
+### چی اضافه شده
+- **مک: رد کردن سرویس‌های سیستم از تونل** (Security > Advanced، پیش‌فرض خاموش). بعضی سرویس‌های مک (Siri و Apple Intelligence، iCloud، سرچ اپل) کانکشن‌شون رو مستقیم به Wi-Fi می‌چسبونن، برای همین از routeهای تونل رد نمی‌شن و با IP واقعیت به اپل وصل می‌شن؛ اپل هم ردشون می‌کنه و می‌گه «network issue». با روشن کردن این گزینه یه قانون pf تو anchor خود sushTun این ترافیک رو هم می‌فرسته تو تونل. خود Xray با یه group id جدا اجرا می‌شه که قانون ازش رد می‌شه، پس ترافیک direct خودش دوباره گیر نمی‌افته: سایت‌های ایرانی، LAN، DHCP و سرور پروکسی مثل قبل مستقیم می‌رن. قانون موقع Disconnect و بعد از کرش برداشته می‌شه.
+
+### نکته‌ها
+- قبل از نوشتن، روی یه مک دستی تست شد: قانون pf `route-to` ترافیک یه پروسه‌ی root رو برد تو تونل (خروجی US) و همون پروسه با group id ِ Xray دست‌نخورده موند (خروجی IR). هنوز تست نشده: خود نسخه‌ی منتشرشده به‌صورت end to end با گزینه‌ی روشن، IPv6 (قانون فقط IPv4 است) و حالت fallback با tun2socks.
+
 ## v0.14.6
 
 ### Fixed
