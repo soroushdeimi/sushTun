@@ -45,9 +45,14 @@ class FakePfctl:
         self.fail_nf = False
         self.fail_anchor_load = False
         self.fail_enable = False
+        self.ifconfig_output: str | None = "inet 169.254.10.2 --> 169.254.10.1 netmask 0xfffffffc\n"
 
     def run(self, args, **_k):
         self.calls.append(list(args))
+        if args and args[0] == "ifconfig":
+            if self.ifconfig_output is None:
+                return NS(returncode=1, stdout="", stderr="interface does not exist")
+            return NS(returncode=0, stdout=self.ifconfig_output, stderr="")
         rest = list(args[1:])
         if rest and rest[0] == "-a":
             if "-sr" in rest:
@@ -257,3 +262,85 @@ def test_is_active_requires_anchor_and_rules(fake):
     assert mac.is_active() is True
     mac.remove()
     assert mac.is_active() is False
+
+
+# -- capture rules -----------------------------------------------------------
+def test_build_capture_rules_exact_text():
+    text = mac.build_capture_rules("en0", "utun233", "169.254.10.1", ["1.2.3.4", "2001:db8::1"])
+    lines = text.splitlines()
+    assert lines[0] == (
+        "table <sushtun_direct> const { "
+        "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, "
+        "127.0.0.0/8, 224.0.0.0/4, 255.255.255.255, 1.2.3.4 }"
+    )
+    assert lines[1] == (
+        "pass out quick on en0 route-to (utun233 169.254.10.1) inet proto { tcp udp } "
+        "from any to ! <sushtun_direct> group != 33445 keep state"
+    )
+    assert len(lines) == 2
+
+
+def test_build_capture_rules_validation():
+    with pytest.raises(FirewallError) as exc_iface:
+        mac.build_capture_rules("en0; pass", "utun233", "169.254.10.1", [])
+    assert "en0; pass" in str(exc_iface.value)
+
+    with pytest.raises(FirewallError) as exc_tun:
+        mac.build_capture_rules("en0", "bad_tun!", "169.254.10.1", [])
+    assert "bad_tun!" in str(exc_tun.value)
+
+    with pytest.raises(FirewallError) as exc_peer:
+        mac.build_capture_rules("en0", "utun233", "1.2.3", [])
+    assert "1.2.3" in str(exc_peer.value)
+
+
+def test_tun_peer_parsing(fake):
+    fake.ifconfig_output = "inet 169.254.10.2 --> 169.254.10.1 netmask 0xfffffffc\n"
+    assert mac.tun_peer("utun233") == "169.254.10.1"
+
+    fake.ifconfig_output = "inet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255\n"
+    assert mac.tun_peer("utun233") is None
+
+    fake.ifconfig_output = None
+    assert mac.tun_peer("utun233") is None
+
+
+def test_install_capture_and_lockdown_order(fake):
+    mac.install("utun233", ["1.2.3.4"], allow_lan=True, lockdown=True, capture_iface="en0")
+    lines = fake.anchor_loaded.splitlines()
+    route_to_idx = next(i for i, line in enumerate(lines) if "route-to" in line)
+    block_idx = next(i for i, line in enumerate(lines) if "block out quick" in line)
+    assert route_to_idx < block_idx
+    state = mac.load_state()
+    assert state["lockdown"] is True
+    assert state["capture_iface"] == "en0"
+    assert mac.is_active() is True
+    assert mac.capture_active() is True
+
+
+def test_install_capture_only_no_block(fake):
+    mac.install("utun233", ["1.2.3.4"], allow_lan=True, lockdown=False, capture_iface="en0")
+    lines = fake.anchor_loaded.splitlines()
+    assert any("route-to" in line for line in lines)
+    assert not any("block out quick" in line for line in lines)
+    state = mac.load_state()
+    assert state["lockdown"] is False
+    assert state["capture_iface"] == "en0"
+    assert mac.is_active() is False
+    assert mac.capture_active() is True
+
+
+def test_install_lockdown_false_and_no_capture_raises(monkeypatch):
+    monkeypatch.setattr(mac, "supported", lambda: True)
+    with pytest.raises(FirewallError, match="nothing to install"):
+        mac.install("utun233", ["1.2.3.4"], allow_lan=True, lockdown=False, capture_iface=None)
+
+
+def test_install_capture_tun_peer_none_rolls_back(fake):
+    fake.ifconfig_output = "inet 192.168.1.5 netmask 0xffffff00\n"
+    with pytest.raises(FirewallError):
+        mac.install("utun233", ["1.2.3.4"], allow_lan=True, lockdown=True, capture_iface="en0")
+    assert 'anchor "sushtun"' not in fake.main
+    assert fake.anchor == ""
+    assert mac.load_state() is None
+

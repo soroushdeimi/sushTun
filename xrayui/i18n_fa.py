@@ -2085,6 +2085,7 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Check the tunnel exit": "بررسی خروجی تونل",
     "OS firewall lockdown": "قفل فایروالِ سیستم",
     "Allow the local network": "اجازه به شبکهٔ محلی",
+    "Route system services through the tunnel": "عبور سرویس‌های سیستم از تونل",
     "Password-free start": "شروع بدون گذرواژه",
     "Connect first to run the leak check.": "برای اجرای بررسی نشت اول وصل شو.",
     "Could not verify the tunnel exit.": "نمی‌توانم خروجی تونل را تأیید کنم.",
@@ -2123,6 +2124,10 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Lets traffic to your own LAN and link-local addresses through the lockdown, so printers and home devices keep working.":
         "ترافیک به شبکهٔ محلی و آدرس‌های link-local خودت را از قفل عبور می‌دهد تا پرینتر و دستگاه‌های خانه کار کنند.",
     "Keep it on unless you have a reason to block the LAN.": "مگر اینکه دلیلی برای مسدود کردن شبکهٔ محلی داشته باشی، روشن بگذار.",
+    "Some macOS services (Siri, iCloud, Apple search) connect over Wi-Fi directly and skip the tunnel, so they see your real location. This sends them through the tunnel too; Iranian sites still go direct. Takes effect on the next connect.":
+        "بعضی سرویس‌های macOS (Siri، iCloud، جست‌وجوی Apple) مستقیم از Wi-Fi وصل می‌شوند و از تونل رد نمی‌شوند، برای همین موقعیت واقعی‌ات را می‌بینند. این گزینه آن‌ها را هم از تونل رد می‌کند؛ سایت‌های ایرانی مثل قبل مستقیم می‌روند. از اتصال بعدی اعمال می‌شود.",
+    "Turn on if Siri or Apple Intelligence says there is a network issue.":
+        "اگر Siri یا Apple Intelligence گفت مشکل شبکه هست، روشنش کن.",
     "Installs a small background helper once (one password) so the app opens without asking again. Uninstall any time here.":
         "یک‌بار یک کمک‌کنندهٔ کوچک در پس‌زمینه نصب می‌کند (یک‌بار گذرواژه) تا برنامه دیگر بدون پرسیدن باز شود. هر وقت خواستی همین‌جا حذفش کن.",
     "Stop being asked for your password on every launch.": "دیگر هر بار که باز می‌کنی گذرواژه‌ات را نپرسند.",

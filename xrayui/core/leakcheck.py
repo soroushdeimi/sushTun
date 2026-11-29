@@ -197,6 +197,7 @@ def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
             stdout=log, stderr=subprocess.STDOUT, cwd=str(paths.base_dir()),
             env=env, creationflags=proc.CREATE_NO_WINDOW,
             startupinfo=proc._startupinfo(),
+            **proc.xray_launch_kwargs(),
         )
         try:
             if not _wait_port(port, time.monotonic() + timeout):

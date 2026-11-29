@@ -130,7 +130,51 @@ def test_firewall_round_trips_when_supported(qapp, defaults, monkeypatch):
     assert page.firewall_enabled.isChecked() is True
     assert page.firewall_allow_lan.isChecked() is False
     page.firewall_enabled.setChecked(False)
-    assert win.values()["firewall"] == {"enabled": False, "allow_lan": False}
+    assert win.values()["firewall"] == {
+        "enabled": False,
+        "allow_lan": False,
+        "capture_system": False,
+    }
+
+
+def test_firewall_capture_system_mac_round_trips(qapp, defaults, monkeypatch):
+    monkeypatch.setattr(sp.sys, "platform", "darwin")
+    monkeypatch.setattr(firewall_mod, "supported", lambda: True)
+    defaults["firewall"]["capture_system"] = True
+    win, page = _page(defaults)
+    assert page.firewall_capture is not None
+    assert page.firewall_capture.isChecked() is True
+    page.firewall_capture.setChecked(False)
+    assert page.collect()["firewall"]["capture_system"] is False
+    assert win.values()["firewall"]["capture_system"] is False
+    page.firewall_capture.setChecked(True)
+    assert page.collect()["firewall"]["capture_system"] is True
+    assert win.values()["firewall"]["capture_system"] is True
+
+
+def test_firewall_capture_system_preserved_on_linux(qapp, defaults, monkeypatch):
+    monkeypatch.setattr(sp.sys, "platform", "linux")
+    monkeypatch.setattr(firewall_mod, "supported", lambda: True)
+    defaults["firewall"]["capture_system"] = True
+    win, page = _page(defaults)
+    assert page.firewall_capture is None
+    assert page.collect()["firewall"]["capture_system"] is True
+    assert win.values()["firewall"]["capture_system"] is True
+
+
+def test_firewall_capture_system_fa_translations():
+    keys = [
+        "Route system services through the tunnel",
+        (
+            "Some macOS services (Siri, iCloud, Apple search) connect over Wi-Fi directly and "
+            "skip the tunnel, so they see your real location. This sends them through the tunnel too; "
+            "Iranian sites still go direct. Takes effect on the next connect."
+        ),
+        "Turn on if Siri or Apple Intelligence says there is a network issue.",
+    ]
+    for key in keys:
+        assert key in i18n_fa.TRANSLATIONS_FA
+        assert i18n_fa.TRANSLATIONS_FA[key].strip() != ""
 
 
 def test_firewall_group_hidden_when_unsupported(qapp, defaults, monkeypatch):
@@ -138,6 +182,7 @@ def test_firewall_group_hidden_when_unsupported(qapp, defaults, monkeypatch):
     win, page = _page(defaults)
     assert page.firewall_enabled is None
     assert page.firewall_allow_lan is None
+    assert page.firewall_capture is None
     assert page._firewall_section is None
     # And the key is not emitted at all on an unsupported platform.
     assert "firewall" not in win.values()
@@ -186,6 +231,8 @@ def test_every_control_has_help(qapp, defaults, monkeypatch):
                 page.strict_no_direct, page.strict_domains, page.leak_enabled,
                 page.leak_notify, page.btn_leak_now, page.firewall_enabled,
                 page.firewall_allow_lan, page._firewall_section.toggle]
+    if page.firewall_capture is not None:
+        controls.append(page.firewall_capture)
     missing = [type(w).__name__ for w in controls if not is_help(w.toolTip())]
     assert not missing, f"controls without help: {missing}"
 

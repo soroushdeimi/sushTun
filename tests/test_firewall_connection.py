@@ -178,3 +178,52 @@ def test_server_ips_include_dns_resolvers(rig):
     assert conn._firewall_server_ips("192.0.2.9", [],
                                      {"servers": ["https://dns.example/dns-query"]}) \
         == ["192.0.2.9"]
+
+
+def test_connection_install_firewall_capture_system_on_mac(rig, monkeypatch):
+    conn, calls, cfg, _profile = rig
+    cfg["firewall"]["enabled"] = False
+    cfg["firewall"]["capture_system"] = True
+    monkeypatch.setattr(connection, "IS_MAC", True)
+    monkeypatch.setattr(connection, "IS_WIN", False)
+
+    installed_args = {}
+    import xrayui.core.firewall as fw
+    monkeypatch.setattr(fw, "supported", lambda: True)
+
+    def fake_install(*args, **kwargs):
+        installed_args["args"] = args
+        installed_args["kwargs"] = kwargs
+        calls.append(("fw_install",))
+
+    monkeypatch.setattr(fw, "install", fake_install)
+
+    conn._install_firewall("192.0.2.9", [], {}, iface_alias="en0")
+    assert ("fw_install",) in calls
+    assert installed_args["kwargs"].get("capture_iface") == "en0"
+    assert installed_args["kwargs"].get("lockdown") is False
+
+
+def test_connection_install_firewall_disabled_and_no_capture(rig, monkeypatch):
+    conn, calls, cfg, _profile = rig
+    cfg["firewall"]["enabled"] = False
+    cfg["firewall"]["capture_system"] = False
+    monkeypatch.setattr(connection, "IS_MAC", True)
+    monkeypatch.setattr(connection, "IS_WIN", False)
+    _track(monkeypatch, calls)
+
+    conn._install_firewall("192.0.2.9", [], {}, iface_alias="en0")
+    assert ("fw_install",) not in calls
+
+
+def test_connection_install_firewall_capture_on_non_mac_not_requested(rig, monkeypatch):
+    conn, calls, cfg, _profile = rig
+    cfg["firewall"]["enabled"] = False
+    cfg["firewall"]["capture_system"] = True
+    monkeypatch.setattr(connection, "IS_MAC", False)
+    monkeypatch.setattr(connection, "IS_WIN", False)
+    _track(monkeypatch, calls)
+
+    conn._install_firewall("192.0.2.9", [], {}, iface_alias="eth0")
+    assert ("fw_install",) not in calls
+

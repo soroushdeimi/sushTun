@@ -91,3 +91,28 @@ def test_no_backend_means_unsupported(monkeypatch):
     assert "not supported" in firewall.status()
     with pytest.raises(FirewallError):
         firewall.install("xray0", ["1.2.3.4"], True)
+
+
+def test_facade_install_capture_on_non_mac_raises(stub):
+    with pytest.raises(FirewallError, match="system traffic capture is only supported on macOS"):
+        firewall.install("utun233", ["1.2.3.4"], True, capture_iface="en0")
+
+
+def test_facade_install_linux_windows_receives_positional_args(stub):
+    firewall.install("xray0", ["1.2.3.4"], True)
+    assert stub.installed == ("xray0", ["1.2.3.4"], True)
+
+
+def test_facade_capture_active(monkeypatch):
+    stub = StubBackend()
+    monkeypatch.setattr(firewall, "_backend", stub)
+    # Backend without capture_active returns False
+    assert firewall.capture_active() is False
+
+    # Backend with capture_active returns its result
+    stub.capture_active = lambda: True
+    assert firewall.capture_active() is True
+
+    monkeypatch.setattr(firewall, "_backend", None)
+    assert firewall.capture_active() is False
+

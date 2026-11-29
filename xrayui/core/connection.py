@@ -302,21 +302,32 @@ class Connection:
         ips += firewall.resolver_ips(dns_cfg)
         return ips
 
-    def _install_firewall(self, server_ip: str, exits, dns_cfg) -> None:
+    def _install_firewall(self, server_ip: str, exits, dns_cfg,
+                          iface_alias: str | None = None) -> None:
         """Turn the OS firewall on once the tunnel is up. Never fails the
         connect: a failure logs a WARNING and continues unprotected."""
         cfg = app_settings.load().get("firewall") or {}
-        if not cfg.get("enabled"):
+        lockdown = bool(cfg.get("enabled"))
+        capture = bool(IS_MAC and cfg.get("capture_system") and iface_alias)
+        if not lockdown and not capture:
             return
         if not firewall.supported():
             self._log("WARNING: OS firewall is not supported on this system; "
                       "continuing without it.")
             return
         try:
-            firewall.install(self._tun_alias(),
-                             self._firewall_server_ips(server_ip, exits, dns_cfg),
-                             cfg.get("allow_lan", True))
-            self._log("OS firewall is on: traffic outside the tunnel is blocked.")
+            firewall.install(
+                self._tun_alias(),
+                self._firewall_server_ips(server_ip, exits, dns_cfg),
+                cfg.get("allow_lan", True),
+                lockdown=lockdown,
+                capture_iface=iface_alias if capture else None,
+            )
+            if lockdown:
+                self._log("OS firewall is on: traffic outside the tunnel is blocked.")
+            if capture:
+                self._log("System traffic capture is on: services that bypass routes "
+                          "still go through the tunnel.")
         except Exception as exc:
             self._log(f"WARNING: OS firewall could not be enabled: {exc}")
 
@@ -655,7 +666,7 @@ class Connection:
         # that take over if it dies.
         self._install_killswitch()
         # Lock the OS down now that the tunnel is verified to carry traffic.
-        self._install_firewall(server_ip, exits, dns_cfg)
+        self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
         self._owned = True
         self._log("Connected.")
 
