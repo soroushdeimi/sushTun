@@ -330,7 +330,8 @@ def test_install_capture_only_no_block(fake):
     assert mac.capture_active() is True
 
 
-def test_install_lockdown_false_and_no_capture_raises():
+def test_install_lockdown_false_and_no_capture_raises(monkeypatch):
+    monkeypatch.setattr(mac, "supported", lambda: True)
     with pytest.raises(FirewallError, match="nothing to install"):
         mac.install("utun233", ["1.2.3.4"], allow_lan=True, lockdown=False, capture_iface=None)
 
