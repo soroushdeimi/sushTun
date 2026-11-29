@@ -274,6 +274,20 @@ class SecurityPage(QWidget):
                         "the lockdown, so printers and home devices keep working."),
                      tr("Keep it on unless you have a reason to block the LAN."))
 
+            if sys.platform == "darwin":
+                self.firewall_capture = Switch()
+                self.firewall_capture.setChecked(bool(fw_cfg.get("capture_system", False)))
+                fw_content.add_row(tr("Route system services through the tunnel"),
+                                   self.firewall_capture)
+                set_help(self.firewall_capture,
+                         tr("Some macOS services (Siri, iCloud, Apple search) connect over Wi-Fi "
+                            "directly and skip the tunnel, so they see your real location. "
+                            "This sends them through the tunnel too; Iranian sites still go "
+                            "direct. Takes effect on the next connect."),
+                         tr("Turn on if Siri or Apple Intelligence says there is a network issue."))
+            else:
+                self.firewall_capture = None
+
             self._firewall_section = CollapsibleSection(tr("Advanced"), fw_content)
             set_help(self._firewall_section.toggle,
                      tr("The OS firewall lockdown, the strongest layer. It is off by "
@@ -285,6 +299,7 @@ class SecurityPage(QWidget):
             self._firewall_section = None
             self.firewall_enabled = None
             self.firewall_allow_lan = None
+            self.firewall_capture = None
 
         # macOS password-free helper.
         if self._macos_helper_applicable():
@@ -485,9 +500,14 @@ class SecurityPage(QWidget):
             },
         }
         if self.firewall_enabled is not None:
+            capture = (self.firewall_capture.isChecked()
+                       if self.firewall_capture is not None
+                       else bool((self._settings.get("firewall") or {})
+                                 .get("capture_system", False)))
             out["firewall"] = {
                 "enabled": self.firewall_enabled.isChecked(),
                 "allow_lan": self.firewall_allow_lan.isChecked(),
+                "capture_system": capture,
             }
         return out
 
