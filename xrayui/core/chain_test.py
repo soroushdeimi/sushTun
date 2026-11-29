@@ -76,7 +76,8 @@ def _temporary(profiles, *, timeout, cancel, iface_alias, core_cfg):
                 [str(paths.xray_exe()), 'run', '-c', str(config)], stdout=log,
                 stderr=subprocess.STDOUT, cwd=directory,
                 env=proc.child_env({'XRAY_LOCATION_ASSET': str(paths.asset_dir())}),
-                creationflags=proc.CREATE_NO_WINDOW, startupinfo=proc._startupinfo())
+                creationflags=proc.CREATE_NO_WINDOW, startupinfo=proc._startupinfo(),
+                **proc.xray_launch_kwargs())
             finished = threading.Event()
 
             def watch_cancel():

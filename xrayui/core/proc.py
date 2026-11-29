@@ -8,6 +8,16 @@ import sys
 IS_WIN = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
 
+# Xray's own sockets carry this group id so the macOS capture rule can skip them (no loop).
+CAPTURE_GID = 33445
+
+
+def xray_launch_kwargs() -> dict:
+    """Popen kwargs that start Xray with CAPTURE_GID (macOS, running as root only)."""
+    if sys.platform == "darwin" and getattr(os, "geteuid", lambda: -1)() == 0:
+        return {"group": CAPTURE_GID, "extra_groups": [CAPTURE_GID]}
+    return {}
+
 
 def _startupinfo():
     if not IS_WIN:

@@ -317,6 +317,7 @@ def _run_batch(
             [str(paths.xray_exe()), "run", "-c", str(config_path)],
             stdout=log, stderr=subprocess.STDOUT, cwd=str(paths.base_dir()), env=env,
             creationflags=proc.CREATE_NO_WINDOW, startupinfo=proc._startupinfo(),
+            **proc.xray_launch_kwargs(),
         )
         try:
             if not _wait_ready(popen, ports, time.monotonic() + timeout, cancel):

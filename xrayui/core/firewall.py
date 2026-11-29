@@ -38,11 +38,22 @@ def supported() -> bool:
     return bool(_backend and _backend.supported())
 
 
-def install(tun_alias: str, server_ips, allow_lan: bool) -> None:
-    """Install the lockdown. Raises FirewallError if it cannot be made live."""
+def install(tun_alias: str, server_ips, allow_lan: bool, *,
+            lockdown: bool = True, capture_iface: str | None = None) -> None:
+    """Install the lockdown / capture. Raises FirewallError if it cannot be made live."""
     if _backend is None:
         raise FirewallError("no firewall backend for this platform")
-    _backend.install(tun_alias, server_ips, allow_lan)
+    if capture_iface is not None:
+        if _backend is not _firewall_macos:
+            raise FirewallError("system traffic capture is only supported on macOS")
+        _backend.install(tun_alias, server_ips, allow_lan,
+                         lockdown=lockdown, capture_iface=capture_iface)
+        return
+    if _backend is _firewall_macos:
+        _backend.install(tun_alias, server_ips, allow_lan,
+                         lockdown=lockdown, capture_iface=None)
+    else:
+        _backend.install(tun_alias, server_ips, allow_lan)
 
 
 def remove() -> list[str]:
@@ -54,6 +65,13 @@ def remove() -> list[str]:
 
 def is_active() -> bool:
     return bool(_backend and _backend.is_active())
+
+
+def capture_active() -> bool:
+    if _backend is None:
+        return False
+    fn = getattr(_backend, "capture_active", None)
+    return bool(fn and fn())
 
 
 def recover_stale() -> list[str]:

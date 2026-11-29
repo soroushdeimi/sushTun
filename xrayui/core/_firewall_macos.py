@@ -28,6 +28,7 @@ Reload base and safety (a pf bug can brick the internet):
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import shutil
@@ -89,6 +90,39 @@ def build_ruleset(tun_alias: str, server_ips, allow_lan: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_capture_rules(iface: str, tun_alias: str, peer: str, server_ips) -> str:
+    """Rules that push physical-interface traffic into the tunnel, except Xray's own (by gid)."""
+    if not re.fullmatch(r"[a-z]+[0-9]+", iface):
+        raise FirewallError(f"invalid interface name: {iface}")
+    if not re.fullmatch(r"[a-z]+[0-9]+", tun_alias):
+        raise FirewallError(f"invalid tunnel alias: {tun_alias}")
+    try:
+        ipaddress.IPv4Address(peer)
+    except ValueError as exc:
+        raise FirewallError(f"invalid peer address: {peer}") from exc
+
+    v4, _ = split_ips(server_ips)
+    direct_items = list(LAN_V4) + ["127.0.0.0/8", "224.0.0.0/4", "255.255.255.255"] + v4
+    lines = [
+        f"table <sushtun_direct> const {{ {', '.join(direct_items)} }}",
+        f"pass out quick on {iface} route-to ({tun_alias} {peer}) inet proto {{ tcp udp }} "
+        f"from any to ! <sushtun_direct> group != {proc.CAPTURE_GID} keep state",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def tun_peer(tun_alias: str) -> str | None:
+    """Read point-to-point peer IP address from ifconfig output."""
+    r = proc.run(["ifconfig", tun_alias])
+    if r.returncode != 0:
+        return None
+    for line in r.stdout.splitlines():
+        m = re.search(r"^\s*inet\s+\S+\s+-->\s+(\S+)", line)
+        if m:
+            return m.group(1)
+    return None
+
+
 def _insert_anchor_line(main_ruleset: str) -> str:
     """Return the main ruleset with our anchor line added before Apple's
     filter anchor. Raises if no safe insertion point is found: a misplaced
@@ -127,6 +161,11 @@ def _anchor_has_rules() -> bool:
     return r.returncode == 0 and "block out quick" in r.stdout
 
 
+def _anchor_has_capture() -> bool:
+    r = _pf(["-a", ANCHOR, "-sr"])
+    return r.returncode == 0 and "route-to" in r.stdout
+
+
 def _anchor_names(ruleset_text: str) -> set[str]:
     """Every anchor reference in a ruleset, e.g. 'com.apple/*' or 'sushtun'."""
     names: set[str] = set()
@@ -159,9 +198,12 @@ def _read_main_ruleset() -> str:
     return _PFCONF.read_text(encoding="utf-8")
 
 
-def install(tun_alias: str, server_ips, allow_lan: bool) -> None:
+def install(tun_alias: str, server_ips, allow_lan: bool, *,
+            lockdown: bool = True, capture_iface: str | None = None) -> None:
     if not supported():
         raise FirewallError("pfctl not found")
+    if not lockdown and not capture_iface:
+        raise FirewallError("nothing to install")
     # A previous install that crashed may have left the anchor and a dangling
     # pf enable token; clear them so we always start from the clean ruleset.
     remove()
@@ -171,9 +213,11 @@ def install(tun_alias: str, server_ips, allow_lan: bool) -> None:
         raise FirewallError(f"could not read {_PFCONF}: {exc}") from exc
 
     # Back up the original BEFORE any change, so a crash still leaves a way out.
-    save_state({"kind": "macos", "original": original, "token": "", "ruleset": ""})
+    save_state({"kind": "macos", "original": original, "token": "", "ruleset": "",
+                "lockdown": lockdown, "capture_iface": capture_iface or ""})
     try:
-        _install_steps(tun_alias, server_ips, allow_lan, original)
+        _install_steps(tun_alias, server_ips, allow_lan, original,
+                       lockdown=lockdown, capture_iface=capture_iface)
     except FirewallError:
         # Roll back whatever was installed so a failed install never leaves a
         # half-locked-down machine; the caller logs a WARNING and continues.
@@ -181,7 +225,15 @@ def install(tun_alias: str, server_ips, allow_lan: bool) -> None:
         raise
 
 
-def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str) -> None:
+def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str, *,
+                   lockdown: bool = True, capture_iface: str | None = None) -> None:
+    if capture_iface:
+        peer = tun_peer(tun_alias)
+        if not peer:
+            raise FirewallError(f"could not determine peer address for {tun_alias}")
+    else:
+        peer = None
+
     combined = _insert_anchor_line(original)
     check = _write_temp(combined)
     try:
@@ -196,7 +248,13 @@ def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str) -
     finally:
         check.unlink(missing_ok=True)
 
-    ruleset = build_ruleset(tun_alias, server_ips, allow_lan)
+    ruleset_parts: list[str] = []
+    if capture_iface and peer:
+        ruleset_parts.append(build_capture_rules(capture_iface, tun_alias, peer, server_ips))
+    if lockdown:
+        ruleset_parts.append(build_ruleset(tun_alias, server_ips, allow_lan))
+    ruleset = "".join(ruleset_parts)
+
     rules_file = _write_temp(ruleset)
     try:
         if _pf(["-a", ANCHOR, "-f", str(rules_file)]).returncode != 0:
@@ -210,10 +268,15 @@ def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str) -
     if en.returncode != 0 or not token:
         raise FirewallError("could not enable pf")
     save_state({"kind": "macos", "original": original, "token": token,
-                "ruleset": ruleset})
+                "ruleset": ruleset, "lockdown": lockdown,
+                "capture_iface": capture_iface or ""})
 
     # Verify it is actually live before claiming success.
-    if not _main_ruleset_has_anchor() or not _anchor_has_rules():
+    if not _main_ruleset_has_anchor():
+        raise FirewallError("pf firewall installed but could not be verified live")
+    if lockdown and not _anchor_has_rules():
+        raise FirewallError("pf firewall installed but could not be verified live")
+    if capture_iface and not _anchor_has_capture():
         raise FirewallError("pf firewall installed but could not be verified live")
 
 
@@ -266,3 +329,9 @@ def is_active() -> bool:
     if not supported():
         return False
     return _main_ruleset_has_anchor() and _anchor_has_rules()
+
+
+def capture_active() -> bool:
+    if not supported():
+        return False
+    return _main_ruleset_has_anchor() and _anchor_has_capture()

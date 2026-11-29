@@ -162,7 +162,7 @@ DEFAULTS: dict = {
     # installed, so an untouched install behaves exactly as before. When on,
     # the OS drops any outbound packet not on the tunnel, to a proxy server,
     # to a DNS resolver, to loopback, or (allow_lan) to the LAN/link-local.
-    "firewall": {"enabled": False, "allow_lan": True},
+    "firewall": {"enabled": False, "allow_lan": True, "capture_system": False},
     "startup": {
         "start_on_login": False,
         "start_minimized": False,
