@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.16.0
+
+### Added
+- **AI lock** (Security page, next to the kill switch, off by default): AI services are reached only through the tunnel, never from your real IP, whether sushTun is connected or not. While disconnected, their names are pointed at 0.0.0.0 in the hosts file; addresses learned through the tunnel are also rejected by the OS firewall (nftables / Windows Firewall / pf) on every interface except the tunnel. It is put back after a reboot and removed on uninstall. The rest of the internet keeps working.
+
+### Fixed
+- **Linux: with the kill switch on, bypass and direct rules stopped working.** The blocking routes also caught Xray's own sockets bound to the network card.
+- **macOS: bypass and direct could stop working after a network change**, because the route scoped to the network card was lost and only restored when the gateway changed.
+- **macOS: the firewall could not be enabled.** `pfctl` prints its token on stderr and it was read from stdout; the pf anchor was also never flushed on removal.
+
+### Notes
+- AI lock was checked on real pf (macOS) and on real nftables in an isolated network namespace (Linux). **Not tested on Windows.** Persistence after a reboot and the uninstaller hooks are not tested on any system.
+- Limits: an address not learned yet is not blocked by the firewall layer; Google-hosted AI is blocked by name only, so a browser using its own DNS-over-HTTPS gets around it; devices sharing your connection are covered on Linux only.
+
+<!-- fa -->
+
+### چی اضافه شده
+- **قفل AI** (صفحه‌ی Security، کنار kill switch، پیش‌فرض خاموش): سرویس‌های هوش مصنوعی فقط از داخل تونل در دسترس‌اند و هیچ‌وقت IP واقعی‌ات را نمی‌بینند، چه وصل باشی چه نه. وقتی وصل نیستی اسم‌هایشان در فایل hosts به 0.0.0.0 اشاره می‌کند و آدرس‌هایی که از داخل تونل یاد گرفته شده‌اند هم در فایروال سیستم رد می‌شوند. بعد از reboot برمی‌گردد و با uninstall پاک می‌شود. بقیه‌ی اینترنت مثل قبل کار می‌کند.
+
+### چی درست شده
+- **لینوکس: با kill switch روشن، bypass و direct از کار می‌افتادند.**
+- **مک: بعد از تغییر شبکه ممکن بود bypass و direct از کار بیفتند.**
+- **مک: فایروال روشن نمی‌شد.**
+
+### نکته‌ها
+- قفل AI روی مک و لینوکس واقعی تست شده است. **روی ویندوز تست نشده.** ماندن بعد از reboot و uninstaller روی هیچ سیستمی تست نشده.
+- محدودیت‌ها: آدرسی که هنوز یاد گرفته نشده در فایروال بلاک نیست؛ سرویس‌های AI گوگل فقط با اسم بلاک می‌شوند (DoH مرورگر دورش می‌زند)؛ دستگاه‌های متصل به هات‌اسپات فقط روی لینوکس پوشش دارند.
+
 ## v0.15.0
 
 ### Added
