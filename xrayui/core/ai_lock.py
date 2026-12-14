@@ -339,6 +339,8 @@ def write_hosts(blocked: bool) -> None:
         new_text = hosts_with_block(text)
     else:
         new_text = hosts_without_block(text)
+    if new_text == text:
+        return  # leave the file (and its owner, ACL and SELinux label) alone
 
     # Atomic write: create a temp file in the same directory, write, then rename.
     tmp_fd, tmp_path = tempfile.mkstemp(

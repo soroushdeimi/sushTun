@@ -317,7 +317,8 @@ def remove() -> list[str]:
             warnings.append("sushtun pf anchor present but no saved original; "
                             "could not restore the main ruleset")
         else:
-            restore = _write_temp(original)
+            # Keep the AI lock's anchor line: it must outlive this firewall.
+            restore = _write_temp(_ai_lock_macos.export_with_anchor(original))
             try:
                 if _pf(["-f", str(restore)]).returncode != 0:
                     warnings.append("could not restore the main pf ruleset")

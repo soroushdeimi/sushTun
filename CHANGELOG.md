@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.16.0
+## v0.16.1
 
 ### Added
 - **AI lock** (Security page, next to the kill switch, off by default): AI services are reached only through the tunnel, never from your real IP, whether sushTun is connected or not. While disconnected, their names are pointed at 0.0.0.0 in the hosts file; addresses learned through the tunnel are also rejected by the OS firewall (nftables / Windows Firewall / pf) on every interface except the tunnel. It is put back after a reboot and removed on uninstall. The rest of the internet keeps working.
@@ -12,7 +12,7 @@
 
 ### Notes
 - AI lock was checked on real pf (macOS) and on real nftables in an isolated network namespace (Linux). **Not tested on Windows.** Persistence after a reboot and the uninstaller hooks are not tested on any system.
-- Limits: an address not learned yet is not blocked by the firewall layer; Google-hosted AI is blocked by name only, so a browser using its own DNS-over-HTTPS gets around it; devices sharing your connection are covered on Linux only.
+- Limits: an address not learned yet is not blocked by the firewall layer; Google-hosted AI is blocked by name only, so a browser using its own DNS-over-HTTPS gets around it; devices sharing your connection are covered on Linux only; a blocked address shared by a CDN also blocks other sites on it outside the tunnel.
 
 <!-- fa -->
 

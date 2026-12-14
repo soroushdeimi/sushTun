@@ -205,13 +205,15 @@ def test_remove_restores_main_and_releases_token(fake):
     """remove() restores the main ruleset and releases the pf token."""
     _ai_lock_macos.apply(["1.2.3.4"], "utun0")
     assert fake.enabled
+    before = len(fake.calls)
 
     warnings = _ai_lock_macos.remove()
 
     assert warnings == []
 
-    # Main ruleset should be restored to original (no anchor line).
-    assert 'anchor "sushtun-ai"' not in fake.main
+    # The main ruleset is not reloaded: the empty anchor line stays, and so do
+    # the nat/rdr anchors a reload from `pfctl -sr` would drop.
+    assert not [c for c in fake.calls[before:] if "-f" in c]
 
     # Anchor should be flushed.
     assert "sushtun-ai" not in fake.anchors or not fake.anchors["sushtun-ai"]
@@ -309,10 +311,9 @@ def test_firewall_install_then_remove_keeps_ai_line(fake):
     # Now remove the main firewall.
     _firewall_macos.remove()
 
-    # Firewall restores to the RAW original (no anchor lines).
-    # The AI lock line is NOT preserved by firewall remove - that's correct behavior.
-    # The AI lock's own state is separate and its remove() would restore it.
+    # Its own line goes; the AI lock must keep blocking after a disconnect.
     assert 'anchor "sushtun"' not in fake.main
+    assert 'anchor "sushtun-ai"' in fake.main
 
 
 def test_unknown_live_anchor_refused(fake):
