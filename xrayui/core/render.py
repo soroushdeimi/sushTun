@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 
 from .. import paths
-from . import chains, coreopts, outbounds
+from . import ai_lock, chains, coreopts, outbounds
 from . import dns as dns_mod
 from . import exits as exits_mod
 from . import forwards as forwards_mod
@@ -153,6 +153,10 @@ def build_text(
     # *direct* one, so routing protected domains to "proxy" would still use the
     # real IP -- that combination is reported as incompatible (strict.problem)
     # and must not be silently rendered as if it protected anything.
+    # The AI lock routes the same protected names through the tunnel, so it
+    # rides the strict rule even when strict itself is off.
+    if ai_lock.is_enabled():
+        strict_cfg = {**(strict_cfg or {}), "enabled": True, "ai_protect": True}
     strict_on = strict_cfg is not None and not serverless_mod.is_only(profile_entry)
     if (strict_cfg is not None and strict_cfg.get("enabled") is True
             and serverless_mod.is_only(profile_entry)):

@@ -36,7 +36,7 @@ import tempfile
 from pathlib import Path
 
 from .. import paths
-from . import proc
+from . import _ai_lock_macos, proc
 from ._firewall_common import (
     DHCP_V4,
     DHCP_V6,
@@ -127,10 +127,18 @@ def _insert_anchor_line(main_ruleset: str) -> str:
     """Return the main ruleset with our anchor line added before Apple's
     filter anchor. Raises if no safe insertion point is found: a misplaced
     anchor would either weaken the lockdown or break other rules, and we must
-    never claim protection that is not actually in force."""
-    lines = main_ruleset.splitlines()
+    never claim protection that is not actually in force.
+
+    Also ensures the AI lock anchor line is present (if active) and placed
+    before our own anchor line.
+    """
+    # First, pass through the AI lock export to ensure its anchor line is present.
+    with_ai = _ai_lock_macos.export_with_anchor(main_ruleset)
+
+    lines = with_ai.splitlines()
     for i, line in enumerate(lines):
         if _APPLE_ANCHOR.match(line):
+            # Insert our anchor line before Apple's anchor.
             lines.insert(i, _ANCHOR_LINE)
             return "\n".join(lines) + "\n"
     raise FirewallError(
@@ -189,7 +197,8 @@ def _live_anchors_unsafe(original: str) -> bool:
         return True  # cannot inspect: treat as unsafe
     live = _anchor_names(r.stdout)
     in_file = _anchor_names(original)
-    return bool(live - in_file - {ANCHOR})
+    # Our anchors (sushtun and sushtun-ai) are expected; anything else is unsafe.
+    return bool(live - in_file - {ANCHOR, "sushtun-ai"})
 
 
 def _read_main_ruleset() -> str:
@@ -208,6 +217,7 @@ def install(tun_alias: str, server_ips, allow_lan: bool, *,
     # pf enable token; clear them so we always start from the clean ruleset.
     remove()
     try:
+        # Save the RAW /etc/pf.conf as the original for recovery.
         original = _read_main_ruleset()
     except OSError as exc:
         raise FirewallError(f"could not read {_PFCONF}: {exc}") from exc
@@ -264,7 +274,7 @@ def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str, *
 
     # Enable pf with a token; releasing it on remove restores the prior state.
     en = _pf(["-E"])
-    token = _extract_token(en.stdout)
+    token = _extract_token(en.stdout + en.stderr)  # the token is on stderr
     if en.returncode != 0 or not token:
         raise FirewallError("could not enable pf")
     save_state({"kind": "macos", "original": original, "token": token,
@@ -315,7 +325,7 @@ def remove() -> list[str]:
                 restore.unlink(missing_ok=True)
 
     # Drop the anchor rules so a leftover cannot filter anything.
-    _pf(["-a", ANCHOR, "-F"])  # flush the anchor (no-op if empty)
+    _pf(["-a", ANCHOR, "-F", "all"])  # flush the anchor (no-op if empty)
 
     if token:
         if _pf(["-X", token]).returncode != 0:

@@ -98,6 +98,20 @@ def test_the_installer_removes_the_data_directory_when_uninstalling():
     assert "{commonappdata}\\{#AppName}" in text
 
 
+def test_the_uninstaller_turns_the_ai_lock_off_before_deleting_files():
+    """AI lock rules and the hosts block outlive the app only if nothing
+    lifts them; [UninstallRun] runs the exe while it still exists."""
+    text = ISS.read_text(encoding="utf-8")
+    assert "[UninstallRun]" in text
+    section = text.split("\n[UninstallRun]\n", 1)[1].split("\n[", 1)[0]
+    off = next(line for line in section.splitlines() if line.startswith("Filename:"))
+    assert "--ai-lock-off" in off
+    assert "waituntilterminated" in off  # rules must be gone before files are
+    assert "runhidden" in off  # nobody is watching a console during uninstall
+    # The entry sits before [UninstallDelete] so the exe is still on disk.
+    assert text.index("[UninstallRun]") < text.index("[UninstallDelete]")
+
+
 def test_the_installer_can_replace_a_running_copy():
     """The in-app updater runs this over a live sushTun."""
     text = ISS.read_text(encoding="utf-8")

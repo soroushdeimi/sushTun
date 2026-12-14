@@ -64,7 +64,7 @@ class FakePfctl:
                 self.anchor = content
                 self.anchor_loaded = content
                 return NS(returncode=0, stdout="", stderr="")
-            if "-F" in rest:
+            if rest[-2:] == ["-F", "all"]:  # real pfctl rejects a bare -F
                 self.anchor = ""
                 return NS(returncode=0, stdout="", stderr="")
         if "-nf" in rest:
@@ -82,7 +82,7 @@ class FakePfctl:
             if self.fail_enable:
                 return NS(returncode=1, stdout="", stderr="forced")
             self.enabled = True
-            return NS(returncode=0, stdout=f"Enabled {self.token}", stderr="")
+            return NS(returncode=0, stdout="", stderr=f"pf enabled\nToken : {self.token}")
         if "-X" in rest:
             self.enabled = False
             return NS(returncode=0, stdout="", stderr="")

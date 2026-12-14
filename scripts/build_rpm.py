@@ -48,6 +48,13 @@ cp -a @STAGE@/. %{{buildroot}}/
 %post
 install -d -m 0700 {paths.INSTALLED_DATA_DIR}
 
+%preun
+# Lift the AI lock before the files are deleted (an upgrade, $1 = 1, keeps
+# it), so the app is still there to remove its own rules and hosts block.
+if [ "$1" = 0 ]; then
+    [ -x {build_deb.EXE} ] && {build_deb.EXE} --ai-lock-off || true
+fi
+
 %postun
 # Same cleanup as the .deb: the autostart polkit rule must not outlive the
 # app, but an upgrade ($1 = 1) keeps it.

@@ -415,3 +415,25 @@ def test_deb_postrm_removes_the_autostart_polkit_rule_on_remove_and_purge():
     assert str(autostart.POLKIT_RULE) in remove_block
     # The data-dir purge is untouched, still purge-only.
     assert f"rm -rf {paths.INSTALLED_DATA_DIR}" in postrm
+
+
+@LINUX_ONLY
+def test_deb_prerm_turns_the_ai_lock_off_on_remove_and_purge(tmp_path):
+    deb = _build_deb()
+    prerm = deb.PRERM
+    # The exe must still exist when prerm runs: it lifts the lock itself.
+    assert f"[ -x {deb.EXE} ] && {deb.EXE} --ai-lock-off" in prerm
+    # Never fails the uninstall even when the exe is gone or errors.
+    assert "|| true" in prerm
+    # Scoped to remove-or-purge, not unconditional: an upgrade must not
+    # touch the AI lock.
+    block = prerm.split('if [ "$1" = remove ]')[1].split("fi", 1)[0]
+    assert "--ai-lock-off" in block
+    # And it ships in the package, executable.
+    onedir = tmp_path / "dist" / "sushtun"
+    onedir.mkdir(parents=True)
+    (onedir / "sushtun").write_text("#!/bin/sh\n", encoding="utf-8")
+    root = deb.stage(onedir, tmp_path / "pkg", "9.9.9", "amd64")
+    prerm_file = root / "DEBIAN/prerm"
+    assert prerm_file.read_text(encoding="utf-8") == prerm
+    assert prerm_file.stat().st_mode & 0o777 == 0o755

@@ -587,6 +587,10 @@ KILLSWITCH_SPLIT = ("0.0.0.0/1", "128.0.0.0/1")
 KILLSWITCH_V6_SPLIT = ("::/1", "8000::/1")
 # Higher than the tunnel route's metric (0), so the tunnel wins while it is up.
 KILLSWITCH_METRIC = 1000
+# Xray's uplink-bound sockets look up with oif set, so the blackholes in main
+# would catch their bypass traffic too; a separate table keeps them reachable.
+KILLSWITCH_TABLE = 5170
+KILLSWITCH_RULE_PRIORITY = 100
 
 
 def _mac_via(native: bool) -> list[str]:
@@ -664,6 +668,75 @@ def _add_killswitch_v6() -> bool:
     return True
 
 
+def _linux_uplink_table() -> None:
+    """The uplink's own routing table: the main routes of that device plus a
+    default via its gateway, consulted only by sockets bound to it (the oif
+    rule), so bypass traffic keeps reaching the gateway."""
+    iface = _linux_detect()
+    if iface is None:
+        raise RuntimeError("kill switch: no uplink interface to route through")
+    dev = iface.alias
+    # Idempotent: a session that crashed left its rules and table behind;
+    # clear them first (best effort, like every teardown delete).
+    _run_best_effort(["ip", "rule", "del", "table", str(KILLSWITCH_TABLE)])
+    _run_best_effort(["ip", "-6", "rule", "del", "table", str(KILLSWITCH_TABLE)])
+    _run_best_effort(["ip", "route", "flush", "table", str(KILLSWITCH_TABLE)])
+    # Every scope link route of the device from main (the subnet route, plus
+    # any other on-link route the kernel put there), then the default.
+    routes = _loads_list(_ip_route("-j", "-4", "route", "show", "dev", dev,
+                                   "table", "main").stdout)
+    for route in routes:
+        if not isinstance(route, dict) or route.get("scope") != "link":
+            continue
+        if not route.get("dst"):
+            continue
+        _ip_route("route", "add", route["dst"], "dev", dev, "scope", "link",
+                  "table", str(KILLSWITCH_TABLE))
+    _ip_route("route", "add", "default", "via", iface.gateway, "dev", dev,
+              "table", str(KILLSWITCH_TABLE))
+    # The rule must be in before the blackholes: a failed install must not
+    # leave them behind (the caller reports the kill switch as not active).
+    _ip_route("rule", "add", "oif", dev, "lookup", str(KILLSWITCH_TABLE),
+              "priority", str(KILLSWITCH_RULE_PRIORITY))
+    # IPv6 follows the same table; a machine without one simply skips it.
+    v6 = proc.run(["ip", "-6", "route", "show", "default", "dev", dev], timeout=10)
+    if v6.returncode != 0:
+        logger.debug("kill switch IPv6 uplink query refused: %s", v6.stderr.strip())
+        return
+    gateway = ""
+    for line in v6.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "default" and parts[1] == "via":
+            gateway = parts[2]
+            break
+    if not gateway:
+        return
+    _run_best_effort(["ip", "-6", "route", "add", "fe80::/64", "dev", dev,
+                      "scope", "link", "table", str(KILLSWITCH_TABLE)])
+    result = proc.run(["ip", "-6", "route", "add", "default", "via", gateway,
+                       "dev", dev, "table", str(KILLSWITCH_TABLE)])
+    if result.returncode != 0:
+        logger.debug("kill switch IPv6 uplink route not installed: %s",
+                     result.stderr.strip())
+        return
+    result = proc.run(["ip", "-6", "rule", "add", "oif", dev,
+                       "lookup", str(KILLSWITCH_TABLE),
+                       "priority", str(KILLSWITCH_RULE_PRIORITY)])
+    if result.returncode != 0:
+        logger.debug("kill switch IPv6 uplink rule not installed: %s",
+                     result.stderr.strip())
+
+
+def _linux_uplink_table_deletes() -> list[list[str]]:
+    """The argv that delete the uplink table's rules and routes, best effort."""
+    return [
+        ["ip", "rule", "del", "table", str(KILLSWITCH_TABLE)],
+        ["ip", "-6", "rule", "del", "table", str(KILLSWITCH_TABLE)],
+        ["ip", "route", "flush", "table", str(KILLSWITCH_TABLE)],
+        ["ip", "-6", "route", "flush", "table", str(KILLSWITCH_TABLE)],
+    ]
+
+
 def add_killswitch_routes() -> None:
     """Install the blackhole routes that catch traffic once the tunnel is gone.
 
@@ -691,6 +764,9 @@ def add_killswitch_routes() -> None:
                                    f"{result.stderr.strip()}")
         _add_killswitch_v6()
         return
+    # Before the blackholes: a bound lookup must not hit them. A failure
+    # here raises, so no blackhole is left behind.
+    _linux_uplink_table()
     for dest in KILLSWITCH_SPLIT:
         # The route type comes first: `ip route add <dest> blackhole` is
         # rejected ('"to" is duplicate, or "metric" is garbage'), checked on
@@ -716,6 +792,7 @@ def remove_killswitch_routes() -> None:
                 for dest in KILLSWITCH_SPLIT]
         cmds += [["ip", "-6", "route", "del", "blackhole", dest]
                  for dest in KILLSWITCH_V6_SPLIT]
+        cmds += _linux_uplink_table_deletes()
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(_run_best_effort, cmds))
 
@@ -770,6 +847,7 @@ def remove_routes(server_ip: str | None = None) -> None:
                     for dest in KILLSWITCH_SPLIT)
         cmds.extend(["ip", "-6", "route", "del", "blackhole", dest]
                     for dest in KILLSWITCH_V6_SPLIT)
+        cmds += _linux_uplink_table_deletes()
         if server_ip:
             cmds.append(["ip", "route", "del", server_ip])
     with ThreadPoolExecutor(max_workers=6) as pool:

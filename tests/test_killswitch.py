@@ -22,6 +22,15 @@ from xrayui.core.network import DnsState, Interface
 
 TUN = posix.TUN_NAME  # "xray0"
 
+# The uplink the Linux kill switch gets its own routing table for, and the
+# main-table routes it copies into it (real shapes, TEST-NET-1 addresses).
+UPLINK_DEV = "eth0"
+UPLINK_GW = "192.0.2.1"
+UPLINK_IP = "192.0.2.2"
+UPLINK_SUBNET = "192.0.2.0/24"
+UPLINK_TABLE = posix.KILLSWITCH_TABLE
+UPLINK_RULE = posix.KILLSWITCH_RULE_PRIORITY
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -61,6 +70,25 @@ def test_a_corrupt_killswitch_value_keeps_the_default(tmp_path, monkeypatch):
 
 # -- Linux argv -------------------------------------------------------------
 
+# What the fake `ip` answers with, by argv. The defaults describe one plain
+# uplink (eth0, 192.0.2.0/24, gateway 192.0.2.1) on a machine with IPv6; the
+# default route query the uplink detection runs is also answered.
+def _uplink_outputs(*, v6_default="default via fe80::1 dev eth0 metric 1024\n"):
+    return {
+        ("ip", "-j", "route", "show", "default"): (0, json.dumps(
+            [{"dst": "default", "gateway": UPLINK_GW, "dev": UPLINK_DEV, "metric": 100}])),
+        ("ip", "-j", "link", "show"): (0, json.dumps(
+            [{"ifname": UPLINK_DEV, "link_type": "ether"}])),
+        ("ip", "-j", "-4", "addr", "show", "dev", UPLINK_DEV): (0, json.dumps(
+            [{"addr_info": [{"family": "inet", "local": UPLINK_IP, "prefixlen": 24}]}])),
+        # The uplink subnet, copied into the uplink table verbatim.
+        ("ip", "-j", "-4", "route", "show", "dev", UPLINK_DEV, "table", "main"):
+            (0, json.dumps([{"dst": UPLINK_SUBNET, "dev": UPLINK_DEV,
+                             "scope": "link", "proto": "kernel", "metric": 100}])),
+        ("ip", "-6", "route", "show", "default", "dev", UPLINK_DEV): (0, v6_default),
+    }
+
+
 def _linux(monkeypatch, outputs=None):
     """Route the Linux backend's commands to canned (returncode, stdout)."""
     monkeypatch.setattr(posix, "IS_MAC", False)
@@ -75,22 +103,102 @@ def _linux(monkeypatch, outputs=None):
     return calls
 
 
+def _uplink_v4_adds(calls):
+    return [c for c in calls
+            if c[:3] == ["ip", "route", "add"]
+            and c[-2:] == ["table", str(UPLINK_TABLE)]]
+
+
 def test_linux_add_is_the_tunnel_prefix_with_a_worse_metric(monkeypatch):
-    calls = _linux(monkeypatch)
+    calls = _linux(monkeypatch, _uplink_outputs())
     posix.add_killswitch_routes()
-    adds = [c for c in calls if c[:3] == ["ip", "route", "add"]]
+    adds = [c for c in calls
+            if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
     assert adds == [
         ["ip", "route", "add", "blackhole", "0.0.0.0/1", "metric", "1000"],
         ["ip", "route", "add", "blackhole", "128.0.0.0/1", "metric", "1000"],
     ]
     # Idempotent: a stale blackhole a crashed session left is cleared first.
-    dels = [c for c in calls if c[:3] == ["ip", "route", "del"]]
+    dels = [c for c in calls
+            if c[:3] == ["ip", "route", "del"] and "blackhole" in c]
     assert dels == [
         ["ip", "route", "del", "blackhole", "0.0.0.0/1"],
         ["ip", "route", "del", "blackhole", "128.0.0.0/1"],
     ]
     # The delete comes before the add, so a fresh connect never hits "exists".
     assert calls.index(dels[0]) < calls.index(adds[0])
+
+
+def test_linux_uplink_table_is_installed_before_the_blackholes(monkeypatch):
+    calls = _linux(monkeypatch, _uplink_outputs())
+    posix.add_killswitch_routes()
+    subnet = _uplink_v4_adds(calls)
+    assert subnet == [
+        ["ip", "route", "add", UPLINK_SUBNET, "dev", UPLINK_DEV, "scope", "link",
+         "table", str(UPLINK_TABLE)],
+        ["ip", "route", "add", "default", "via", UPLINK_GW, "dev", UPLINK_DEV,
+         "table", str(UPLINK_TABLE)],
+    ]
+    assert ["ip", "rule", "add", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
+            "priority", str(UPLINK_RULE)] in calls
+    # The table and rule go in before the blackholes, so a bound lookup never
+    # resolves to one; a refused install raises before any blackhole exists.
+    blackholes = [c for c in calls
+                  if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
+    assert all(calls.index(c) > calls.index(subnet[1]) for c in blackholes)
+    # Idempotent: the previous session's rules and table are cleared first.
+    assert ["ip", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "route", "flush", "table", str(UPLINK_TABLE)] in calls
+
+
+def test_linux_uplink_ipv6_table_and_rule(monkeypatch):
+    calls = _linux(monkeypatch, _uplink_outputs())
+    posix.add_killswitch_routes()
+    v6 = [c for c in calls
+          if c[:2] == ["ip", "-6"] and c[2] == "route" and c[3] == "add"
+          and c[-1] == str(UPLINK_TABLE)]
+    assert v6 == [
+        ["ip", "-6", "route", "add", "fe80::/64", "dev", UPLINK_DEV, "scope", "link",
+         "table", str(UPLINK_TABLE)],
+        ["ip", "-6", "route", "add", "default", "via", "fe80::1", "dev", UPLINK_DEV,
+         "table", str(UPLINK_TABLE)],
+    ]
+    assert ["ip", "-6", "rule", "add", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
+            "priority", str(UPLINK_RULE)] in calls
+    assert ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+
+
+def test_linux_uplink_without_ipv6_default_still_succeeds(monkeypatch, caplog):
+    # A machine with IPv6 disabled: `ip -6 route show` fails. The v4 kill
+    # switch must still stand, and nothing is logged at error level.
+    outputs = _uplink_outputs()
+    outputs[("ip", "-6", "route", "show", "default", "dev", UPLINK_DEV)] = (
+        2, "RTNETLINK answers: Network is unreachable")
+    calls = _linux(monkeypatch, outputs)
+    with caplog.at_level("DEBUG", logger="xrayui.core._net_posix"):
+        posix.add_killswitch_routes()  # must not raise
+    assert not any(c[:2] == ["ip", "-6", "route"] and c[2] == "add" for c in calls)
+    assert not any(c[:2] == ["ip", "-6", "rule"] for c in calls)
+    adds = [c for c in calls
+            if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
+    assert adds == [
+        ["ip", "route", "add", "blackhole", "0.0.0.0/1", "metric", "1000"],
+        ["ip", "route", "add", "blackhole", "128.0.0.0/1", "metric", "1000"],
+    ]
+
+
+def test_linux_uplink_rule_refused_raises_and_leaves_no_blackhole(monkeypatch):
+    outputs = _uplink_outputs()
+    outputs[("ip", "rule", "add", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
+             "priority", str(UPLINK_RULE))] = (2, "RTNETLINK answers: Operation not "
+                                                  "supported")
+    calls = _linux(monkeypatch, outputs)
+    with pytest.raises(RuntimeError, match="rule add oif"):
+        posix.add_killswitch_routes()
+    # No blackhole may survive a failed uplink table: unbound traffic must
+    # keep its physical default route instead of being dropped.
+    assert not [c for c in calls
+                if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
 
 
 def test_linux_remove_deletes_the_blackholes(monkeypatch):
@@ -102,7 +210,23 @@ def test_linux_remove_deletes_the_blackholes(monkeypatch):
         ["ip", "route", "del", "blackhole", "128.0.0.0/1"],
         ["ip", "-6", "route", "del", "blackhole", "::/1"],
         ["ip", "-6", "route", "del", "blackhole", "8000::/1"],
+        ["ip", "rule", "del", "table", str(UPLINK_TABLE)],
+        ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)],
+        ["ip", "route", "flush", "table", str(UPLINK_TABLE)],
+        ["ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)],
     ]))
+
+
+def test_linux_remove_deletes_the_rules_without_any_default_route(monkeypatch):
+    # A changed or dead adapter leaves no default route to find: the rules
+    # are still deleted, by table, not by device.
+    calls = _linux(monkeypatch, {
+        ("ip", "-j", "route", "show", "default"): (0, "[]")})
+    posix.remove_killswitch_routes()
+    assert ["ip", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "route", "flush", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)] in calls
 
 
 def test_linux_remove_routes_also_deletes_the_blackholes(monkeypatch):
@@ -115,6 +239,11 @@ def test_linux_remove_routes_also_deletes_the_blackholes(monkeypatch):
     dels6 = {tuple(c) for c in calls if c[:4] == ["ip", "-6", "route", "del"]}
     assert ("ip", "-6", "route", "del", "blackhole", "::/1") in dels6
     assert ("ip", "-6", "route", "del", "blackhole", "8000::/1") in dels6
+    # The uplink table's rules and routes are cleaned up too.
+    assert ("ip", "rule", "del", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
+    assert ("ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
+    assert ("ip", "route", "flush", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
+    assert ("ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
     # The tunnel routes and the pinned host route are still cleaned up.
     assert ("ip", "route", "del", "0.0.0.0/1", "dev", TUN) in dels
     assert ("ip", "route", "del", "128.0.0.0/1", "dev", TUN) in dels
@@ -122,7 +251,7 @@ def test_linux_remove_routes_also_deletes_the_blackholes(monkeypatch):
 
 
 def test_linux_add_failure_raises(monkeypatch):
-    _linux(monkeypatch, {
+    _linux(monkeypatch, _uplink_outputs() | {
         ("ip", "route", "add", "blackhole", "0.0.0.0/1", "metric", "1000"):
             (1, "RTNETLINK answers: File exists")})
     with pytest.raises(RuntimeError, match="0.0.0.0/1"):
@@ -148,13 +277,14 @@ def test_linux_ipv6_blocked_reads_the_route_table(monkeypatch):
 def test_linux_v6_failure_is_quiet_and_keeps_v4(monkeypatch, caplog):
     # IPv6 is disabled/unsupported: the v6 adds are refused. That must not
     # raise, must not spam, and must not take the v4 protection down.
-    calls = _linux(monkeypatch, {
+    calls = _linux(monkeypatch, _uplink_outputs() | {
         ("ip", "-6", "route", "add", "blackhole", "::/1", "metric", "1000"):
             (1, "RTNETLINK answers: Network is unreachable")})
     with caplog.at_level("DEBUG", logger="xrayui.core._net_posix"):
         posix.add_killswitch_routes()  # must not raise
     # The v4 blackholes were still installed.
-    v4_adds = [c for c in calls if c[:3] == ["ip", "route", "add"]]
+    v4_adds = [c for c in calls
+               if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
     assert v4_adds == [
         ["ip", "route", "add", "blackhole", "0.0.0.0/1", "metric", "1000"],
         ["ip", "route", "add", "blackhole", "128.0.0.0/1", "metric", "1000"],
@@ -524,6 +654,56 @@ def test_failed_connect_leaves_no_blackhole(monkeypatch, tmp_path):
     assert "remove_routes" in calls
     assert conn.killswitch_active is False
     assert not conn.state.is_connected()
+
+
+def _repaired_conn(monkeypatch, tmp_path, *, killswitch=True):
+    """A connected Connection with the gateway moved; returns (conn, calls)."""
+    from tests.test_linux_route_repair import _connected
+
+    conn = _connected(monkeypatch, tmp_path)
+    monkeypatch.setattr(connection, "IS_MAC", False)
+    monkeypatch.setattr(connection.network, "detect_interface",
+                        lambda: Interface("eth0", "192.0.2.2", "192.0.2.254"))
+    calls: list[str] = []
+    monkeypatch.setattr(connection.network, "replace_host_route",
+                        lambda ip, gw: calls.append("replace_host_route"))
+    monkeypatch.setattr(connection.network, "repair_tun_routes", lambda: None)
+    monkeypatch.setattr(connection.network, "add_killswitch_routes",
+                        lambda: calls.append("add_killswitch"))
+    conn._killswitch_active = killswitch
+    return conn, calls
+
+
+def test_gateway_change_refreshes_an_active_killswitch(monkeypatch, tmp_path):
+    conn, calls = _repaired_conn(monkeypatch, tmp_path)
+    msg = conn.repair_route_if_needed()
+    assert msg and "refreshed" in msg
+    # The uplink table points at the old gateway; it must be rebuilt.
+    assert calls == ["replace_host_route", "add_killswitch"]
+
+
+def test_gateway_change_refresh_failure_is_a_warning_not_a_crash(monkeypatch, tmp_path):
+    conn, calls = _repaired_conn(monkeypatch, tmp_path)
+
+    def boom():
+        raise RuntimeError("ip rule failed")
+
+    monkeypatch.setattr(connection.network, "add_killswitch_routes", boom)
+    steps = []
+    conn._log = steps.append
+    msg = conn.repair_route_if_needed()  # must not raise
+    assert msg and "refreshed" in msg
+    assert any("WARNING" in s and "kill switch" in s.lower() for s in steps)
+    # The repair itself still finished: the host route was repointed.
+    assert "replace_host_route" in calls
+    assert conn.state.gateway == "192.0.2.254"
+
+
+def test_gateway_change_without_the_killswitch_touches_nothing_extra(monkeypatch, tmp_path):
+    conn, calls = _repaired_conn(monkeypatch, tmp_path, killswitch=False)
+    msg = conn.repair_route_if_needed()
+    assert msg and "refreshed" in msg
+    assert calls == ["replace_host_route"]
 
 
 def test_stale_recovery_leaves_no_blackhole(monkeypatch, tmp_path):

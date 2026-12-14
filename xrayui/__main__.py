@@ -16,6 +16,10 @@ def main() -> int:
     argv = sys.argv
     if is_restore_argv(argv):
         return _restore_stale_main()
+    if "--ai-lock-apply" in argv:
+        return _ai_lock_apply_main()
+    if "--ai-lock-off" in argv:
+        return _ai_lock_off_main()
     autostart = "--autostart" in argv
     # Checked before elevating, so a second launch neither asks for the
     # password again nor starts a copy that would fight over the tunnel.
@@ -44,6 +48,51 @@ def _restore_stale_main() -> int:
             pass
 
     recover_stale(on_step=log)
+    return 0
+
+
+def _ai_lock_apply_main() -> int:
+    """Headless: re-apply the saved AI lock state at boot. No UI."""
+    if not elevate.is_admin() and elevate.relaunch_as_admin():
+        return 0
+    paths.ensure_dirs()
+    from xrayui.core import ai_lock
+
+    def log(msg: str) -> None:
+        try:
+            with paths.log_file().open("a", encoding="utf-8") as f:
+                f.write(f"[ai-lock] {msg}\n")
+        except OSError:
+            pass
+
+    try:
+        ai_lock.apply_saved()
+    except Exception as exc:
+        log(f"apply failed: {exc}")
+    return 0
+
+
+def _ai_lock_off_main() -> int:
+    """Headless: turn the AI lock off (uninstaller). No UI."""
+    if not elevate.is_admin() and elevate.relaunch_as_admin():
+        return 0
+    paths.ensure_dirs()
+    from xrayui.core import ai_lock
+
+    def log(msg: str) -> None:
+        try:
+            with paths.log_file().open("a", encoding="utf-8") as f:
+                f.write(f"[ai-lock] {msg}\n")
+        except OSError:
+            pass
+
+    try:
+        warnings = ai_lock.disable()
+    except Exception as exc:
+        log(f"off failed: {exc}")
+        return 0
+    for warning in warnings:
+        log(f"warning: {warning}")
     return 0
 
 

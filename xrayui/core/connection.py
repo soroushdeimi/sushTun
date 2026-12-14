@@ -13,7 +13,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import paths
-from . import bootrestore, chains, coreopts, firewall, hotspot, network, render, routing, serverless
+from . import (
+    ai_lock,
+    bootrestore,
+    chains,
+    coreopts,
+    firewall,
+    hotspot,
+    network,
+    render,
+    routing,
+    serverless,
+)
 from . import exits as exits_mod
 from . import forwards as forwards_mod
 from . import settings as app_settings
@@ -208,6 +219,9 @@ class Connection:
 
     def _fail_connect(self, server_ip: str, reason: str) -> None:
         """Tear down a half-built connection, then report why it failed."""
+        # Lock the AI domains again before anything else is torn down; it
+        # never raises.
+        ai_lock.tunnel_down()
         # Each step runs even when the one before raised: a hung bridge must
         # not leave xray running with the server route still pinned.
         for step in (self.tun2socks.stop, self.xray.stop,
@@ -301,6 +315,12 @@ class Connection:
                 ips.append(e.profile.address)
         ips += firewall.resolver_ips(dns_cfg)
         return ips
+
+    def _ai_lock_up(self, tun: str, server_ip: str, exits, dns_cfg) -> None:
+        """Release the AI lock now that the tunnel routes are live. A no-op
+        when the lock is off, and it never raises: an optional feature must
+        not break the main connection."""
+        ai_lock.tunnel_up(tun, self._firewall_server_ips(server_ip, exits, dns_cfg))
 
     def _install_firewall(self, server_ip: str, exits, dns_cfg,
                           iface_alias: str | None = None) -> None:
@@ -407,6 +427,11 @@ class Connection:
         except (OSError, RuntimeError) as exc:
             self._fail_connect(server_ip, f"Could not install tunnel routes: {exc}")
 
+        # The AI lock releases the AI domains now that the tunnel carries
+        # traffic; it must happen before the kill switch (which blocks
+        # everything off the tunnel). The backend pins rules to the adapter
+        # by name, not by the index wait_for_tun returned.
+        self._ai_lock_up(network.TUN_NAME, server_ip, exits, dns_cfg)
         # After the tunnel routes are in: the blackholes only win once those
         # are gone, so they must exist by the time the connection is live.
         self._install_killswitch()
@@ -662,8 +687,9 @@ class Connection:
             raise ConnectError(f"traffic is still routed through {routed or 'nothing'}, "
                                f"not the tunnel ({t2s.DEVICE}) — another VPN is holding "
                                "more specific routes; disconnect it first")
-        # The tunnel is confirmed carrying traffic: install the blackholes
-        # that take over if it dies.
+        # The tunnel is confirmed carrying traffic: release the AI lock and
+        # then install the blackholes that take over if it dies.
+        self._ai_lock_up(t2s.DEVICE, server_ip, exits, dns_cfg)
         self._install_killswitch()
         # Lock the OS down now that the tunnel is verified to carry traffic.
         self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
@@ -721,6 +747,11 @@ class Connection:
         if network.repair_tun_routes():
             restored = "Missing tunnel routes restored."
             self._log(restored)
+        # A network flap can drop it without moving the gateway, and pinned
+        # direct/bypass sockets then fail with "network is unreachable".
+        if IS_MAC and network.mac_ensure_scoped_default(iface.alias, iface.gateway):
+            restored = f"Restored the missing default route scoped to {iface.alias}."
+            self._log(restored)
         if iface.gateway == self.state.gateway:
             return restored
         server_ip = self.state.server_ip
@@ -728,9 +759,14 @@ class Connection:
             return None
         old_gateway = self.state.gateway
         network.replace_host_route(server_ip, iface.gateway)
-        if IS_MAC:
-            network.mac_ensure_scoped_default(iface.alias, iface.gateway)
         self.state.update_gateway(iface.gateway)
+        if not IS_MAC and self._killswitch_active:
+            # The uplink table still points at the old gateway; refresh it.
+            # A failure must not break the repair (the route is already in).
+            try:
+                network.add_killswitch_routes()
+            except (OSError, RuntimeError) as exc:
+                self._log(f"WARNING: kill switch could not be refreshed: {exc}")
         msg = f"Gateway changed ({old_gateway} -> {iface.gateway}) — route to server refreshed."
         self._log(msg)
         return msg
@@ -788,6 +824,12 @@ class Connection:
         """
         if xray_mod.is_xray_running():
             return False
+        # The AI lock rules from the last run may be stale (an app crash skips
+        # tunnel_down): re-install the saved blocked state at startup.
+        try:
+            ai_lock.apply_saved()
+        except Exception as exc:
+            self._log(f"WARNING: AI lock recovery failed: {exc}")
         # A crashed run can leave the OS firewall up with no connection state;
         # remove it unconditionally so the user is never bricked. Idempotent.
         for warning in firewall.recover_stale():
@@ -842,6 +884,9 @@ class Connection:
 
     def _restore(self, dns_retries: int = 1) -> bool:
         self._log("Disconnecting...")
+        # Lock the AI domains again before anything is torn down; it never
+        # raises.
+        ai_lock.tunnel_down()
         self.roamed_to = self._roam_candidate = None
         alias = self.state.alias
         server_ip = self.state.server_ip

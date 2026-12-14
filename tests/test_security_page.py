@@ -9,7 +9,9 @@ green suite -- except under CI, where a skip must fail instead.
 from __future__ import annotations
 
 import copy
+import json
 import os
+import time
 import types
 
 import pytest
@@ -24,11 +26,48 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from xrayui import i18n_fa  # noqa: E402
+from xrayui.core import ai_lock as ai_lock_mod  # noqa: E402
 from xrayui.core import firewall as firewall_mod  # noqa: E402
 from xrayui.core import settings as app_settings  # noqa: E402
 from xrayui.i18n import set_language  # noqa: E402
 from xrayui.ui import security_page as sp  # noqa: E402
 from xrayui.ui.settings_window import SettingsWindow  # noqa: E402
+
+
+class FakeAiLock:
+    """Stand-in for core.ai_lock: records the calls, never touches the OS.
+
+    ``fail_on`` makes the next enable()/disable() raise, the way a real
+    firewall or hosts write can fail.
+    """
+
+    def __init__(self, *, supported=True, enabled=False, warnings=None):
+        self.supported_value = supported
+        self.enabled = enabled
+        self.warnings = warnings or []
+        self.fail_on = None
+        self.calls = []
+
+    def supported(self):
+        self.calls.append("supported")
+        return self.supported_value
+
+    def is_enabled(self):
+        self.calls.append("is_enabled")
+        return self.enabled
+
+    def enable(self):
+        self.calls.append("enable")
+        if self.fail_on == "enable":
+            raise ai_lock_mod.AiLockError("could not write the hosts file")
+        self.enabled = True
+
+    def disable(self):
+        self.calls.append("disable")
+        if self.fail_on == "disable":
+            raise ai_lock_mod.AiLockError("could not remove the firewall rules")
+        self.enabled = False
+        return list(self.warnings)
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +87,15 @@ def _english():
     set_language("en")
 
 
+@pytest.fixture(autouse=True)
+def _fake_ai_lock(monkeypatch):
+    """core.ai_lock is still a stub whose functions raise; the real one is
+    never called here, so every page gets a fake before it is built."""
+    fake = FakeAiLock()
+    monkeypatch.setattr(sp, "ai_lock_mod", fake)
+    return fake
+
+
 def _page(settings):
     win = SettingsWindow(settings)
     return win, win._pages["security"]
@@ -60,6 +108,15 @@ def _live_state(**kw) -> types.SimpleNamespace:
                 leakcheck_status="")
     base.update(kw)
     return types.SimpleNamespace(**base)
+
+
+def _pump(condition, timeout=5.0) -> None:
+    """Spin the event loop until *condition* holds (the page's work runs on
+    the global thread pool, so its result arrives as a queued signal)."""
+    deadline = time.time() + timeout
+    while not condition() and time.time() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
 
 
 # -- round-trip: every setting the page owns ---------------------------------
@@ -360,3 +417,148 @@ def test_helper_row_is_hidden_on_a_dev_run(qapp, monkeypatch):
         assert page.btn_helper is None
     finally:
         page.close()
+
+
+# -- AI lock -------------------------------------------------------------------
+
+def test_ai_lock_row_is_off_by_default(qapp, defaults, _fake_ai_lock):
+    win, page = _page(defaults)
+    assert page.ai_lock.isEnabled() is True
+    assert page.ai_lock.isChecked() is False
+    # Nothing to report yet: the status line stays out of the way.
+    assert page.ai_lock_status.text() == ""
+    assert page.ai_lock_status.isVisible() is False
+
+
+def test_ai_lock_reads_its_state_from_the_core(qapp, defaults, monkeypatch):
+    # The switch shows what the machine is really doing, not a saved setting.
+    fake = FakeAiLock(enabled=True)
+    monkeypatch.setattr(sp, "ai_lock_mod", fake)
+    win, page = _page(defaults)
+    assert page.ai_lock.isChecked() is True
+    assert "is_enabled" in fake.calls
+
+
+def test_ai_lock_applies_immediately_and_not_on_save(qapp, defaults, _fake_ai_lock):
+    win, page = _page(defaults)
+    page.ai_lock.setChecked(True)
+    # The switch is dead while the work runs; it comes back when the core is
+    # done, which is also when the status line is written.
+    _pump(lambda: page.ai_lock.isEnabled())
+    assert _fake_ai_lock.enabled is True
+    assert "enable" in _fake_ai_lock.calls
+    assert "AI lock is on" in page.ai_lock_status.text()
+    # It is not a setting the window's Save button carries.
+    assert "ai_lock" not in json.dumps(win.values())
+    assert "ai_lock" not in page.collect()
+
+
+def test_ai_lock_turns_off(qapp, defaults, _fake_ai_lock):
+    _fake_ai_lock.enabled = True
+    win, page = _page(defaults)
+    assert page.ai_lock.isChecked() is True
+    page.ai_lock.setChecked(False)
+    _pump(lambda: page.ai_lock.isEnabled())
+    assert "disable" in _fake_ai_lock.calls
+    assert _fake_ai_lock.enabled is False
+    assert page.ai_lock.isChecked() is False
+
+
+def test_ai_lock_shows_the_error_and_goes_back(qapp, defaults, _fake_ai_lock):
+    _fake_ai_lock.fail_on = "enable"
+    win, page = _page(defaults)
+    page.ai_lock.setChecked(True)
+    _pump(lambda: page.ai_lock.isEnabled())
+    # The machine refused: the switch is back where it was and says why.
+    assert page.ai_lock.isChecked() is False
+    assert page.ai_lock.isEnabled() is True
+    assert "hosts file" in page.ai_lock_status.text()
+    # And the failed attempt left the machine untouched.
+    assert _fake_ai_lock.enabled is False
+
+
+def test_ai_lock_says_it_is_working_while_it_runs(qapp, defaults, _fake_ai_lock):
+    win, page = _page(defaults)
+    page.ai_lock.setChecked(True)
+    # The switch is dead and the status says what is happening, before the
+    # core has finished.
+    assert page.ai_lock.isEnabled() is False
+    assert "Turning the AI lock on" in page.ai_lock_status.text()
+    _pump(lambda: page.ai_lock.isEnabled())
+
+
+def test_ai_lock_turning_off_failure_goes_back_on(qapp, defaults, _fake_ai_lock):
+    _fake_ai_lock.enabled = True
+    _fake_ai_lock.fail_on = "disable"
+    win, page = _page(defaults)
+    page.ai_lock.setChecked(False)
+    _pump(lambda: page.ai_lock.isEnabled())
+    # The lock is still on the machine, so the switch goes back on and says so.
+    assert page.ai_lock.isChecked() is True
+    assert _fake_ai_lock.enabled is True
+    assert "firewall rules" in page.ai_lock_status.text()
+
+
+def test_ai_lock_shows_the_warnings_disable_returns(qapp, defaults, _fake_ai_lock):
+    _fake_ai_lock.enabled = True
+    _fake_ai_lock.warnings = ["one rule was already gone"]
+    win, page = _page(defaults)
+    page.ai_lock.setChecked(False)
+    _pump(lambda: page.ai_lock.isEnabled())
+    assert "already gone" in page.ai_lock_status.text()
+    assert _fake_ai_lock.enabled is False
+
+
+def test_ai_lock_row_disabled_when_unsupported(qapp, defaults, monkeypatch):
+    fake = FakeAiLock(supported=False)
+    monkeypatch.setattr(sp, "ai_lock_mod", fake)
+    win, page = _page(defaults)
+    assert page.ai_lock.isEnabled() is False
+    assert page.ai_lock.isChecked() is False
+    assert "Not available on this platform yet." in page.ai_lock_status.text()
+    # Flipping a disabled switch must never reach the core.
+    page.ai_lock.setChecked(True)
+    QApplication.processEvents()
+    assert "enable" not in fake.calls
+
+
+def test_ai_lock_page_builds_when_supported_raises(qapp, defaults, _fake_ai_lock):
+    def boom():
+        raise OSError("no firewall tool here")
+
+    _fake_ai_lock.supported = boom
+    win, page = _page(defaults)
+    assert page.ai_lock.isEnabled() is False
+    assert "Not available on this platform yet." in page.ai_lock_status.text()
+
+
+def test_ai_lock_explanation_is_wrapped_and_complete(qapp, defaults):
+    text = sp._ai_lock_help()
+    lines = text.split("\n")
+    # 48 characters is the wrapped column the row's tooltip is built for.
+    assert max(len(ln) for ln in lines) <= 48
+    # Every part of the explanation the row has to carry is there.
+    flat = " ".join(text.split())  # the wrapping broke lines mid-phrase
+    for fragment in ("ChatGPT/OpenAI", "Claude/Anthropic", "Gemini", "Perplexity",
+                     "Grok", "Mistral", "DeepSeek", "Strict mode",
+                     "whether the VPN is connected or not", "after a reboot",
+                     "hosts file", "OS firewall", "except the tunnel",
+                     "connect once", "secure DNS", "before you remove sushTun"):
+        assert fragment in flat, fragment
+
+
+def test_ai_lock_explanation_is_translated(qapp, defaults):
+    from xrayui.ui.help import is_help
+    set_language("fa")
+    try:
+        page = sp.SecurityPage(copy.deepcopy(app_settings.DEFAULTS))
+        try:
+            tip = page.ai_lock.toolTip()
+            assert is_help(tip)
+            assert 'dir="rtl"' in tip
+            assert i18n_fa.TRANSLATIONS_FA[
+                "Reach AI services only through the tunnel (AI lock)"] != ""
+        finally:
+            page.close()
+    finally:
+        set_language("en")
