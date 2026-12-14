@@ -2141,4 +2141,23 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Network changed": "شبکه عوض شد",
     "Reconnecting on {name}.": "در حال اتصال دوباره از {name}.",
     "Off: sushTun asks for your password every time it opens.": "خاموش: sushTun هر بار که باز می‌شه پسورد می‌خواد.",
+
+    # -- AI lock (security page) --------------------------------------------
+    "Reach AI services only through the tunnel (AI lock)":
+        "سرویس‌های هوش مصنوعی فقط از تونل (قفل هوش مصنوعی)",
+    "Works even when the VPN is off.": "حتی وقتی VPN خاموش است کار می‌کند.",
+    "Your AI accounts never see your real IP, on or off the VPN.":
+        "حساب‌های هوش مصنوعی شما IP واقعی‌تان را نمی‌بینند، چه VPN روشن باشد چه خاموش.",
+    "Turning the AI lock on…": "قفل هوش مصنوعی روشن می‌شود…",
+    "Turning the AI lock off…": "قفل هوش مصنوعی خاموش می‌شود…",
+    "AI lock is on. Connect once so the tunnel can learn the addresses it has to block.":
+        "قفل هوش مصنوعی روشن است. یک بار وصل شوید تا تونل بتواند آدرس‌هایی را که باید مسدود کند یاد بگیرد.",
+    "AI lock is off. AI services can be reached directly again.":
+        "قفل هوش مصنوعی خاموش است. سرویس‌های هوش مصنوعی دوباره مستقیم در دسترس‌اند.",
+    "What it does: when it is on, AI services (ChatGPT/OpenAI, Claude/Anthropic, Gemini, Perplexity, Grok, Mistral, DeepSeek and others, plus the domains you added in Strict mode) can only be reached through the tunnel, whether the VPN is connected or not, after you close sushTun and after a reboot. The rest of the internet keeps working.":
+        "چه کاری می‌کند: وقتی روشن باشد، سرویس‌های هوش مصنوعی (ChatGPT/OpenAI، Claude/Anthropic، Gemini، Perplexity، Grok، Mistral، DeepSeek و بقیه، به‌علاوه دامنه‌هایی که در حالت سخت‌گیرانه اضافه کرده‌اید) فقط از تونل در دسترس‌اند؛ چه VPN وصل باشد چه نباشد، چه sushTun را بسته باشید چه بعد از راه‌اندازی دوباره. بقیهٔ اینترنت به کار خودش ادامه می‌دهد.",
+    "How it works: while the tunnel is disconnected, their names are pointed nowhere in the system hosts file, and their known IP addresses are blocked in the OS firewall on every interface except the tunnel. The addresses are learned only through the tunnel, so connect once after turning this on.":
+        "چطور کار می‌کند: وقتی تونل قطع است، نام‌هایشان در فایل hosts سیستم به هیچ‌جا اشاره نمی‌کند و آدرس‌های IP شناخته‌شده‌شان در فایروال سیستم روی همهٔ رابط‌ها به‌جز تونل مسدود می‌شود. آدرس‌ها فقط از تونل یاد گرفته می‌شوند، پس بعد از روشن کردن این گزینه یک بار وصل شوید.",
+    "Limits: a brand-new address may not be known yet. Gemini shares its addresses with Google, so it is blocked by name only, and a browser that uses its own secure DNS can get around that. Turn this off here before you remove sushTun.":
+        "محدودیت‌ها: ممکن است یک آدرس کاملاً جدید هنوز شناخته نشده باشد. Gemini آدرس‌هایش را با Google شریک است، پس فقط با نام مسدود می‌شود و مرورگری که DNS امن خودش را استفاده می‌کند می‌تواند از آن بگذرد. قبل از حذف sushTun این گزینه را همین‌جا خاموش کنید.",
 }

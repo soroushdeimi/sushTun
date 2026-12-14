@@ -8,6 +8,7 @@ it never claims a protection that is not active.
 from __future__ import annotations
 
 import sys
+import textwrap
 import types
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import paths as app_paths
+from ..core import ai_lock as ai_lock_mod
 from ..core import firewall as firewall_mod
 from ..core import leakcheck as leakcheck_mod
 from ..core import macos_helper as macos_helper_mod
@@ -33,6 +35,34 @@ from .help import set_help
 from .mac import InsetGroup, Switch
 from .rule_editor import CollapsibleSection
 from .workers import Worker
+
+# The explanation is three paragraphs, far more than the one or two sentences
+# the other tooltips carry, so it is wrapped rather than left to run on. 48
+# characters is roughly the hover help's 340 px column at the row's font size.
+_AI_LOCK_HELP_CHARS = 48
+
+
+def _ai_lock_help() -> str:
+    """The full explanation of the AI lock, wrapped for the hover tooltip."""
+    body = (
+        tr("What it does: when it is on, AI services (ChatGPT/OpenAI, Claude/Anthropic, "
+           "Gemini, Perplexity, Grok, Mistral, DeepSeek and others, plus the domains you "
+           "added in Strict mode) can only be reached through the tunnel, whether the VPN "
+           "is connected or not, after you close sushTun and after a reboot. The rest of "
+           "the internet keeps working.")
+        + "\n\n"
+        + tr("How it works: while the tunnel is disconnected, their names are pointed "
+             "nowhere in the system hosts file, and their known IP addresses are blocked "
+             "in the OS firewall on every interface except the tunnel. The addresses are "
+             "learned only through the tunnel, so connect once after turning this on.")
+        + "\n\n"
+        + tr("Limits: a brand-new address may not be known yet. Gemini shares its "
+             "addresses with Google, so it is blocked by name only, and a browser that "
+             "uses its own secure DNS can get around that. Turn this off here before you "
+             "remove sushTun.")
+    )
+    return "\n".join(textwrap.fill(line, _AI_LOCK_HELP_CHARS)
+                     for line in body.split("\n"))
 
 
 def security_summary(settings: dict, connection_state) -> list[tuple[str, str, bool]]:
@@ -75,6 +105,8 @@ class SecurityPage(QWidget):
         self._workers: set = set()
         self._leak_busy = False
         self._helper_busy = False
+        self._ai_lock_busy = False
+        self._ai_lock_supported = self._read_ai_lock_supported()
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -127,6 +159,30 @@ class SecurityPage(QWidget):
                     "leaking your real IP. Turn it off and disconnect to get your "
                     "internet back."),
                  tr("Protects an account that bans your real IP if the VPN drops."))
+
+        # The AI lock sits in the kill switch group: like it, it works while
+        # the tunnel is down. Flipping it changes the machine right away, so
+        # it is not a setting the page's Save button carries.
+        self.ai_lock = Switch()
+        kill_group.add_row(tr("Reach AI services only through the tunnel (AI lock)"),
+                           self.ai_lock,
+                           tr("Works even when the VPN is off."))
+        self.ai_lock_status = QLabel("")
+        self.ai_lock_status.setObjectName("Muted")
+        self.ai_lock_status.setWordWrap(True)
+        self.ai_lock_status.setVisible(False)
+        kill_group._rows.addWidget(self.ai_lock_status)
+        if self._ai_lock_supported:
+            self.ai_lock.setChecked(self._read_ai_lock_enabled())
+            set_help(self.ai_lock, _ai_lock_help(),
+                     tr("Your AI accounts never see your real IP, on or off the VPN."))
+            self.ai_lock.toggled.connect(self._toggle_ai_lock)
+        else:
+            # A platform it does not know means the row stays off and says why,
+            # instead of offering a switch that can only fail.
+            self.ai_lock.setEnabled(False)
+            self.ai_lock_status.setText(tr("Not available on this platform yet."))
+            self.ai_lock_status.setVisible(True)
         layout.addWidget(kill_group)
 
         # Strict mode.
@@ -383,6 +439,64 @@ class SecurityPage(QWidget):
     # -- domains ------------------------------------------------------------
     def _reset_domains(self) -> None:
         self.strict_domains.setPlainText("")
+
+    # -- AI lock --------------------------------------------------------------
+    def _read_ai_lock_supported(self) -> bool:
+        # supported() probes the OS, so a failure means "not supported" here
+        # too, never a page that cannot be built.
+        try:
+            return bool(ai_lock_mod.supported())
+        except Exception:
+            return False
+
+    def _read_ai_lock_enabled(self) -> bool:
+        # Read back from the machine, not from the settings dict: the lock is
+        # applied at once and is not part of what the page's Save carries.
+        try:
+            return bool(ai_lock_mod.is_enabled())
+        except Exception:
+            return False
+
+    def _set_ai_lock_switch(self, on: bool) -> None:
+        """Move the switch without re-triggering the toggle it is reporting."""
+        self.ai_lock.blockSignals(True)
+        self.ai_lock.setChecked(bool(on))
+        self.ai_lock.blockSignals(False)
+
+    def _toggle_ai_lock(self, on: bool) -> None:
+        """Flip the lock now, off the UI thread; the switch waits for it."""
+        if self._ai_lock_busy:
+            return
+        self._ai_lock_busy = True
+        self.ai_lock.setEnabled(False)
+        self.ai_lock_status.setText(tr("Turning the AI lock on…") if on
+                                    else tr("Turning the AI lock off…"))
+        self.ai_lock_status.setVisible(True)
+        turning_on = bool(on)
+
+        def work():
+            if turning_on:
+                ai_lock_mod.enable()
+                return []
+            return list(ai_lock_mod.disable())
+
+        def done(result=None, error=None):
+            self._ai_lock_busy = False
+            self.ai_lock.setEnabled(self._ai_lock_supported)
+            if error is not None:
+                # Nothing changed on the machine: back to the old state, and
+                # say what went wrong.
+                self._set_ai_lock_switch(not turning_on)
+                self.ai_lock_status.setText(str(error))
+                return
+            self._set_ai_lock_switch(turning_on)
+            warnings = "\n".join(tr(w) for w in (result or []))
+            text = (tr("AI lock is on. Connect once so the tunnel can learn the "
+                       "addresses it has to block.") if turning_on else
+                    tr("AI lock is off. AI services can be reached directly again."))
+            self.ai_lock_status.setText(f"{text}\n{warnings}" if warnings else text)
+
+        self._run_async(work, done)
 
     # -- leak check ---------------------------------------------------------
     def _run_leak_check(self) -> None:
