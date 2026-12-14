@@ -147,8 +147,7 @@ def test_linux_uplink_table_is_installed_before_the_blackholes(monkeypatch):
                   if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
     assert all(calls.index(c) > calls.index(subnet[1]) for c in blackholes)
     # Idempotent: the previous session's rules and table are cleared first.
-    assert ["ip", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-            "priority", str(UPLINK_RULE)] in calls
+    assert ["ip", "rule", "del", "table", str(UPLINK_TABLE)] in calls
     assert ["ip", "route", "flush", "table", str(UPLINK_TABLE)] in calls
 
 
@@ -166,8 +165,7 @@ def test_linux_uplink_ipv6_table_and_rule(monkeypatch):
     ]
     assert ["ip", "-6", "rule", "add", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
             "priority", str(UPLINK_RULE)] in calls
-    assert ["ip", "-6", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-            "priority", str(UPLINK_RULE)] in calls
+    assert ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)] in calls
 
 
 def test_linux_uplink_without_ipv6_default_still_succeeds(monkeypatch, caplog):
@@ -204,28 +202,35 @@ def test_linux_uplink_rule_refused_raises_and_leaves_no_blackhole(monkeypatch):
 
 
 def test_linux_remove_deletes_the_blackholes(monkeypatch):
-    calls = _linux(monkeypatch, _uplink_outputs())
+    calls = _linux(monkeypatch)
     posix.remove_killswitch_routes()
     # The deletes run in a thread pool, so compare as a multiset, not by order.
     assert sorted(map(tuple, calls)) == sorted(map(tuple, [
-        ["ip", "-j", "route", "show", "default"],
-        ["ip", "-j", "link", "show"],
-        ["ip", "-j", "-4", "addr", "show", "dev", UPLINK_DEV],
         ["ip", "route", "del", "blackhole", "0.0.0.0/1"],
         ["ip", "route", "del", "blackhole", "128.0.0.0/1"],
         ["ip", "-6", "route", "del", "blackhole", "::/1"],
         ["ip", "-6", "route", "del", "blackhole", "8000::/1"],
-        ["ip", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-         "priority", str(UPLINK_RULE)],
-        ["ip", "-6", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-         "priority", str(UPLINK_RULE)],
+        ["ip", "rule", "del", "table", str(UPLINK_TABLE)],
+        ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)],
         ["ip", "route", "flush", "table", str(UPLINK_TABLE)],
         ["ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)],
     ]))
 
 
+def test_linux_remove_deletes_the_rules_without_any_default_route(monkeypatch):
+    # A changed or dead adapter leaves no default route to find: the rules
+    # are still deleted, by table, not by device.
+    calls = _linux(monkeypatch, {
+        ("ip", "-j", "route", "show", "default"): (0, "[]")})
+    posix.remove_killswitch_routes()
+    assert ["ip", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "route", "flush", "table", str(UPLINK_TABLE)] in calls
+    assert ["ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)] in calls
+
+
 def test_linux_remove_routes_also_deletes_the_blackholes(monkeypatch):
-    calls = _linux(monkeypatch, _uplink_outputs())
+    calls = _linux(monkeypatch)
     posix.remove_routes("203.0.113.10")
     dels = {tuple(c) for c in calls if c[:3] == ["ip", "route", "del"]}
     assert ("ip", "route", "del", "blackhole", "0.0.0.0/1") in dels
@@ -235,10 +240,8 @@ def test_linux_remove_routes_also_deletes_the_blackholes(monkeypatch):
     assert ("ip", "-6", "route", "del", "blackhole", "::/1") in dels6
     assert ("ip", "-6", "route", "del", "blackhole", "8000::/1") in dels6
     # The uplink table's rules and routes are cleaned up too.
-    assert ("ip", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-            "priority", str(UPLINK_RULE)) in {tuple(c) for c in calls}
-    assert ("ip", "-6", "rule", "del", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
-            "priority", str(UPLINK_RULE)) in {tuple(c) for c in calls}
+    assert ("ip", "rule", "del", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
+    assert ("ip", "-6", "rule", "del", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
     assert ("ip", "route", "flush", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
     assert ("ip", "-6", "route", "flush", "table", str(UPLINK_TABLE)) in {tuple(c) for c in calls}
     # The tunnel routes and the pinned host route are still cleaned up.
