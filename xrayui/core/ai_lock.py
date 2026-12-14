@@ -8,10 +8,11 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from .. import paths
-from . import settings, strict
+from . import proc, settings, strict
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,21 @@ STATE_FILE = "ai_lock.json"
 MAX_LEARNED_IPS = 2000
 
 
+# The firewall backend for the running platform, set by _init_backend() at the
+# bottom of the file (the backends import this module, so a top-level import
+# would be a cycle). Tests replace _backend to drive a specific one.
+_backend = None
+
+# Serialises the apply path between the refresh thread and tunnel transitions.
+_lock = threading.RLock()
+_stop = threading.Event()
+_thread = None
+_tun = None
+_server_ips = []
+
+
 def supported() -> bool:
-    raise NotImplementedError
+    return bool(_backend is not None and _backend.supported())
 
 
 def is_enabled() -> bool:
@@ -66,31 +80,147 @@ def is_enabled() -> bool:
 
 
 def is_active() -> bool:
-    raise NotImplementedError
+    return bool(supported() and _backend.is_active())
+
+
+def _down() -> None:
+    """Bring the system to the locked-down (tunnel-down) state."""
+    write_hosts(True)
+    _flush_dns()
+    _backend.apply(sorted(_load_saved_ips()), None)
 
 
 def enable() -> None:
-    raise NotImplementedError
+    """Turn the AI lock on: persist the setting, then apply the down state.
+
+    Raises AiLockError and leaves the setting False when anything fails.
+    """
+    if not supported():
+        raise AiLockError("AI lock is not supported on this system")
+    try:
+        cfg = settings.load()
+        firewall = cfg.setdefault("firewall", {})
+        firewall["ai_lock"] = True
+        settings.save(cfg)
+        _down()
+    except Exception as exc:
+        disable()
+        raise AiLockError(f"AI lock could not be enabled: {exc}") from exc
 
 
 def disable() -> list[str]:
-    raise NotImplementedError
+    """Turn the AI lock off. Each step runs even when an earlier one failed.
+
+    Returns warning strings (empty when clean).
+    """
+    _stop.set()
+    warnings = []
+
+    try:
+        warnings.extend(_backend.remove())
+    except Exception as exc:
+        warnings.append(f"AI lock rules could not be removed: {exc}")
+    try:
+        write_hosts(False)
+    except Exception as exc:
+        warnings.append(f"hosts file could not be updated: {exc}")
+    try:
+        _flush_dns()
+    except Exception:
+        pass  # a failed flush never blocks turning the lock off
+    try:
+        cfg = settings.load()
+        firewall = cfg.setdefault("firewall", {})
+        firewall["ai_lock"] = False
+        settings.save(cfg)
+    except Exception as exc:
+        warnings.append(f"AI lock setting could not be cleared: {exc}")
+    return warnings
 
 
 def apply_saved() -> None:
-    raise NotImplementedError
+    """Re-install the saved (tunnel-down) state at boot or app start."""
+    if is_enabled():
+        with _lock:
+            _down()
 
 
 def tunnel_up(tun_alias: str, server_ips) -> None:
-    raise NotImplementedError
+    """Called once the tunnel routes are live: unlock, then keep rules fresh."""
+    global _thread, _tun, _server_ips
+    if not is_enabled():
+        return
+    try:
+        with _lock:
+            _tun = tun_alias
+            _server_ips = list(server_ips or [])
+            write_hosts(False)
+            _flush_dns()
+            _backend.apply(sorted(_load_saved_ips()), tun_alias)
+
+        _stop.clear()
+        _thread = threading.Thread(target=_refresh_loop, daemon=True)
+        _thread.start()
+    except Exception as exc:
+        logger.warning("ai_lock: tunnel_up failed: %s", exc)
 
 
 def tunnel_down() -> None:
-    raise NotImplementedError
+    """Called on the first teardown step: stop refreshing and lock again."""
+    global _thread, _tun
+    if not is_enabled():
+        return
+    try:
+        _stop.set()
+        with _lock:
+            _tun = None
+            _down()
+    except Exception as exc:
+        logger.warning("ai_lock: tunnel_down failed: %s", exc)
 
 
 def refresh() -> int:
-    raise NotImplementedError
+    """Learn the current AI IPs and re-apply them. Returns the IP count."""
+    if _tun is None:
+        return 0
+    # Resolution runs outside the lock: it must not block tunnel_down.
+    ips = learn_ips(_server_ips)
+    with _lock:
+        if _tun is None or _stop.is_set():
+            return 0
+        _backend.apply(ips, _tun)
+    return len(ips)
+
+
+def _refresh_loop() -> None:
+    """Refresh the learned IPs now and every 120 s until _stop is set."""
+    while not _stop.wait(120):
+        try:
+            refresh()
+        except Exception as exc:
+            logger.warning("ai_lock: refresh failed: %s", exc)
+
+
+def _flush_dns() -> None:
+    """Flush the OS DNS cache so the new hosts block takes effect. Best effort."""
+    if sys.platform == "win32":
+        argv = ["ipconfig", "/flushdns"]
+    elif sys.platform == "darwin":
+        try:
+            proc.run(["dscacheutil", "-flushcache"], timeout=10)
+        except Exception:
+            pass
+        try:
+            proc.run(["killall", "-HUP", "mDNSResponder"], timeout=10)
+        except Exception:
+            pass
+        return
+    else:
+        argv = ["resolvectl", "flush-caches"]
+    try:
+        proc.run(argv, timeout=10)
+    except Exception:
+        pass  # a stale cache is better than a failed unlock
 
 
 def blocked_names() -> list[str]:
@@ -286,3 +416,29 @@ def learn_ips(server_ips: list[str]) -> list[str]:
     _save_ips(set(result))
 
     return result
+
+
+def _backend_for(platform: str):
+    """The AI lock backend module for a platform; None when unsupported.
+
+    The backends import this module, so they are imported lazily here to
+    avoid the import cycle.
+    """
+    if platform == "darwin":
+        from . import _ai_lock_macos
+        return _ai_lock_macos
+    if platform.startswith("linux"):
+        from . import _ai_lock_linux
+        return _ai_lock_linux
+    if platform == "win32":
+        from . import _ai_lock_windows
+        return _ai_lock_windows
+    return None
+
+
+def _init_backend() -> None:
+    global _backend
+    _backend = _backend_for(sys.platform)
+
+
+_init_backend()
