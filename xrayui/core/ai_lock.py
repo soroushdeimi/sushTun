@@ -90,6 +90,14 @@ def _down() -> None:
     _backend.apply(sorted(_load_saved_ips()), None)
 
 
+def _start_refresh() -> None:
+    """Start the refresh thread (or replace an existing one)."""
+    global _thread
+    _stop.clear()
+    _thread = threading.Thread(target=_refresh_loop, daemon=True)
+    _thread.start()
+
+
 def enable() -> None:
     """Turn the AI lock on: persist the setting, then apply the down state.
 
@@ -102,7 +110,14 @@ def enable() -> None:
         firewall = cfg.setdefault("firewall", {})
         firewall["ai_lock"] = True
         settings.save(cfg)
-        _down()
+        if _tun is not None:
+            with _lock:
+                write_hosts(False)
+                _flush_dns()
+                _backend.apply(sorted(_load_saved_ips()), _tun)
+            _start_refresh()
+        else:
+            _down()
     except Exception as exc:
         disable()
         raise AiLockError(f"AI lock could not be enabled: {exc}") from exc
@@ -148,19 +163,17 @@ def apply_saved() -> None:
 def tunnel_up(tun_alias: str, server_ips) -> None:
     """Called once the tunnel routes are live: unlock, then keep rules fresh."""
     global _thread, _tun, _server_ips
+    _tun = tun_alias
+    _server_ips = list(server_ips or [])
     if not is_enabled():
         return
     try:
         with _lock:
-            _tun = tun_alias
-            _server_ips = list(server_ips or [])
             write_hosts(False)
             _flush_dns()
             _backend.apply(sorted(_load_saved_ips()), tun_alias)
 
-        _stop.clear()
-        _thread = threading.Thread(target=_refresh_loop, daemon=True)
-        _thread.start()
+        _start_refresh()
     except Exception as exc:
         logger.warning("ai_lock: tunnel_up failed: %s", exc)
 
@@ -168,12 +181,12 @@ def tunnel_up(tun_alias: str, server_ips) -> None:
 def tunnel_down() -> None:
     """Called on the first teardown step: stop refreshing and lock again."""
     global _thread, _tun
+    _tun = None
     if not is_enabled():
         return
     try:
         _stop.set()
         with _lock:
-            _tun = None
             _down()
     except Exception as exc:
         logger.warning("ai_lock: tunnel_down failed: %s", exc)
@@ -194,11 +207,13 @@ def refresh() -> int:
 
 def _refresh_loop() -> None:
     """Refresh the learned IPs now and every 120 s until _stop is set."""
-    while not _stop.wait(120):
+    while not _stop.is_set():
         try:
             refresh()
         except Exception as exc:
             logger.warning("ai_lock: refresh failed: %s", exc)
+        if _stop.wait(120):
+            break
 
 
 def _flush_dns() -> None:

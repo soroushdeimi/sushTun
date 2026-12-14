@@ -284,6 +284,45 @@ def test_apply_saved_noops_when_disabled(env):
     assert not env.block_present()
 
 
+def test_tunnel_hooks_record_state_even_when_disabled(env):
+    """tunnel_up/tunnel_down record state even when lock is off."""
+    # Tunnel up while lock is disabled: state recorded, no apply/thread.
+    ai_lock.tunnel_up("utun5", ["10.0.0.1"])
+    assert ai_lock._tun == "utun5"
+    assert ai_lock._server_ips == ["10.0.0.1"]
+    assert env.backend.applies == []  # no apply when disabled
+    assert FakeThread.instances == []  # no thread when disabled
+    assert not env.block_present()  # hosts untouched
+
+    # Tunnel down while lock is disabled: _tun cleared, no apply.
+    ai_lock.tunnel_down()
+    assert ai_lock._tun is None
+    assert env.backend.applies == []  # still no apply
+    assert not ai_lock._stop.is_set()  # stop event untouched
+
+
+def test_enable_applies_up_state_when_tunnel_already_connected(env, monkeypatch):
+    """enable() applies the up state and starts refresh when tunnel is up."""
+    env.save_ips(["8.8.8.8", "8.8.4.4"])
+    ai_lock._tun = "utun2"
+    ai_lock._server_ips = ["9.9.9.9"]
+    env.backend.applies.clear()
+
+    ai_lock.enable()
+
+    # Setting persisted.
+    assert ai_lock.is_enabled() is True
+    # Up state applied (not down): hosts block removed, rules applied with tun.
+    assert not env.block_present()
+    assert env.backend.applies == [(["8.8.4.4", "8.8.8.8"], "utun2")]
+    # DNS flushed.
+    flushed = [c for c in env.proc_calls if "dscacheutil" in c or "killall" in c]
+    assert flushed
+    # Refresh thread started.
+    assert len(FakeThread.instances) == 1
+    assert FakeThread.instances[0].started is True
+
+
 def test_apply_saved_reinstalls_when_enabled(env):
     env.set_enabled(True)
     env.save_ips(["9.9.9.9"])
@@ -320,3 +359,27 @@ def test_flush_dns_ignores_failures(env, monkeypatch):
     monkeypatch.setattr(ai_lock.proc, "run", boom)
     monkeypatch.setattr(ai_lock.sys, "platform", "win32")
     ai_lock._flush_dns()  # must not raise
+
+
+def test_refresh_loop_refreshes_immediately(env, monkeypatch):
+    """_refresh_loop calls refresh() right away, then waits."""
+    env.set_enabled(True)
+    ai_lock.tunnel_up("utun0", ["203.0.113.7"])
+    env.backend.applies.clear()
+    monkeypatch.setattr(ai_lock, "learn_ips", lambda server_ips: ["7.7.7.7"])
+
+    # _stop.wait will return True immediately, so the loop exits after one refresh.
+    wait_calls: list[float] = []
+
+    def fake_wait(timeout):
+        wait_calls.append(timeout)
+        return True  # stop immediately after first wait
+
+    monkeypatch.setattr(ai_lock._stop, "wait", fake_wait)
+
+    ai_lock._refresh_loop()
+
+    # Refresh ran once (first iteration, before the wait).
+    assert env.backend.applies == [(["7.7.7.7"], "utun0")]
+    # Wait was called once, with 120.
+    assert wait_calls == [120]
