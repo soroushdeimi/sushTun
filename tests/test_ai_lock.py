@@ -1,6 +1,7 @@
 """AI lock: layer A (names) and layer B (IP learning) tests."""
 import json
 import socket
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -61,7 +62,7 @@ def test_hosts_without_block_removes_block():
 # >>> sushtun-ai-lock >>>
 0.0.0.0 example.com
 :: example.com
-# <<<
+# <<< sushtun-ai-lock <<<
 192.168.1.1 router
 """
     removed = ai_lock.hosts_without_block(text)
@@ -81,7 +82,7 @@ def test_hosts_without_block_preserves_rest():
     text = """# first line
 # >>> sushtun-ai-lock >>>
 0.0.0.0 test.com
-# <<<
+# <<< sushtun-ai-lock <<<
 # last line
 """
     removed = ai_lock.hosts_without_block(text)
@@ -241,3 +242,126 @@ def test_learn_ips_skips_unresolvable_names(tmp_path):
 
             # One resolved, others failed; result contains only the good one.
             assert "104.18.0.1" in learned
+
+
+def test_write_hosts_preserves_file_mode(tmp_path):
+    """write_hosts preserves the original file mode (fix 1)."""
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1 localhost\n")
+    hosts.chmod(0o644)
+
+    with patch.object(ai_lock, "HOSTS_PATH", hosts):
+        with patch.object(ai_lock, "blocked_names", return_value=[]):
+            ai_lock.write_hosts(blocked=True)
+
+        # After write, the mode is still 0o644 (not 0o600 from mkstemp).
+        mode = hosts.stat().st_mode & 0o777
+        assert mode == 0o644
+
+
+def test_hosts_with_block_crlf_line_endings():
+    """hosts_with_block uses CRLF when the text contains CRLF (fix 2)."""
+    original = "127.0.0.1 localhost\r\n"
+    with patch.object(ai_lock, "blocked_names", return_value=["example.com"]):
+        blocked = ai_lock.hosts_with_block(original)
+
+        # Block should use CRLF.
+        assert ai_lock.HOSTS_BLOCK_START in blocked
+        assert "0.0.0.0 example.com\r\n" in blocked
+        assert ":: example.com\r\n" in blocked
+
+        # No LF-only lines in the block.
+        lines_in_block = blocked.split(ai_lock.HOSTS_BLOCK_START)[1].split(ai_lock.HOSTS_BLOCK_END)[0]
+        assert "\n" in lines_in_block  # CRLF contains LF.
+        assert not any(line.endswith("\n") and not line.endswith("\r\n") for line in lines_in_block.splitlines())
+
+
+def test_write_hosts_preserves_crlf(tmp_path):
+    """write_hosts preserves CRLF line endings byte-for-byte (fix 2)."""
+    hosts = tmp_path / "hosts"
+    hosts.write_bytes(b"127.0.0.1 localhost\r\n192.168.1.1 router\r\n")
+
+    with patch.object(ai_lock, "HOSTS_PATH", hosts):
+        with patch.object(ai_lock, "blocked_names", return_value=["test.com"]):
+            ai_lock.write_hosts(blocked=True)
+
+        content = hosts.read_bytes()
+        # CRLF preserved.
+        assert b"127.0.0.1 localhost\r\n" in content
+        assert b"192.168.1.1 router\r\n" in content
+        assert ai_lock.HOSTS_BLOCK_START.encode() in content
+
+        # Remove block, CRLF still preserved.
+        ai_lock.write_hosts(blocked=False)
+        content = hosts.read_bytes()
+        assert content == b"127.0.0.1 localhost\r\n192.168.1.1 router\r\n"
+
+
+def test_hosts_path_platform_specific():
+    """HOSTS_PATH is set correctly for the current platform (fix 3)."""
+    import os
+    import sys
+
+    if sys.platform == "win32":
+        # Windows: SystemRoot/System32/drivers/etc/hosts.
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        expected = Path(system_root) / "System32/drivers/etc/hosts"
+        assert ai_lock.HOSTS_PATH == expected
+    else:
+        # Unix: /etc/hosts.
+        assert ai_lock.HOSTS_PATH == Path("/etc/hosts")
+
+
+def test_hosts_with_block_rebuilds_existing_block():
+    """hosts_with_block rebuilds an existing block so a changed domain list applies (fix 4)."""
+    with patch.object(ai_lock, "blocked_names", return_value=["example.com"]):
+        text1 = ai_lock.hosts_with_block("127.0.0.1 localhost\n")
+        assert "0.0.0.0 example.com" in text1
+
+        # Change the domain list and rebuild.
+        with patch.object(ai_lock, "blocked_names", return_value=["different.com"]):
+            text2 = ai_lock.hosts_with_block(text1)
+
+            # Old domain removed, new domain added.
+            assert "0.0.0.0 example.com" not in text2
+            assert "0.0.0.0 different.com" in text2
+
+            # Only one block present.
+            assert text2.count(ai_lock.HOSTS_BLOCK_START) == 1
+
+
+def test_learn_ips_removes_server_from_saved_and_prioritizes_fresh(tmp_path):
+    """learn_ips removes server IPs from saved and keeps fresh IPs first when over cap (fix 6)."""
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+
+    # Pre-load saved IPs including one that will become a server IP.
+    state_file = state_dir / "ai_lock.json"
+    saved_ips = ["1.1.1.1", "2.2.2.2", "3.3.3.3"]
+    state_file.write_text(json.dumps({"ips": saved_ips}))
+
+    with patch("xrayui.paths.state_dir", return_value=state_dir):
+        def fake_getaddrinfo(name, port, family, socktype):
+            if name == "api.openai.com":
+                # Returns a fresh IP and one that was already saved.
+                return [
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("4.4.4.4", 0)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 0)),
+                ]
+            raise socket.gaierror("not found")
+
+        with patch.object(ai_lock.socket, "getaddrinfo", side_effect=fake_getaddrinfo):
+            # 1.1.1.1 is a server IP, so it should be removed from saved.
+            # 4.4.4.4 is fresh, 2.2.2.2 and 3.3.3.3 are saved.
+            learned = ai_lock.learn_ips(["1.1.1.1"])
+
+            # 1.1.1.1 removed (was a server IP).
+            assert "1.1.1.1" not in learned
+            # Fresh IP (4.4.4.4) present.
+            assert "4.4.4.4" in learned
+            # Saved IPs (2.2.2.2, 3.3.3.3) preserved.
+            assert "2.2.2.2" in learned
+            assert "3.3.3.3" in learned
+
+            # Fresh IP should come first in the list (before saved).
+            assert learned[0] == "4.4.4.4"

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import tempfile
 from pathlib import Path
 
@@ -43,10 +44,13 @@ NAME_ONLY_HOSTS = [
 
 # Layer A hosts block marker in the OS hosts file.
 HOSTS_BLOCK_START = "# >>> sushtun-ai-lock >>>"
-HOSTS_BLOCK_END = "# <<<"
+HOSTS_BLOCK_END = "# <<< sushtun-ai-lock <<<"
 
-# Module constant so tests can redirect it to a tmp path.
-HOSTS_PATH = Path("/etc/hosts")
+# Platform-specific hosts file location.
+if sys.platform == "win32":
+    HOSTS_PATH = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/drivers/etc/hosts"
+else:
+    HOSTS_PATH = Path("/etc/hosts")
 
 # Layer B: learned AI IPs stored as JSON in state_dir.
 STATE_FILE = "ai_lock.json"
@@ -108,13 +112,13 @@ def blocked_names() -> list[str]:
 
 
 def hosts_with_block(text: str) -> str:
-    """Add the AI lock block if not already present (idempotent).
+    """Add or rebuild the AI lock block (idempotent when names unchanged).
 
-    Keeps all other lines byte-for-byte; only inserts the block at the end.
+    Keeps all other lines byte-for-byte. Rebuilds an existing block so a
+    changed domain list applies.
     """
-    if HOSTS_BLOCK_START in text:
-        # Already present, no change.
-        return text
+    # Remove any existing block first, so we can rebuild with current names.
+    text = hosts_without_block(text)
 
     names = blocked_names()
     lines = [HOSTS_BLOCK_START]
@@ -123,11 +127,14 @@ def hosts_with_block(text: str) -> str:
         lines.append(f"0.0.0.0 {name}")
         lines.append(f":: {name}")
     lines.append(HOSTS_BLOCK_END)
-    block = "\n".join(lines)
+
+    # Use CRLF when the text already contains CRLF.
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = newline.join(lines)
 
     # Preserve the original line ending style and ensure the block is at the end.
     if not text.endswith("\n") and not text.endswith("\r"):
-        text += "\n"
+        text += newline
 
     return text + block
 
@@ -162,14 +169,21 @@ def write_hosts(blocked: bool) -> None:
     """Write the OS hosts file with or without the AI lock block.
 
     Atomic (writes to a temp file, then renames). Refuses a symlink.
+    Preserves the original file mode and line endings (byte-for-byte).
     """
     if HOSTS_PATH.is_symlink():
         raise AiLockError(f"Refusing to write to symlinked hosts file: {HOSTS_PATH}")
 
     try:
-        text = HOSTS_PATH.read_text(encoding="utf-8")
+        # Read as bytes to preserve CRLF and encoding exactly.
+        raw = HOSTS_PATH.read_bytes()
+        text = raw.decode("utf-8", "surrogateescape")
+        # Preserve the original file mode.
+        stat = HOSTS_PATH.stat()
+        mode = stat.st_mode
     except FileNotFoundError:
         text = ""
+        mode = 0o644
 
     if blocked:
         new_text = hosts_with_block(text)
@@ -177,15 +191,17 @@ def write_hosts(blocked: bool) -> None:
         new_text = hosts_without_block(text)
 
     # Atomic write: create a temp file in the same directory, write, then rename.
-    # Use a named temp file so we can clean it up on error.
     tmp_fd, tmp_path = tempfile.mkstemp(
         dir=HOSTS_PATH.parent, prefix=".ai_lock_hosts_", suffix=".tmp"
     )
     try:
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
-            f.write(new_text)
+        # Write bytes, not text, to preserve line endings.
+        with os.fdopen(tmp_fd, "wb") as f:
+            f.write(new_text.encode("utf-8", "surrogateescape"))
             f.flush()
             os.fsync(f.fileno())
+        # Set the file mode before renaming.
+        os.chmod(tmp_path, mode)
         # Rename is atomic on POSIX and Windows.
         Path(tmp_path).replace(HOSTS_PATH)
     except Exception:
@@ -228,14 +244,20 @@ def learn_ips(server_ips: list[str]) -> list[str]:
 
     Only runs when the tunnel is up (caller must ensure). Resolves IP_HOSTS
     with socket.getaddrinfo, keeps only globally routable IPs (is_global),
-    drops the proxy server IPs, merges with saved IPs, caps at MAX_LEARNED_IPS,
-    saves to JSON in state_dir, and returns the full learned set.
+    drops the proxy server IPs (also from saved), merges with saved IPs,
+    caps at MAX_LEARNED_IPS (freshly resolved first), saves to JSON in
+    state_dir, and returns the full learned set.
 
     A name that fails to resolve is skipped.
     """
     saved = _load_saved_ips()
     server_set = set(server_ips)
 
+    # Remove server IPs from the saved set.
+    saved -= server_set
+
+    # Collect freshly resolved IPs.
+    fresh = set()
     for name in IP_HOSTS:
         try:
             # getaddrinfo returns (family, type, proto, canonname, sockaddr)
@@ -249,7 +271,7 @@ def learn_ips(server_ips: list[str]) -> list[str]:
                     ip_obj = ipaddress.ip_address(ip_str)
                     # Only globally routable (not loopback, private, etc.).
                     if ip_obj.is_global and ip_str not in server_set:
-                        saved.add(ip_str)
+                        fresh.add(ip_str)
                 except ValueError:
                     # Not a valid IP (shouldn't happen, but defensive).
                     continue
@@ -258,8 +280,9 @@ def learn_ips(server_ips: list[str]) -> list[str]:
             logger.debug("ai_lock: failed to resolve %s", name)
             continue
 
-    # Cap at the limit.
-    result = list(saved)[:MAX_LEARNED_IPS]
+    # Merge: fresh IPs first, then saved, capped at the limit.
+    merged = list(fresh) + list(saved)
+    result = merged[:MAX_LEARNED_IPS]
     _save_ips(set(result))
 
     return result
