@@ -175,7 +175,7 @@ class SecurityPage(QWidget):
         if self._ai_lock_supported:
             self.ai_lock.setChecked(self._read_ai_lock_enabled())
             set_help(self.ai_lock, _ai_lock_help(),
-                     tr("Your AI accounts never see your real IP, on or off the VPN."))
+                     tr("Keeps AI services off your real IP, on or off the VPN."))
             self.ai_lock.toggled.connect(self._toggle_ai_lock)
         else:
             # A platform it does not know means the row stays off and says why,

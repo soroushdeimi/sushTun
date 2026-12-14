@@ -2146,8 +2146,8 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Reach AI services only through the tunnel (AI lock)":
         "سرویس‌های هوش مصنوعی فقط از تونل (قفل هوش مصنوعی)",
     "Works even when the VPN is off.": "حتی وقتی VPN خاموش است کار می‌کند.",
-    "Your AI accounts never see your real IP, on or off the VPN.":
-        "حساب‌های هوش مصنوعی شما IP واقعی‌تان را نمی‌بینند، چه VPN روشن باشد چه خاموش.",
+    "Keeps AI services off your real IP, on or off the VPN.":
+        "سرویس‌های هوش مصنوعی را از IP واقعی‌تان دور نگه می‌دارد، چه VPN روشن باشد چه خاموش.",
     "Turning the AI lock on…": "قفل هوش مصنوعی روشن می‌شود…",
     "Turning the AI lock off…": "قفل هوش مصنوعی خاموش می‌شود…",
     "AI lock is on. Connect once so the tunnel can learn the addresses it has to block.":
