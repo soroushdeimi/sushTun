@@ -57,3 +57,69 @@ def test_a_login_launch_leaves_the_running_copy_hidden(monkeypatch):
                         lambda **kw: knocks.append(kw) or True)
     assert main_mod.main() == 0
     assert knocks == [{"show": False}]
+
+
+# -- the headless AI lock flags --------------------------------------------
+
+def _stub_headless(monkeypatch, argv, tmp_path):
+    """The pieces the headless flags share: no elevation round-trip, a tmp log."""
+    monkeypatch.setattr(main_mod.sys, "argv", argv)
+    monkeypatch.setattr(elevate, "apply_session_env", lambda a: a)
+    monkeypatch.setattr(elevate, "is_admin", lambda: True)
+    monkeypatch.setattr(elevate, "relaunch_as_admin", lambda: False)
+    monkeypatch.setattr(paths, "ensure_dirs", lambda: None)
+    log = tmp_path / "xray.log"
+    monkeypatch.setattr(paths, "log_file", lambda: log)
+    return log
+
+
+def test_ai_lock_apply_flag_reapplies_the_saved_state(monkeypatch, tmp_path):
+    from xrayui.core import ai_lock
+    _stub_headless(monkeypatch, ["sushtun", "--ai-lock-apply"], tmp_path)
+    applied = []
+    monkeypatch.setattr(ai_lock, "apply_saved", lambda: applied.append(1))
+    assert main_mod.main() == 0
+    assert applied == [1]
+
+
+def test_ai_lock_off_flag_turns_the_lock_off(monkeypatch, tmp_path):
+    from xrayui.core import ai_lock
+    _stub_headless(monkeypatch, ["sushtun", "--ai-lock-off"], tmp_path)
+    warnings = ["a rule stayed behind", "hosts not writable"]
+    monkeypatch.setattr(ai_lock, "disable", lambda: list(warnings))
+    assert main_mod.main() == 0
+
+
+def test_ai_lock_off_logs_each_warning_to_the_log_file(monkeypatch, tmp_path):
+    from xrayui.core import ai_lock
+    log = _stub_headless(monkeypatch, ["sushtun", "--ai-lock-off"], tmp_path)
+    monkeypatch.setattr(ai_lock, "disable", lambda: ["rule stayed behind"])
+    main_mod.main()
+    text = log.read_text(encoding="utf-8")
+    assert "[ai-lock] warning: rule stayed behind" in text
+
+
+def test_ai_lock_flags_run_without_the_ui(monkeypatch, tmp_path):
+    """The installer and package scripts run these with no display available."""
+    from xrayui.core import ai_lock
+    _stub_headless(monkeypatch, ["sushtun", "--ai-lock-off"], tmp_path)
+    started = []
+    monkeypatch.setattr(single_instance, "hand_over",
+                        lambda **kw: started.append(kw) or False)
+    monkeypatch.setattr(app_mod, "run", lambda argv, **kw: started.append("ui") or 0)
+    monkeypatch.setattr(ai_lock, "disable", lambda: [])
+    assert main_mod.main() == 0
+    assert started == []
+
+
+def test_ai_lock_off_still_exits_zero_when_disable_fails(monkeypatch, tmp_path):
+    """A failed removal must not abort the uninstaller mid-way."""
+    from xrayui.core import ai_lock
+    log = _stub_headless(monkeypatch, ["sushtun", "--ai-lock-off"], tmp_path)
+
+    def boom():
+        raise RuntimeError("rules could not be removed")
+
+    monkeypatch.setattr(ai_lock, "disable", boom)
+    assert main_mod.main() == 0
+    assert "off failed" in log.read_text(encoding="utf-8")

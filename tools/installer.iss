@@ -89,6 +89,11 @@ begin
     SaveStringToFile(ExpandConstant('{app}\.installed'), '', False);
 end;
 
+[UninstallRun]
+; Turn the AI lock off before the files it runs from are deleted, so its
+; firewall rules and hosts entries do not outlive the uninstall.
+Filename: "{app}\{#AppExe}"; Parameters: "--ai-lock-off"; Flags: runhidden waituntilterminated; RunOnceId: "AiLockOff"
+
 [UninstallDelete]
 Type: files; Name: "{app}\.installed"
 ; Everything the app wrote at runtime, which lives outside {app}. Profiles

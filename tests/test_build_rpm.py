@@ -34,3 +34,19 @@ def test_spec_carries_version_and_cleans_the_polkit_rule_only_on_removal(tmp_pat
     assert "@" not in text.replace("soroushdeimi@", "")
     assert '[ "$1" = 0 ]' in text
     assert '"/opt/sushtun"' in text
+
+
+def test_spec_turns_the_ai_lock_off_only_on_real_removal(tmp_path):
+    """$1 = 0 is the only removal; an upgrade passes $1 = 1 and must not
+    touch the AI lock. prerm-equivalent (%preun) runs while the exe still
+    exists, so the app can lift its own rules."""
+    rpm = _load()
+    (tmp_path / "opt").mkdir()
+    text = rpm.spec_text(tmp_path, "1.2.3")
+    assert "%preun" in text
+    preun = text.split("%preun", 1)[1].split("%postun", 1)[0]
+    assert '[ -x /opt/sushtun/sushtun ] && /opt/sushtun/sushtun --ai-lock-off || true' in preun
+    assert 'if [ "$1" = 0 ]; then' in preun
+    # %preun sits before %postun, which sits before the file list: rpm runs
+    # preun before deleting the old files.
+    assert text.index("%preun") < text.index("%postun")

@@ -89,6 +89,16 @@ if [ "$1" = purge ]; then
 fi
 """
 
+PRERM = f"""\
+#!/bin/sh
+set -e
+# Run before the files are deleted (an upgrade must not touch the AI lock),
+# so the app is still there to lift its own firewall rules and hosts block.
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    [ -x {EXE} ] && {EXE} --ai-lock-off || true
+fi
+"""
+
 
 def _control(version: str, arch: str, size_kb: int) -> str:
     # The bundle links against the build machine's glibc, so that is the floor.
@@ -151,6 +161,7 @@ def stage(onedir: Path, root: Path, version: str, arch: str) -> Path:
     _write(debian / "control", _control(version, arch, size_kb))
     _write(debian / "postinst", POSTINST, 0o755)
     _write(debian / "postrm", POSTRM, 0o755)
+    _write(debian / "prerm", PRERM, 0o755)
     return root
 
 
