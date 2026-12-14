@@ -100,6 +100,10 @@ def fake(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(_ai_lock_macos, "supported", lambda: True)
     monkeypatch.setattr(_firewall_macos, "supported", lambda: True)
+    pfconf = tmp_path / "pf.conf"  # CI runs this on Linux, which has none
+    pfconf.write_text('scrub-anchor "com.apple/*"\nanchor "com.apple/*"\n', encoding="utf-8")
+    monkeypatch.setattr(_ai_lock_macos, "_PFCONF", pfconf)
+    monkeypatch.setattr(_firewall_macos, "_PFCONF", pfconf)
     return pf
 
 

@@ -314,6 +314,8 @@ def test_enable_applies_up_state_when_tunnel_already_connected(env, monkeypatch)
     ai_lock._tun = "utun2"
     ai_lock._server_ips = ["9.9.9.9"]
     env.backend.applies.clear()
+    flushes = []
+    monkeypatch.setattr(ai_lock, "_flush_dns", lambda: flushes.append(1))
 
     ai_lock.enable()
 
@@ -323,8 +325,7 @@ def test_enable_applies_up_state_when_tunnel_already_connected(env, monkeypatch)
     assert not env.block_present()
     assert env.backend.applies == [(["8.8.4.4", "8.8.8.8"], "utun2")]
     # DNS flushed.
-    flushed = [c for c in env.proc_calls if "dscacheutil" in c or "killall" in c]
-    assert flushed
+    assert flushes
     # Refresh thread started.
     assert len(FakeThread.instances) == 1
     assert FakeThread.instances[0].started is True

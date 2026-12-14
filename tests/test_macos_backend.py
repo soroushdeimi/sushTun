@@ -541,7 +541,8 @@ def test_repair_restores_the_scoped_default_when_the_gateway_is_unchanged(monkey
                         lambda: NS(alias="en0", gateway="192.168.1.1"))
     monkeypatch.setattr(connection.network, "repair_tun_routes", lambda: None)
     monkeypatch.setattr(connection.network, "mac_ensure_scoped_default",
-                        lambda *a: calls.append(a) or True)
+                        lambda *a: calls.append(a) or True,
+                        raising=False)  # macOS-only attribute
     conn = connection.Connection.__new__(connection.Connection)
     conn.state = NS(is_connected=lambda: True, alias="en0", gateway="192.168.1.1")
     conn._log = lambda msg: None
