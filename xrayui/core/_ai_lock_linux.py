@@ -4,8 +4,9 @@ from __future__ import annotations
 import ipaddress
 import re
 import shutil
-import subprocess
 
+from .. import paths
+from . import proc
 from .ai_lock import AiLockError
 
 # nft table name.
@@ -50,10 +51,11 @@ def _build_script(ips: list[str], tun: str | None) -> str:
             # Skip unparseable.
             continue
 
-    lines = [f"add table inet {_TABLE}"]
-
-    # Delete the old table first if it exists (idempotent install).
-    lines.insert(0, f"delete table inet {_TABLE}")
+    # Order: add table first (so first install works), then delete (idempotent for re-install).
+    lines = [
+        f"add table inet {_TABLE}",
+        f"delete table inet {_TABLE}",
+    ]
 
     # Create the sets.
     lines.append(f"table inet {_TABLE} {{")
@@ -108,16 +110,20 @@ def apply(ips: list[str], tun: str | None) -> None:
 
     script = _build_script(ips, tun)
 
-    result = subprocess.run(
-        ["nft", "-f", "-"],
-        input=script,
-        capture_output=True,
-        text=True,
-    )
+    # Write the script to a temp file in state_dir, run nft -f on it, then unlink.
+    state_dir = paths.state_dir()
+    state_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = state_dir / "ai_lock.nft"
 
-    if result.returncode != 0:
-        error = result.stderr.strip() or result.stdout.strip() or "unknown error"
-        raise AiLockError(f"nft failed: {error}")
+    try:
+        tmp_path.write_text(script, encoding="utf-8")
+        result = proc.run(["nft", "-f", str(tmp_path)])
+
+        if result.returncode != 0:
+            error = result.stderr.strip() or result.stdout.strip() or "unknown error"
+            raise AiLockError(f"nft failed: {error}")
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def remove() -> list[str]:
@@ -128,11 +134,7 @@ def remove() -> list[str]:
     if not supported():
         return []
 
-    result = subprocess.run(
-        ["nft", "delete", "table", "inet", _TABLE],
-        capture_output=True,
-        text=True,
-    )
+    result = proc.run(["nft", "delete", "table", "inet", _TABLE])
 
     # Returncode 1 usually means the table doesn't exist, which is success for remove.
     if result.returncode == 0:
@@ -151,10 +153,6 @@ def is_active() -> bool:
     if not supported():
         return False
 
-    result = subprocess.run(
-        ["nft", "list", "table", "inet", _TABLE],
-        capture_output=True,
-        text=True,
-    )
+    result = proc.run(["nft", "list", "table", "inet", _TABLE])
 
     return result.returncode == 0

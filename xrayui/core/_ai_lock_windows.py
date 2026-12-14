@@ -12,6 +12,8 @@ from .ai_lock import AiLockError
 # before deleting the old one, leaving no gap.
 _GENERATIONS = ("a", "b")
 _MAX_ADDRESSES_PER_RULE = 200
+# 2000 addresses / 200 per rule = 10 batches per family.
+_MAX_BATCHES = 10
 _DESCRIPTION = "sushTun AI lock (removed on uninstall)"
 
 
@@ -26,13 +28,12 @@ def _rule_name(gen: str, family: str, batch: int) -> str:
 
 
 def _rule_names(gen: str) -> list[str]:
-    """All rule names for a generation."""
-    return [
-        _rule_name(gen, "v4", 1),
-        _rule_name(gen, "v4", 2),  # Up to 2 v4 rules (400 addresses).
-        _rule_name(gen, "v6", 1),
-        _rule_name(gen, "v6", 2),  # Up to 2 v6 rules (400 addresses).
-    ]
+    """All rule names for a generation (both families, all batches)."""
+    names = []
+    for batch in range(1, _MAX_BATCHES + 1):
+        names.append(_rule_name(gen, "v4", batch))
+        names.append(_rule_name(gen, "v6", batch))
+    return names
 
 
 def _all_rule_names() -> list[str]:
@@ -89,22 +90,21 @@ def apply(ips: list[str], tun: str | None) -> None:
     # Split IPs by version.
     v4, v6 = split_ips(ips)
 
-    # Determine the generations: use the current generation (a or b), and delete
-    # the old one after adding.
-    current_gen = "a"
-    old_gen = "b"
+    # Detect which generation is active (has rules). Check both v4 and v6.
+    # If neither has rules, default to "a" as active.
+    active_gen = "a"
+    if _exists(_rule_name("a", "v4", 1)) or _exists(_rule_name("a", "v6", 1)):
+        active_gen = "a"
+    elif _exists(_rule_name("b", "v4", 1)) or _exists(_rule_name("b", "v6", 1)):
+        active_gen = "b"
 
-    # Check which generation is currently active (if any).
-    if _exists(_rule_name("a", "v4", 1)):
-        current_gen = "a"
-        old_gen = "b"
-    elif _exists(_rule_name("b", "v4", 1)):
-        current_gen = "b"
-        old_gen = "a"
+    # The new generation is the one that is NOT active.
+    new_gen = "b" if active_gen == "a" else "a"
 
-    # Build the new rules for the current generation.
-    # The new generation replaces the old one, so we use the opposite generation.
-    new_gen = "b" if current_gen == "a" else "a"
+    # First, delete any leftover rules in the new generation (so names don't duplicate).
+    for name in _rule_names(new_gen):
+        if _exists(name):
+            proc.run(_delete_argv(name))
 
     new_rules = []
 
@@ -134,8 +134,8 @@ def apply(ips: list[str], tun: str | None) -> None:
                 raise AiLockError(f"could not add firewall rule {name}: {error}")
             added_names.append(name)
 
-        # Success: delete the old generation's rules.
-        for name in _rule_names(old_gen):
+        # Success: delete the OLD generation's rules (the one that was active before).
+        for name in _rule_names(active_gen):
             if _exists(name):
                 proc.run(_delete_argv(name))
 
