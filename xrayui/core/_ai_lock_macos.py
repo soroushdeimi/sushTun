@@ -291,12 +291,12 @@ def apply(ips: list[str], tun: str | None) -> None:
 
         # Enable pf with a token.
         en = _pf(["-E"])
-        token = _extract_token(en.stdout)
+        token = _extract_token(en.stdout + en.stderr)  # the token is on stderr
         if en.returncode != 0 or not token:
             raise AiLockError("could not enable pf")
 
         # Update the state with the token.
-        _save_state({"original": original, "anchor_rules": anchor_rules,
+        _save_state({"original": live_before, "anchor_rules": anchor_rules,
                      "token": token, "active": True})
 
         # Verify it is actually live.
@@ -379,7 +379,7 @@ def remove() -> list[str]:
                 restore.unlink(missing_ok=True)
 
     # Flush the anchor (no-op if empty).
-    _pf(["-a", ANCHOR, "-F"])
+    _pf(["-a", ANCHOR, "-F", "all"])
 
     # Release the token.
     if token:

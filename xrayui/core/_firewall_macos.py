@@ -274,7 +274,7 @@ def _install_steps(tun_alias: str, server_ips, allow_lan: bool, original: str, *
 
     # Enable pf with a token; releasing it on remove restores the prior state.
     en = _pf(["-E"])
-    token = _extract_token(en.stdout)
+    token = _extract_token(en.stdout + en.stderr)  # the token is on stderr
     if en.returncode != 0 or not token:
         raise FirewallError("could not enable pf")
     save_state({"kind": "macos", "original": original, "token": token,
@@ -325,7 +325,7 @@ def remove() -> list[str]:
                 restore.unlink(missing_ok=True)
 
     # Drop the anchor rules so a leftover cannot filter anything.
-    _pf(["-a", ANCHOR, "-F"])  # flush the anchor (no-op if empty)
+    _pf(["-a", ANCHOR, "-F", "all"])  # flush the anchor (no-op if empty)
 
     if token:
         if _pf(["-X", token]).returncode != 0:

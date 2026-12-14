@@ -528,3 +528,23 @@ def test_parked_backup_transfers_only_after_state_save(monkeypatch, tmp_path):
         assert conn.state.dns_state() == dns
         assert not conn.state.pending()
         conn.state.clear()
+
+
+def test_repair_restores_the_scoped_default_when_the_gateway_is_unchanged(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from xrayui.core import connection
+
+    calls = []
+    monkeypatch.setattr(connection, "IS_MAC", True)
+    monkeypatch.setattr(connection.network, "detect_interface",
+                        lambda: NS(alias="en0", gateway="192.168.1.1"))
+    monkeypatch.setattr(connection.network, "repair_tun_routes", lambda: None)
+    monkeypatch.setattr(connection.network, "mac_ensure_scoped_default",
+                        lambda *a: calls.append(a) or True)
+    conn = connection.Connection.__new__(connection.Connection)
+    conn.state = NS(is_connected=lambda: True, alias="en0", gateway="192.168.1.1")
+    conn._log = lambda msg: None
+
+    assert "en0" in conn.repair_route_if_needed()
+    assert calls == [("en0", "192.168.1.1")]

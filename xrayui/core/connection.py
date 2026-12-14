@@ -747,6 +747,11 @@ class Connection:
         if network.repair_tun_routes():
             restored = "Missing tunnel routes restored."
             self._log(restored)
+        # A network flap can drop it without moving the gateway, and pinned
+        # direct/bypass sockets then fail with "network is unreachable".
+        if IS_MAC and network.mac_ensure_scoped_default(iface.alias, iface.gateway):
+            restored = f"Restored the missing default route scoped to {iface.alias}."
+            self._log(restored)
         if iface.gateway == self.state.gateway:
             return restored
         server_ip = self.state.server_ip
@@ -754,8 +759,6 @@ class Connection:
             return None
         old_gateway = self.state.gateway
         network.replace_host_route(server_ip, iface.gateway)
-        if IS_MAC:
-            network.mac_ensure_scoped_default(iface.alias, iface.gateway)
         self.state.update_gateway(iface.gateway)
         if not IS_MAC and self._killswitch_active:
             # The uplink table still points at the old gateway; refresh it.
