@@ -746,17 +746,31 @@ def _linux_uplink_table() -> None:
 
 
 def _linux_uplink_table_deletes(dev: str) -> list[list[str]]:
-    """The argv that delete the uplink table's rules and routes (v4 and v6),
-    for the given uplink device. Best effort: a rule or route whose owner is
-    already gone fails, and that is fine — like every teardown delete."""
-    return [
-        ["ip", "rule", "del", "oif", dev, "lookup", str(KILLSWITCH_TABLE),
-         "priority", str(KILLSWITCH_RULE_PRIORITY)],
-        ["ip", "-6", "rule", "del", "oif", dev, "lookup", str(KILLSWITCH_TABLE),
-         "priority", str(KILLSWITCH_RULE_PRIORITY)],
-        ["ip", "route", "flush", "table", str(KILLSWITCH_TABLE)],
-        ["ip", "-6", "route", "flush", "table", str(KILLSWITCH_TABLE)],
-    ]
+    """The argv that delete the uplink table's rules and routes (v4 and v6).
+    The rules name the uplink device, so with none found (the link is gone)
+    only the table is flushed. Best effort either way: a rule or route whose
+    owner is already gone fails, and that is fine — like every teardown
+    delete."""
+    cmds = [["ip", "route", "flush", "table", str(KILLSWITCH_TABLE)],
+            ["ip", "-6", "route", "flush", "table", str(KILLSWITCH_TABLE)]]
+    if dev:
+        cmds += [
+            ["ip", "rule", "del", "oif", dev, "lookup", str(KILLSWITCH_TABLE),
+             "priority", str(KILLSWITCH_RULE_PRIORITY)],
+            ["ip", "-6", "rule", "del", "oif", dev, "lookup", str(KILLSWITCH_TABLE),
+             "priority", str(KILLSWITCH_RULE_PRIORITY)],
+        ]
+    return cmds
+
+
+def _linux_uplink_dev() -> str:
+    """The current uplink device, or "" when it cannot be read (a missing
+    helper, no route): teardown deletes are best effort and never raise."""
+    try:
+        iface = _linux_detect()
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return iface.alias if iface else ""
 
 
 def add_killswitch_routes() -> None:
@@ -819,9 +833,7 @@ def remove_killswitch_routes() -> None:
                 for dest in KILLSWITCH_SPLIT]
         cmds += [["ip", "-6", "route", "del", "blackhole", dest]
                  for dest in KILLSWITCH_V6_SPLIT]
-        iface = _linux_detect()
-        if iface:
-            cmds += _linux_uplink_table_deletes(iface.alias)
+        cmds += _linux_uplink_table_deletes(_linux_uplink_dev())
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(_run_best_effort, cmds))
 
@@ -876,9 +888,7 @@ def remove_routes(server_ip: str | None = None) -> None:
                     for dest in KILLSWITCH_SPLIT)
         cmds.extend(["ip", "-6", "route", "del", "blackhole", dest]
                     for dest in KILLSWITCH_V6_SPLIT)
-        iface = _linux_detect()
-        if iface:
-            cmds += _linux_uplink_table_deletes(iface.alias)
+        cmds += _linux_uplink_table_deletes(_linux_uplink_dev())
         if server_ip:
             cmds.append(["ip", "route", "del", server_ip])
     with ThreadPoolExecutor(max_workers=6) as pool:
