@@ -141,9 +141,8 @@ def test_linux_uplink_table_is_installed_before_the_blackholes(monkeypatch):
     ]
     assert ["ip", "rule", "add", "oif", UPLINK_DEV, "lookup", str(UPLINK_TABLE),
             "priority", str(UPLINK_RULE)] in calls
-    # The uplink table exists before the blackholes: bound sockets look the
-    # blackhole prefixes up in it (longest-prefix wins), and a missing table
-    # must abort the install instead of killing bypass traffic.
+    # The table and rule go in before the blackholes, so a bound lookup never
+    # resolves to one; a refused install raises before any blackhole exists.
     blackholes = [c for c in calls
                   if c[:3] == ["ip", "route", "add"] and "blackhole" in c]
     assert all(calls.index(c) > calls.index(subnet[1]) for c in blackholes)
