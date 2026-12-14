@@ -36,7 +36,7 @@ import tempfile
 from pathlib import Path
 
 from .. import paths
-from . import proc
+from . import _ai_lock_macos, proc
 from ._firewall_common import (
     DHCP_V4,
     DHCP_V6,
@@ -127,12 +127,19 @@ def _insert_anchor_line(main_ruleset: str) -> str:
     """Return the main ruleset with our anchor line added before Apple's
     filter anchor. Raises if no safe insertion point is found: a misplaced
     anchor would either weaken the lockdown or break other rules, and we must
-    never claim protection that is not actually in force."""
+    never claim protection that is not actually in force.
+
+    Also ensures the AI lock anchor line is present (if active) and placed
+    before our own anchor line.
+    """
     lines = main_ruleset.splitlines()
     for i, line in enumerate(lines):
         if _APPLE_ANCHOR.match(line):
+            # Insert our anchor line before Apple's anchor.
             lines.insert(i, _ANCHOR_LINE)
-            return "\n".join(lines) + "\n"
+            result = "\n".join(lines) + "\n"
+            # Pass through the AI lock export to ensure its anchor line is present.
+            return _ai_lock_macos.export_with_anchor(result)
     raise FirewallError(
         "could not find Apple's pf anchor to place the sushtun anchor before; "
         "refusing to modify the main ruleset")
@@ -189,7 +196,8 @@ def _live_anchors_unsafe(original: str) -> bool:
         return True  # cannot inspect: treat as unsafe
     live = _anchor_names(r.stdout)
     in_file = _anchor_names(original)
-    return bool(live - in_file - {ANCHOR})
+    # Our anchors (sushtun and sushtun-ai) are expected; anything else is unsafe.
+    return bool(live - in_file - {ANCHOR, "sushtun-ai"})
 
 
 def _read_main_ruleset() -> str:
@@ -209,6 +217,9 @@ def install(tun_alias: str, server_ips, allow_lan: bool, *,
     remove()
     try:
         original = _read_main_ruleset()
+        # Ensure the AI lock anchor line is present (if active) so it survives
+        # this firewall install and a subsequent remove.
+        original = _ai_lock_macos.export_with_anchor(original)
     except OSError as exc:
         raise FirewallError(f"could not read {_PFCONF}: {exc}") from exc
 
