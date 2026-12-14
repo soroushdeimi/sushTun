@@ -731,6 +731,13 @@ class Connection:
         if IS_MAC:
             network.mac_ensure_scoped_default(iface.alias, iface.gateway)
         self.state.update_gateway(iface.gateway)
+        if not IS_MAC and self._killswitch_active:
+            # The uplink table still points at the old gateway; refresh it.
+            # A failure must not break the repair (the route is already in).
+            try:
+                network.add_killswitch_routes()
+            except (OSError, RuntimeError) as exc:
+                self._log(f"WARNING: kill switch could not be refreshed: {exc}")
         msg = f"Gateway changed ({old_gateway} -> {iface.gateway}) — route to server refreshed."
         self._log(msg)
         return msg
