@@ -362,22 +362,11 @@ def remove() -> list[str]:
         # Nothing installed.
         return warnings
 
-    original = state.get("original") or ""
     token = state.get("token") or ""
 
-    # Restore the main ruleset only if our anchor reference is still present.
-    if _main_ruleset_has_anchor():
-        if not original:
-            warnings.append("AI lock anchor present but no saved original; "
-                           "could not restore the main ruleset")
-        else:
-            restore = _write_temp(original)
-            try:
-                if _pf(["-f", str(restore)]).returncode != 0:
-                    warnings.append("could not restore the main pf ruleset")
-            finally:
-                restore.unlink(missing_ok=True)
-
+    # The main ruleset is deliberately not reloaded: `pfctl -sr` has no nat/rdr
+    # lines, and a reload could drop the connect firewall's or another app's
+    # anchor. An anchor reference with nothing in it filters nothing.
     # Flush the anchor (no-op if empty).
     _pf(["-a", ANCHOR, "-F", "all"])
 

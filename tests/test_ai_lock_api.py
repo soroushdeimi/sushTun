@@ -391,3 +391,9 @@ def test_refresh_loop_refreshes_immediately(env, monkeypatch):
     assert env.backend.applies == [(["7.7.7.7"], "utun0")]
     # Wait was called once, with 120.
     assert wait_calls == [120]
+
+
+def test_write_hosts_leaves_an_unchanged_file_alone(env):
+    before = ai_lock.HOSTS_PATH.stat().st_ino
+    ai_lock.write_hosts(False)  # no block to remove
+    assert ai_lock.HOSTS_PATH.stat().st_ino == before
