@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 
 from .. import paths
-from . import proc, settings, strict
+from . import _ai_lock_boot, proc, settings, strict
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +110,7 @@ def enable() -> None:
         firewall = cfg.setdefault("firewall", {})
         firewall["ai_lock"] = True
         settings.save(cfg)
+        _ai_lock_boot.install()
         if _tun is not None:
             with _lock:
                 write_hosts(False)
@@ -135,6 +136,10 @@ def disable() -> list[str]:
         warnings.extend(_backend.remove())
     except Exception as exc:
         warnings.append(f"AI lock rules could not be removed: {exc}")
+    try:
+        _ai_lock_boot.uninstall()
+    except Exception as exc:
+        warnings.append(f"AI lock boot persistence could not be removed: {exc}")
     try:
         write_hosts(False)
     except Exception as exc:

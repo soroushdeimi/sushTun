@@ -63,6 +63,13 @@ class _FakeThreadModule:
     Event = threading.Event
 
 
+@pytest.fixture(autouse=True)
+def _no_boot_persistence(monkeypatch):
+    # Boot persistence touches /etc and /Library; the boot tests cover it.
+    monkeypatch.setattr(ai_lock._ai_lock_boot, "install", lambda: None)
+    monkeypatch.setattr(ai_lock._ai_lock_boot, "uninstall", lambda: None)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     """A fake backend, a tmp hosts file and state dir, and no real threads."""
