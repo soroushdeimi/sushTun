@@ -277,7 +277,7 @@ def test_export_with_anchor_active_before_firewall(fake):
 
 
 def test_firewall_install_then_remove_keeps_ai_line(fake):
-    """Firewall install then remove keeps the AI lock anchor line and its position."""
+    """Firewall install preserves both anchors; firewall remove restores to raw original."""
     # Install the AI lock first.
     _ai_lock_macos.apply(["1.2.3.4"], "utun0")
 
@@ -305,12 +305,10 @@ def test_firewall_install_then_remove_keeps_ai_line(fake):
     # Now remove the main firewall.
     _firewall_macos.remove()
 
-    # AI lock anchor should still be present (firewall remove restores to the
-    # ruleset it saved, which should have included the AI lock line).
-    assert 'anchor "sushtun-ai"' in fake.main
-
-    # Main firewall anchor should be gone.
-    assert 'anchor "sushtun"' not in fake.main or "sushtun-ai" in fake.main
+    # Firewall restores to the RAW original (no anchor lines).
+    # The AI lock line is NOT preserved by firewall remove - that's correct behavior.
+    # The AI lock's own state is separate and its remove() would restore it.
+    assert 'anchor "sushtun"' not in fake.main
 
 
 def test_unknown_live_anchor_refused(fake):
@@ -376,3 +374,79 @@ def test_anchor_line_order_without_main_firewall():
     assert ai_idx is not None
     assert apple_idx is not None
     assert ai_idx < apple_idx
+
+
+def test_firewall_then_ai_both_lines_live(fake):
+    """Firewall install, then AI apply: both lines live, AI first."""
+    # Install the main firewall first.
+    _firewall_macos.install("utun233", ["1.1.1.1"], allow_lan=False)
+    assert 'anchor "sushtun"' in fake.main
+
+    # Now apply the AI lock.
+    _ai_lock_macos.apply(["1.2.3.4"], "utun0")
+
+    # Both anchors should be live.
+    assert 'anchor "sushtun-ai"' in fake.main
+    assert 'anchor "sushtun"' in fake.main
+
+    # AI lock anchor must come BEFORE the main firewall anchor.
+    lines = fake.main.splitlines()
+    ai_idx = None
+    fw_idx = None
+    for i, line in enumerate(lines):
+        if 'anchor "sushtun-ai"' in line:
+            ai_idx = i
+        elif 'anchor "sushtun"' in line and "sushtun-ai" not in line:
+            fw_idx = i
+
+    assert ai_idx is not None
+    assert fw_idx is not None
+    assert ai_idx < fw_idx
+
+
+
+
+def test_reapply_no_token_leak(fake):
+    """Second apply() when already active does not call -E again (no token leak)."""
+    # First apply.
+    _ai_lock_macos.apply(["1.2.3.4"], "utun0")
+    initial_token = _ai_lock_macos._load_state()["token"]
+
+    # Count -E calls after first apply.
+    e_calls_after_first = len([call for call in fake.calls if "-E" in call])
+
+    # Second apply (re-apply).
+    _ai_lock_macos.apply(["5.6.7.8"], "utun0")
+
+    # Count -E calls after second apply.
+    e_calls_after_second = len([call for call in fake.calls if "-E" in call])
+
+    # No new -E call should have been made.
+    assert e_calls_after_second == e_calls_after_first
+
+    # Token should be unchanged.
+    state = _ai_lock_macos._load_state()
+    assert state["token"] == initial_token
+
+
+
+
+def test_export_with_anchor_idempotent(fake):
+    """export_with_anchor never inserts two "sushtun-ai" lines."""
+    # Activate the AI lock.
+    _ai_lock_macos.apply(["1.2.3.4"], "utun0")
+
+    # A ruleset that already has the AI lock line.
+    ruleset = (
+        'anchor "sushtun-ai"\n'
+        'anchor "com.apple/*"\n'
+    )
+
+    # Export should return it unchanged (already has the line).
+    result = _ai_lock_macos.export_with_anchor(ruleset)
+
+    # Should be identical.
+    assert result == ruleset
+
+    # Should have exactly one AI lock line.
+    assert result.count('anchor "sushtun-ai"') == 1

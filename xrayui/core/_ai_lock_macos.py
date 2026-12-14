@@ -180,10 +180,16 @@ def export_with_anchor(ruleset: str) -> str:
     This is called by _firewall_macos before loading any main ruleset, so the
     AI lock anchor line is preserved across firewall install/remove cycles.
     The line goes BEFORE the main firewall's anchor (if present) or Apple's anchor.
+
+    Idempotent: never inserts a duplicate line.
     """
     state = _load_state()
     if not state or not state.get("active"):
         # AI lock is not active: return the ruleset unchanged.
+        return ruleset
+
+    # Already has our line: return unchanged (idempotent).
+    if _ANCHOR_LINE in ruleset:
         return ruleset
 
     lines = ruleset.splitlines()
@@ -211,27 +217,52 @@ def apply(ips: list[str], tun: str | None) -> None:
     if not supported():
         raise AiLockError("pfctl not found")
 
-    # Validate IPs.
+    # Filter unparseable IPs before building rules.
+    valid_ips = []
     for ip_str in ips:
         try:
             ipaddress.ip_address(ip_str)
+            valid_ips.append(ip_str)
         except ValueError:
-            # Skip unparseable IPs.
             continue
 
     # Build the anchor rules.
-    anchor_rules = build_anchor_rules(ips, tun)
+    anchor_rules = build_anchor_rules(valid_ips, tun)
 
-    # Read the base ruleset.
+    # Check if this is a re-apply (live ruleset already has our line, state has a token).
+    state = _load_state()
+    is_reapply = (_main_ruleset_has_anchor() and state and state.get("token"))
+
+    if is_reapply:
+        # Re-apply: reload ONLY the anchor, do not reload main ruleset or call -E.
+        rules_file = _write_temp(anchor_rules)
+        try:
+            if _pf(["-a", ANCHOR, "-f", str(rules_file)]).returncode != 0:
+                raise AiLockError("could not reload the AI lock anchor rules")
+        finally:
+            rules_file.unlink(missing_ok=True)
+
+        # Update the state with the new anchor rules (keep the existing token).
+        _save_state({"original": state.get("original", ""),
+                     "anchor_rules": anchor_rules,
+                     "token": state.get("token", ""),
+                     "active": True})
+        return
+
+    # First apply: build the main ruleset with BOTH anchor lines.
     original = _read_main_ruleset()
 
-    # Save the original for recovery.
-    _save_state({"original": original, "anchor_rules": anchor_rules, "token": "", "active": True})
+    # Capture the current live ruleset (which may have the firewall's anchor line).
+    r = _pf(["-sr"])
+    live_before = r.stdout if r.returncode == 0 else original
+
+    # Insert our anchor line and preserve the main firewall's line if it's live.
+    combined = _insert_both_anchor_lines(original)
+
+    # Save the live ruleset BEFORE our changes for recovery (preserves firewall line if present).
+    _save_state({"original": live_before, "anchor_rules": anchor_rules, "token": "", "active": True})
 
     try:
-        # Insert our anchor line into the main ruleset.
-        combined = _insert_anchor_line(original)
-
         # Write to a temp file and validate.
         check = _write_temp(combined)
         try:
@@ -273,27 +304,50 @@ def apply(ips: list[str], tun: str | None) -> None:
             raise AiLockError("AI lock installed but could not be verified live")
 
     except AiLockError:
-        # Roll back on failure.
-        remove()
+        # Roll back on first-apply failure only (re-apply does not call remove()).
+        if not is_reapply:
+            remove()
         raise
 
 
-def _insert_anchor_line(main_ruleset: str) -> str:
-    """Return the main ruleset with our anchor line added before the main firewall's
-    anchor or Apple's anchor. Raises if no safe insertion point is found.
-    """
-    lines = main_ruleset.splitlines()
-    for i, line in enumerate(lines):
-        if _MAIN_FIREWALL_ANCHOR.match(line):
-            lines.insert(i, _ANCHOR_LINE)
-            return "\n".join(lines) + "\n"
-        if _APPLE_ANCHOR.match(line):
-            lines.insert(i, _ANCHOR_LINE)
-            return "\n".join(lines) + "\n"
+def _insert_both_anchor_lines(main_ruleset: str) -> str:
+    """Return the main ruleset with BOTH anchor lines: our "sushtun-ai" first,
+    then "sushtun" if the live ruleset currently has it.
 
-    raise AiLockError(
-        "could not find a safe insertion point for the AI lock anchor; "
-        "refusing to modify the main ruleset")
+    This preserves the connect-time firewall when the AI lock is installed.
+    """
+    # Check if the main firewall's anchor is live.
+    r = _pf(["-sr"])
+    firewall_live = r.returncode == 0 and 'anchor "sushtun"' in r.stdout
+
+    lines = main_ruleset.splitlines()
+
+    # Build the output with both lines.
+    result = []
+    ai_inserted = False
+    firewall_inserted = False
+
+    for line in lines:
+        # Before Apple's anchor or end, insert our lines.
+        if _APPLE_ANCHOR.match(line) and not ai_inserted:
+            # Insert our AI lock line first.
+            result.append(_ANCHOR_LINE)
+            ai_inserted = True
+
+            # If the firewall is live, insert its line too (if not already present).
+            if firewall_live and not firewall_inserted:
+                result.append('anchor "sushtun"')
+                firewall_inserted = True
+
+        result.append(line)
+
+    # If we never found Apple's anchor, raise an error.
+    if not ai_inserted:
+        raise AiLockError(
+            "could not find a safe insertion point for the AI lock anchor; "
+            "refusing to modify the main ruleset")
+
+    return "\n".join(result) + "\n"
 
 
 def remove() -> list[str]:

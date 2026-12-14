@@ -132,14 +132,15 @@ def _insert_anchor_line(main_ruleset: str) -> str:
     Also ensures the AI lock anchor line is present (if active) and placed
     before our own anchor line.
     """
-    lines = main_ruleset.splitlines()
+    # First, pass through the AI lock export to ensure its anchor line is present.
+    with_ai = _ai_lock_macos.export_with_anchor(main_ruleset)
+
+    lines = with_ai.splitlines()
     for i, line in enumerate(lines):
         if _APPLE_ANCHOR.match(line):
             # Insert our anchor line before Apple's anchor.
             lines.insert(i, _ANCHOR_LINE)
-            result = "\n".join(lines) + "\n"
-            # Pass through the AI lock export to ensure its anchor line is present.
-            return _ai_lock_macos.export_with_anchor(result)
+            return "\n".join(lines) + "\n"
     raise FirewallError(
         "could not find Apple's pf anchor to place the sushtun anchor before; "
         "refusing to modify the main ruleset")
@@ -216,10 +217,8 @@ def install(tun_alias: str, server_ips, allow_lan: bool, *,
     # pf enable token; clear them so we always start from the clean ruleset.
     remove()
     try:
+        # Save the RAW /etc/pf.conf as the original for recovery.
         original = _read_main_ruleset()
-        # Ensure the AI lock anchor line is present (if active) so it survives
-        # this firewall install and a subsequent remove.
-        original = _ai_lock_macos.export_with_anchor(original)
     except OSError as exc:
         raise FirewallError(f"could not read {_PFCONF}: {exc}") from exc
 
