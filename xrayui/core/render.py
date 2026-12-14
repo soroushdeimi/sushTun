@@ -155,8 +155,6 @@ def build_text(
     # and must not be silently rendered as if it protected anything.
     # The AI lock routes the same protected names through the tunnel, so it
     # rides the strict rule even when strict itself is off.
-    # The AI lock routes the same protected names through the tunnel, so it
-    # rides the strict rule even when strict itself is off.
     if ai_lock.is_enabled():
         strict_cfg = {**(strict_cfg or {}), "enabled": True, "ai_protect": True}
     strict_on = strict_cfg is not None and not serverless_mod.is_only(profile_entry)
