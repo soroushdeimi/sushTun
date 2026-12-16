@@ -25,7 +25,7 @@ SOURCES: dict[str, str] = {
     "Loyalsoldier":
         "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/{name}",
     "Chocolate4U (Iran)":
-        "https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/{name}",
+        "https://github.com/FDeghy/Iran-v2ray-rules/releases/latest/download/{name}",
 }
 
 _MIN_SIZE = 100 * 1024  # a truncated download or an HTML error page is nowhere near this
