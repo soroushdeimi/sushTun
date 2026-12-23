@@ -330,9 +330,9 @@ def load() -> dict:
 def load_problem() -> str:
     """What load() did about a bad file; "" while there is nothing to say.
 
-    Kept until save() succeeds: load() runs on every connect, and clearing it
-    on the next good read would erase the message before the UI ever showed
-    it. save() is the moment the settings on screen are the fixed ones."""
+    Cleared by save() and by a load() that finds no file at all; a good load
+    leaves it, since load() runs on every connect and the UI shows the message
+    after the load that produced it, not after the next one."""
     return _problem
 
 
