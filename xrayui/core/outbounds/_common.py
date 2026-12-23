@@ -134,6 +134,9 @@ def stream_settings(p: Profile) -> dict:
                 download_extra = download_xhttp.get("extra")
                 if isinstance(download_extra, dict):
                     download_xhttp["extra"] = _mirror_session_keys(download_extra)
+                # The download path can carry the session keys directly on
+                # its own xhttpSettings, not only inside extra.
+                _mirror_session_keys(download_xhttp)
         if extra:
             xhttp["extra"] = _mirror_session_keys(extra)
         stream["xhttpSettings"] = xhttp

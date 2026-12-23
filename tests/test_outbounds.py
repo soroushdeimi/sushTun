@@ -588,6 +588,22 @@ def test_the_download_settings_extra_gets_the_twin_too():
     assert download_extra["sessionIDKey"] == "abc"
 
 
+def test_the_download_xhttp_settings_gets_the_twin_directly():
+    # The download path can carry the session keys on its own
+    # xhttpSettings, not only inside extra.
+    extra = {"downloadSettings": {**_DOWNLOAD,
+                                  "xhttpSettings": {
+                                      "sessionPlacement": "path",
+                                      "sessionKey": "abc"}}}
+    rendered = outbounds.build(_xhttp_session(**extra), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    download_xhttp = rendered["downloadSettings"]["xhttpSettings"]
+    assert download_xhttp["sessionPlacement"] == "path"
+    assert download_xhttp["sessionIDPlacement"] == "path"
+    assert download_xhttp["sessionKey"] == "abc"
+    assert download_xhttp["sessionIDKey"] == "abc"
+
+
 def test_the_stored_profile_is_never_touched():
     p = _xhttp_session(sessionPlacement="path", sessionKey="abc")
     outbounds.build(p, "proxy")
