@@ -37,18 +37,47 @@ IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
 SOCKS_HOST = "127.0.0.1"
 SOCKS_PORT = coreopts.DEFAULT_SOCKS_PORT
+# The kill switch blackholes the whole IPv4 space, and the IPv6 blackholes
+# cover the server's own address too, so an IPv6-only server cannot be
+# reached with the kill switch on. Refused before anything is torn down.
+_IPV6_KILLSWITCH_ERROR = (
+    "This server only has an IPv6 address, which does not work together with "
+    "the kill switch. Turn the kill switch off or use another server.")
 
 
 class ConnectError(Exception):
     pass
 
 
-def _resolve(host: str) -> str:
+def _literal(host: str) -> str | None:
+    """An address written out in the host string itself, without brackets."""
+    bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
     try:
-        socket.inet_aton(host)
-        return host
+        socket.inet_aton(bare)
     except OSError:
+        pass
+    else:
+        return bare
+    try:
+        socket.inet_pton(socket.AF_INET6, bare)
+    except (OSError, ValueError):
+        return None
+    return bare
+
+
+def _resolve(host: str) -> str:
+    literal = _literal(host)
+    if literal is not None:
+        return literal
+    try:
         return socket.gethostbyname(host)
+    except OSError:
+        # No IPv4 (a dead DNS answers the same way): an IPv6-only server is
+        # still a server. Xray dials it straight, so its own resolver runs.
+        for _family, _type, _proto, _canon, addr in socket.getaddrinfo(
+                host, None, socket.AF_INET6):
+            return addr[0]
+        raise
 
 
 def _wait_port(host: str, port: int, timeout: float = 15.0,
@@ -121,6 +150,21 @@ def _is_virtual_adapter(alias: str) -> bool:
     return name.startswith(_VIRTUAL_PREFIXES) or any(w in name for w in _VIRTUAL_WORDS)
 
 
+def _is_ipv6(address: str) -> bool:
+    # A hostname is not an IPv6 literal, which is what every caller needs.
+    literal = _literal(address)
+    return literal is not None and ":" in literal
+
+
+def _remove_routes(server_ip: str, guarded: bool) -> None:
+    """The route sweep. The keyword is only passed when a guard is actually
+    held, so an older fake that never heard of keep_killswitch still works."""
+    if guarded:
+        network.remove_routes(server_ip, keep_killswitch=True)
+    else:
+        network.remove_routes(server_ip)
+
+
 class Connection:
     def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
         self._log = on_step or (lambda _m: None)
@@ -138,6 +182,16 @@ class Connection:
         # table. The UI uses it to say "internet is blocked" — it must never
         # claim that when the install failed.
         self._killswitch_active = False
+        # A reconnect keeps the protection up with no tunnel, so the real IP is
+        # never exposed between the two halves. True while it is deliberately
+        # held; the UI must not read it as "connected".
+        self._guard_held = False
+        # Is the OS firewall in force right now? The setting can be switched
+        # off during a reconnect, and then the held rules have to go too.
+        self._firewall_was_on = False
+        # Last address each host resolved to. While the guard is held nothing
+        # can be looked up any more, so the answer is remembered.
+        self._resolved: dict[str, str] = {}
         atexit.register(self._atexit)
 
     def is_connected(self) -> bool:
@@ -151,6 +205,87 @@ class Connection:
         when the install failed or the connection is down.
         """
         return self._killswitch_active
+
+    @property
+    def guard_held(self) -> bool:
+        """True while protection is deliberately kept up with no tunnel."""
+        return self._guard_held
+
+    def reconnect(self, profile: Profile | chains.Chain | chains.ResolvedChain) -> None:
+        """Connect again without ever showing the real IP in between.
+
+        disconnect() lifts the kill switch blackholes and the OS firewall, so
+        the two halves of a plain reconnect left the machine exposed for the
+        whole rebuild -- and still exposed when the connect failed. While the
+        kill switch or the firewall is in force, the protection is therefore
+        held across the whole rebuild instead.
+        """
+        if not self._killswitch_active and not firewall.is_active():
+            self.disconnect()
+            self.connect(profile)
+            return
+        # Checked before anything is torn down: an invalid profile must leave
+        # the live connection untouched.
+        checked = self._check(profile)
+        # An IPv6 server is refused before anything is torn down, so the live
+        # connection survives the refusal; a guard already held stays held.
+        if not serverless.is_only(checked) and _is_ipv6(checked.address):
+            self._refuse_ipv6_server()
+        self._guard_held = True
+        if self.state.is_connected():
+            self._restore(guarded=True)
+        self.connect(checked)
+
+    def _refuse_ipv6_server(self) -> None:
+        """An IPv6-only server cannot be reached once the blackholes go in:
+        they cover the route to the server itself. Checked against the SETTING
+        (or a guard already held), not `_killswitch_active`, which is False on
+        a first connect. Raises before any teardown, so a live connection and
+        the guard both survive the refusal."""
+        held = ((app_settings.load().get("killswitch") or {}).get("enabled")
+                or self._guard_held)
+        if held:
+            raise ConnectError(_IPV6_KILLSWITCH_ERROR)
+
+    def _check(self, profile) -> Profile | chains.ResolvedChain:
+        """Everything that can fail without touching the network: the chain
+        resolve, the missing id, MASQUE, WireGuard and the serverless check.
+        An invalid profile must leave a live connection untouched, so this
+        runs before any teardown."""
+        if isinstance(profile, (chains.Chain, chains.ResolvedChain)):
+            try:
+                plan = (chains.resolve(profile, ProfileStore().list())
+                        if isinstance(profile, chains.Chain) else profile)
+                chains.check(plan, app_settings.load().get("core"))
+            except ValueError as exc:
+                raise ConnectError(str(exc)) from exc
+            profile = plan.entry
+        only = serverless.is_only(profile)
+        if not only and serverless.enabled(app_settings.load().get("serverless")):
+            message = serverless.problem(profile)
+            if message:
+                raise ConnectError(message)
+        if not only and (not profile.address or (
+                not profile.id and profile.protocol not in ("http", "socks", "masque"))):
+            raise ConnectError("profile is missing address or id")
+        if profile.protocol == "masque" and not profile.is_valid():
+            raise ConnectError("MASQUE profile has invalid TLS or credential settings")
+        if profile.protocol == "wireguard" and not profile.pbk:
+            raise ConnectError("WireGuard profile is missing the peer public key")
+        return profile
+
+    def remember_addresses(self, profiles) -> None:
+        """Resolve failover candidates now, while the tunnel is up and DNS
+        works. Called from a worker thread; never raises."""
+        for profile in profiles or []:
+            address = getattr(profile, "address", "")
+            if not address:
+                continue
+            try:
+                ip = _resolve(address)
+            except OSError:
+                continue
+            self._resolved[address] = ip
 
     def connect(self, profile: Profile | chains.Chain | chains.ResolvedChain) -> None:
         plan = None
@@ -182,6 +317,10 @@ class Connection:
             raise ConnectError("WireGuard profile is missing the peer public key")
         if self.state.is_connected():
             raise ConnectError("already connected")
+        if not only and _is_ipv6(profile.address):
+            # The blackholes cover the route to the server itself too, so an
+            # IPv6-only server would be unreachable the moment they go in.
+            self._refuse_ipv6_server()
 
         self._drain_pending_dns(retries=1)
 
@@ -206,8 +345,22 @@ class Connection:
             try:
                 server_ip = _resolve(profile.address)
             except OSError as exc:
-                # A dead DNS or an IPv6-only name is a bad address, not a crash.
-                raise ConnectError(f"could not resolve {profile.address}: {exc}") from exc
+                remembered = self._resolved.get(profile.address) if self._guard_held else None
+                if remembered is None:
+                    # A dead DNS or an IPv6-only name is a bad address, not a crash.
+                    raise ConnectError(
+                        f"could not resolve {profile.address}: {exc}") from exc
+                # Everything is blocked, so DNS may well be down: dial the
+                # address this host answered with while the tunnel was up.
+                self._log(f"WARNING: {profile.address} did not resolve; "
+                          f"reusing its last address ({remembered}).")
+                server_ip = remembered
+            else:
+                self._resolved[profile.address] = server_ip
+            if not only and _is_ipv6(server_ip):
+                # Only a hostname can reach here with an IPv6 answer: the
+                # literal was refused above, before anything was touched.
+                self._refuse_ipv6_server()
         self._log("Backing up DNS...")
         parked = self.state.pending().get(iface.alias)
         dns = parked.dns if parked else network.backup_dns(iface.alias)
@@ -216,6 +369,7 @@ class Connection:
             self._connect_macos(plan or profile, iface, server_ip, dns)
         else:
             self._connect_generic(plan or profile, iface, server_ip, dns)
+        self._guard_held = False  # the connect installed fresh protection
 
     def _fail_connect(self, server_ip: str, reason: str) -> None:
         """Tear down a half-built connection, then report why it failed."""
@@ -225,20 +379,23 @@ class Connection:
         # Each step runs even when the one before raised: a hung bridge must
         # not leave xray running with the server route still pinned.
         for step in (self.tun2socks.stop, self.xray.stop,
-                     lambda: network.remove_routes(server_ip)):
+                     lambda: _remove_routes(server_ip, self._guard_held)):
             try:
                 step()
             except Exception as exc:
                 self._log(f"WARNING: teardown operation failed: {exc}")
-        # Lift the OS lockdown too (a no-op when it was never installed).
-        self._remove_firewall()
+        # Lift the OS lockdown too (a no-op when it was never installed),
+        # unless a reconnect is holding the protection up on purpose.
+        if not self._guard_held:
+            self._remove_firewall()
         try:
             paths.runtime_config().unlink(missing_ok=True)
         except OSError as exc:
             self._log(f"WARNING: teardown operation failed: {exc}")
         # A failure after state.save() must not leave a stale "connected".
         self.state.clear()
-        self._killswitch_active = False
+        if not self._guard_held:
+            self._killswitch_active = False
         raise ConnectError(reason)
 
     def _dns_rollback(self, alias: str, dns) -> None:
@@ -311,8 +468,14 @@ class Connection:
         # must allow all of them or it would break the connection itself.
         ips = [server_ip] if server_ip else []
         for e in exits or []:
-            if e.profile.address:
-                ips.append(e.profile.address)
+            if not e.profile.address:
+                continue
+            try:
+                ips.append(_resolve(e.profile.address))
+            except OSError as exc:
+                # A name the firewall cannot resolve is dropped silently, so
+                # it is resolved here and reported when it fails.
+                self._log(f"WARNING: could not resolve {e.profile.address}: {exc}")
         ips += firewall.resolver_ips(dns_cfg)
         return ips
 
@@ -343,6 +506,7 @@ class Connection:
                 lockdown=lockdown,
                 capture_iface=iface_alias if capture else None,
             )
+            self._firewall_was_on = True
             if lockdown:
                 self._log("OS firewall is on: traffic outside the tunnel is blocked.")
             if capture:
@@ -353,6 +517,7 @@ class Connection:
 
     def _remove_firewall(self) -> None:
         """Idempotent firewall teardown; a failure only logs a WARNING."""
+        self._firewall_was_on = False
         try:
             for warning in firewall.remove():
                 self._log(f"WARNING: {warning}")
@@ -393,11 +558,16 @@ class Connection:
         self._log_lan_share(cfgs.get("core") or {}, iface)
 
         self._log("Starting Xray...")
-        network.remove_routes(server_ip)
+        _remove_routes(server_ip, self._guard_held)
+        if self._guard_held:
+            # The allow-list still names the old server; the firewall must
+            # name the new one before Xray dials it.
+            self._install_firewall(server_ip, exits, dns_cfg)
         # Pin the server route first: Xray dials the moment it starts, and
         # until this exists that dial races the default route out of the box.
+        # An IPv6 server needs none: the tunnel only takes IPv4 routes.
         try:
-            if server_ip:
+            if server_ip and not _is_ipv6(server_ip):
                 network.add_host_route(server_ip, iface.gateway)
         except (OSError, RuntimeError) as exc:
             self._fail_connect(server_ip, f"Could not pin the server route: {exc}")
@@ -435,6 +605,7 @@ class Connection:
         # After the tunnel routes are in: the blackholes only win once those
         # are gone, so they must exist by the time the connection is live.
         self._install_killswitch()
+        self._block_ipv6(server_ip)
         # Lock the OS down now that the tunnel routes are up: from here on,
         # anything that is not on the tunnel, to a server, to DNS, or loopback
         # is dropped by the OS itself.
@@ -474,16 +645,46 @@ class Connection:
         install is logged and the connection continues, with the kill switch
         reported as not active rather than claimed.
         """
+        was_active = self._killswitch_active
         self._killswitch_active = False
         if not (app_settings.load().get("killswitch") or {}).get("enabled"):
+            if was_active:
+                # Turned off while a reconnect was holding the blackholes:
+                # they have to go, or the internet stays blocked for nothing.
+                try:
+                    network.remove_killswitch_routes()
+                except Exception as exc:
+                    self._log(f"WARNING: kill switch could not be removed: {exc}")
             return
         try:
             network.add_killswitch_routes()
         except (OSError, RuntimeError) as exc:
             self._log(f"WARNING: kill switch could not be installed: {exc}")
+            if was_active:
+                # A re-add that failed under the guard: the blackholes from
+                # before the reconnect may still be in the route table.
+                self._killswitch_active = True
             return
         self._killswitch_active = True
         self._log("Kill switch on: the internet is blocked if the tunnel drops.")
+
+    def _block_ipv6(self, server_ip: str) -> None:
+        """Blackhole IPv6 while connected: the tunnel is IPv4-only, so v6
+        would leave with the real address. An optional feature: a refusal is
+        logged and the connection continues. A server that is itself IPv6
+        keeps it open — that is where the traffic goes.
+        """
+        if _is_ipv6(server_ip or ""):
+            self._log("The server uses IPv6, so IPv6 stays open.")
+            return
+        if self._killswitch_active:
+            return  # the blackholes already cover it
+        if not (app_settings.load().get("ipv6") or {}).get("block", True):
+            return
+        try:
+            network.block_ipv6()
+        except (OSError, RuntimeError) as exc:
+            self._log(f"WARNING: IPv6 could not be blocked: {exc}")
 
     def _setup_gateway(self) -> None:
         """Optionally share the tunnel with hotspot clients. Never fails the connect."""
@@ -638,9 +839,14 @@ class Connection:
         cfg = build(exits, forwards)
         self._log_lan_share(core_cfg, iface)
         self._log("Starting Xray...")
-        network.remove_routes(server_ip)
+        _remove_routes(server_ip, self._guard_held)
+        if self._guard_held:
+            # The allow-list still names the old server; the firewall must
+            # name the new one before Xray dials it.
+            self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
         t2s.kill_stale()  # a crashed bridge session would still hold the device
-        if server_ip:
+        # An IPv6 server needs no pinned host route: the tunnel takes IPv4 only.
+        if server_ip and not _is_ipv6(server_ip):
             network.add_host_route(server_ip, iface.gateway)
         if network.mac_ensure_scoped_default(iface.alias, iface.gateway):
             self._log(f"Restored the missing default route scoped to {iface.alias}.")
@@ -691,6 +897,7 @@ class Connection:
         # then install the blackholes that take over if it dies.
         self._ai_lock_up(t2s.DEVICE, server_ip, exits, dns_cfg)
         self._install_killswitch()
+        self._block_ipv6(server_ip)
         # Lock the OS down now that the tunnel is verified to carry traffic.
         self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
         self._owned = True
@@ -714,10 +921,40 @@ class Connection:
             self._fail_connect(server_ip, "tun2socks TUN device did not appear: "
                                           f"{t2s.last_log_line()}")
 
+    def _lift_guard(self) -> None:
+        """Undo the protection a reconnect was holding: the blackholes and the
+        OS firewall. Best effort — a failed step is logged, the next runs."""
+        try:
+            network.remove_killswitch_routes()
+        except Exception as exc:
+            self._log(f"WARNING: kill switch could not be lifted: {exc}")
+        try:
+            self._remove_firewall()
+        except Exception as exc:
+            self._log(f"WARNING: OS firewall could not be lifted: {exc}")
+        self._killswitch_active = False
+
     def disconnect(self) -> None:
+        if self._guard_held:
+            # Pressing Disconnect while a reconnect holds protection must still
+            # give normal internet back: the guard is dropped first, so a step
+            # that raises cannot leave it held, and every step runs anyway.
+            self._guard_held = False
+            for step in (self._restore_if_busy, self._lift_guard):
+                try:
+                    step()
+                except Exception as exc:
+                    self._log(f"WARNING: teardown operation failed: {exc}")
+            return
         if not self.state.is_connected() and not xray_mod.is_xray_running():
             return
         self._restore()
+
+    def _restore_if_busy(self) -> bool:
+        """Tear the tunnel down when one is up (or xray is still running)."""
+        if not self.state.is_connected() and not xray_mod.is_xray_running():
+            return True
+        return self._restore(guarded=False)
 
     def cleanup(self) -> None:
         # Explicit "restore network": also clear sharing a previous crash left behind.
@@ -835,6 +1072,12 @@ class Connection:
         for warning in firewall.recover_stale():
             self._log(f"WARNING: {warning}")
         if not self.state.is_connected():
+            # A crash while a reconnect held the guard leaves blackholes with
+            # no saved state to remove them, so sweep them here once.
+            try:
+                network.remove_killswitch_routes()
+            except Exception as exc:
+                self._log(f"WARNING: stale kill switch sweep failed: {exc}")
             return self._drain_pending_dns(retries=dns_retries)
         self._log("Previous session left DNS pointing at 127.0.0.1. Restoring...")
         return self._restore(dns_retries=dns_retries)
@@ -882,7 +1125,10 @@ class Connection:
         self._uninstall_boot_if_done()
         return restored
 
-    def _restore(self, dns_retries: int = 1) -> bool:
+    def _restore(self, dns_retries: int = 1, guarded: bool | None = None) -> bool:
+        # `guarded`: tear the tunnel down but keep the protection up, for a
+        # reconnect that must not show the real IP.
+        guarded = self._guard_held if guarded is None else guarded
         self._log("Disconnecting...")
         # Lock the AI domains again before anything is torn down; it never
         # raises.
@@ -901,7 +1147,8 @@ class Connection:
             self._gateway_on = False
         cleanup_ok = True
         # The bridge exists only on macOS; its stale-process sweep uses pkill.
-        actions = [self.xray.stop, lambda: network.remove_routes(server_ip)]
+        actions = [self.xray.stop,
+                   lambda: _remove_routes(server_ip, guarded)]
         if IS_MAC:
             actions.insert(0, self.tun2socks.stop)
         # The two process stops and the route sweep touch nothing in common,
@@ -911,7 +1158,7 @@ class Connection:
         # DNS restore stays after this barrier: on macOS the DHCP servers
         # live on the LAN, so restoring DNS before the tunnel routes are gone
         # would send lookups into the dying tunnel.
-        def guarded(action):
+        def run_action(action):
             try:
                 action()
             except Exception as exc:
@@ -919,13 +1166,16 @@ class Connection:
             return None
 
         with ThreadPoolExecutor(max_workers=len(actions)) as pool:
-            for warning in pool.map(guarded, actions):
+            for warning in pool.map(run_action, actions):
                 if warning is not None:
                     cleanup_ok = False
                     self._log(warning)
         # The tunnel is gone now, so lift the OS lockdown before DNS is put
         # back: while it is on, the DHCP servers on the LAN would be blocked.
-        self._remove_firewall()
+        # A guarded restore keeps it: the blackholes are up and nothing is
+        # allowed to leak out while the new tunnel is still being built.
+        if not guarded:
+            self._remove_firewall()
         restored = True
         try:
             if alias:
@@ -952,13 +1202,22 @@ class Connection:
                 self.state.clear()
             finally:
                 self._owned = False
-                self._killswitch_active = False
+                if not guarded:
+                    self._killswitch_active = False
                 paths.runtime_config().unlink(missing_ok=True)
         if restored and cleanup_ok and not self.state.pending():
             self._log("Network restored.")
         return restored and cleanup_ok
 
     def _atexit(self) -> None:
+        # A guard this process was holding dies with it: nothing is up to
+        # protect, so the blackholes must go too.
+        if self._guard_held:
+            try:
+                self._lift_guard()
+            except Exception:
+                pass
+            return
         # Only auto-restore a connection this process created.
         if self._owned and self.state.is_connected():
             try:
