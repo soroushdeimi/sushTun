@@ -1,5 +1,6 @@
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -613,6 +614,70 @@ def test_parse_json_hysteria_outbound():
     assert p.hy2_obfs_password == "obfspass"
     assert p.hy2_ports == "20000-30000" and p.hy2_hop_interval == "30"
     assert p.hy2_up_mbps == 100 and p.hy2_down_mbps == 50
+
+
+def _hy2_outbound(finalmask):
+    return {"outbounds": [{
+        "tag": "proxy", "protocol": "hysteria",
+        "settings": {"address": "a.example.com", "port": 443, "version": 2},
+        "streamSettings": {
+            "network": "hysteria", "security": "tls",
+            "tlsSettings": {"serverName": "a.example.com"},
+            "hysteriaSettings": {"version": 2, "auth": "hy2pass"},
+            "finalmask": finalmask,
+        },
+    }]}
+
+
+def test_import_reads_the_new_udphop_mask():
+    cfg = _hy2_outbound({
+        "quicParams": {"congestion": "bbr"},
+        "udp": [{"type": "salamander", "settings": {"password": "obfspass"}},
+                {"type": "udphop",
+                 "settings": {"mode": "intervalLocal,intervalRemote",
+                              "remotePorts": "20000-30000", "interval": "30"}}],
+    })
+    p = importer.parse_json(json.dumps(cfg))
+    assert p.hy2_obfs_password == "obfspass"
+    assert p.hy2_ports == "20000-30000" and p.hy2_hop_interval == "30"
+
+
+def test_import_falls_back_to_the_old_udp_hop_key():
+    cfg = _hy2_outbound({
+        "quicParams": {"congestion": "bbr",
+                       "udpHop": {"ports": "20000-30000", "interval": "30"}},
+    })
+    p = importer.parse_json(json.dumps(cfg))
+    assert p.hy2_ports == "20000-30000" and p.hy2_hop_interval == "30"
+
+
+def test_import_prefers_the_new_mask_over_the_old_key():
+    cfg = _hy2_outbound({
+        "quicParams": {"congestion": "bbr",
+                       "udpHop": {"ports": "1-2", "interval": "9"}},
+        "udp": [{"type": "udphop",
+                 "settings": {"mode": "intervalLocal,intervalRemote",
+                              "remotePorts": "20000-30000", "interval": "30"}}],
+    })
+    p = importer.parse_json(json.dumps(cfg))
+    assert p.hy2_ports == "20000-30000" and p.hy2_hop_interval == "30"
+
+
+def test_hysteria2_render_import_round_trip():
+    from xrayui.core import outbounds, render
+    from xrayui.core.profiles import Profile
+    template = Path(__file__).resolve().parent.parent / "config.template.json"
+    p = Profile(name="hy", protocol="hysteria2", address="a.example.com",
+                port=443, id="hy2pass", sni="a.example.com",
+                hy2_obfs_password="obfspass", hy2_ports="20000-30000",
+                hy2_hop_interval="30")
+    text = render.build_text(p, "lo", template, include_tun=False)
+    got = importer.parse_json(text)
+    assert (got.hy2_obfs_password, got.hy2_ports, got.hy2_hop_interval) == (
+        "obfspass", "20000-30000", "30")
+    # And the round trip renders the same bytes again.
+    again = render.build_text(got, "lo", template, include_tun=False)
+    assert again == text
 
 
 def test_mixed_subscription_includes_hysteria2():

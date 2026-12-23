@@ -821,12 +821,23 @@ def _profile_from_hysteria2_outbound(proxy: dict) -> Profile:
     hy = stream.get("hysteriaSettings") or {}
     finalmask = stream.get("finalmask") or {}
     quic = finalmask.get("quicParams") or {}
-    hop = quic.get("udpHop") or {}
     obfs_password = ""
+    hop_ports = hop_interval = ""
     for mask in finalmask.get("udp") or []:
-        if isinstance(mask, dict) and mask.get("type") == "salamander":
+        if not isinstance(mask, dict):
+            continue
+        if mask.get("type") == "salamander":
             obfs_password = (mask.get("settings") or {}).get("password", "")
-            break
+        elif mask.get("type") == "udphop":
+            # The new core's mask; read it first, then the old udpHop key
+            # below (users import configs written by older cores).
+            mask_settings = mask.get("settings") or {}
+            hop_ports = str(mask_settings.get("remotePorts", "") or "")
+            hop_interval = str(mask_settings.get("interval", "") or "")
+    if not hop_ports:
+        old_hop = quic.get("udpHop") or {}
+        hop_ports = str(old_hop.get("ports", "") or "")
+        hop_interval = str(old_hop.get("interval", "") or "")
     alpn = tls.get("alpn", [])
     up = str(quic.get("brutalUp") or "").removesuffix("mbps")
     down = str(quic.get("brutalDown") or "").removesuffix("mbps")
@@ -841,8 +852,8 @@ def _profile_from_hysteria2_outbound(proxy: dict) -> Profile:
         pcs=normalize_pcs(tls.get("pinnedPeerCertSha256", "")),
         vcn=tls.get("verifyPeerCertByName", ""),
         hy2_obfs_password=obfs_password,
-        hy2_ports=hop.get("ports", ""),
-        hy2_hop_interval=str(hop.get("interval") or ""),
+        hy2_ports=hop_ports,
+        hy2_hop_interval=hop_interval,
         hy2_up_mbps=int(up) if up.isdigit() else 0,
         hy2_down_mbps=int(down) if down.isdigit() else 0,
     )

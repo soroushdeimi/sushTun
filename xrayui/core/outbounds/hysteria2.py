@@ -2,7 +2,8 @@
 
 Security is always TLS -- Hysteria2 is TLS/QUIC by protocol design, so
 unlike the other builders this never reads p.security. skipFallback/realm/
-gecko are out of scope; only the salamander obfuscation mask is built.
+gecko are out of scope; only the salamander obfuscation mask and the
+udphop port-hopping mask are built.
 """
 from __future__ import annotations
 
@@ -15,18 +16,19 @@ _PLACEHOLDER = "__IFACE__"
 # re.ASCII, and ASCII isdigit() below: both \d and str.isdigit() also accept
 # Persian and Arabic-Indic digits, which int() converts happily, so a
 # port list or interval written with them reached the config and the core
-# refused the whole file ("Invalid integer range"). udpHop is optional, so
-# such a value is dropped instead.
+# refused the whole file ("Invalid integer range"). Port hopping is
+# optional, so such a value is dropped instead.
 _PORTS_RE = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$", re.ASCII)
 
 
 def normalize_ports(raw: str) -> str | None:
-    """udpHop.ports goes straight into an Xray range/list expression, so a
-    bad value must be caught here rather than only breaking port-hopping
-    at connect time. ':' is accepted as an alternate separator some links
-    use and normalized to '-'; anything that isn't a valid range/list of
-    ports 1-65535 is dropped entirely -- udpHop is omitted rather than
-    sent malformed, so the server's plain listening port still works.
+    """The udphop remotePorts goes straight into an Xray range/list
+    expression, so a bad value must be caught here rather than only breaking
+    port-hopping at connect time. ':' is accepted as an alternate separator
+    some links use and normalized to '-'; anything that isn't a valid
+    range/list of ports 1-65535 is dropped entirely -- the udphop mask is
+    omitted rather than sent malformed, so the server's plain listening
+    port still works.
     """
     s = (raw or "").replace(":", "-").replace(" ", "")
     if not s or not _PORTS_RE.match(s):
@@ -39,21 +41,38 @@ def normalize_ports(raw: str) -> str | None:
 
 
 def normalize_hop_interval(raw: str) -> str | None:
-    """udpHop.interval: Xray accepts a plain integer (seconds) or its own
+    """The udphop interval: Xray accepts a plain integer (seconds) or its own
     "1-2" range form, but -- confirmed against a real xray binary --
     refuses a unit suffix like "30s" outright ('Invalid integer range').
     A bare number or one with a trailing "s" are both accepted here and
     normalized; anything else (including empty) is omitted so Xray falls
-    back to its own default instead of refusing to start.
-    """
+    back to its own default instead of refusing to start. The new core also
+    refuses an interval below 5 ('interval must be at least 5'), so a
+    smaller value is raised to 5 at both ends of a range; a reversed range
+    is dropped."""
     s = (raw or "").strip()
     if s.isascii() and s.isdigit():
-        return s
+        return _clamp_interval(s)
     if s.endswith("s") and s[:-1].isascii() and s[:-1].isdigit():
-        return s[:-1]
+        return _clamp_interval(s[:-1])
     if re.fullmatch(r"\d+-\d+", s, re.ASCII):
-        return s
+        low, high = (int(part) for part in s.split("-"))
+        if low > high:
+            return None
+        return f"{_clamp_number(low)}-{_clamp_number(high)}"
     return None
+
+
+# The new core refuses an interval below 5 ('interval must be at least 5').
+_MIN_INTERVAL = 5
+
+
+def _clamp_number(value: int) -> int:
+    return max(value, _MIN_INTERVAL)
+
+
+def _clamp_interval(digits: str) -> str:
+    return str(_clamp_number(int(digits)))
 
 
 def apply(proxy: dict, p: Profile) -> None:
@@ -81,12 +100,6 @@ def apply(proxy: dict, p: Profile) -> None:
 
     quic: dict = {}
     ports = normalize_ports(p.hy2_ports)
-    if ports:
-        hop: dict = {"ports": ports}
-        interval = normalize_hop_interval(p.hy2_hop_interval)
-        if interval:
-            hop["interval"] = interval
-        quic["udpHop"] = hop
     if p.hy2_up_mbps > 0 or p.hy2_down_mbps > 0:
         quic["congestion"] = "brutal"
         if p.hy2_up_mbps > 0:
@@ -97,10 +110,22 @@ def apply(proxy: dict, p: Profile) -> None:
         quic["congestion"] = "bbr"
 
     finalmask: dict = {"quicParams": quic}
+    udp: list[dict] = []
     if p.hy2_obfs_password:
-        finalmask["udp"] = [
-            {"type": "salamander", "settings": {"password": p.hy2_obfs_password}}
-        ]
+        udp.append({"type": "salamander",
+                    "settings": {"password": p.hy2_obfs_password}})
+    if ports:
+        # The new core reads port hopping as a "udphop" mask, and refuses
+        # the mask anywhere but last in finalmask.udp (any other position
+        # is refused); the old quicParams.udpHop key is gone from it.
+        hop: dict = {"mode": "intervalLocal,intervalRemote",
+                     "remotePorts": ports}
+        interval = normalize_hop_interval(p.hy2_hop_interval)
+        if interval:
+            hop["interval"] = interval
+        udp.append({"type": "udphop", "settings": hop})
+    if udp:
+        finalmask["udp"] = udp
 
     proxy["streamSettings"] = {
         "network": "hysteria",

@@ -225,16 +225,28 @@ def test_hysteria2_salamander_obfuscation():
 
 def test_hysteria2_port_hopping():
     out = outbounds.build(_hy2(hy2_ports="20000-30000", hy2_hop_interval="45"), "proxy")
-    assert out["streamSettings"]["finalmask"]["quicParams"]["udpHop"] == {
-        "ports": "20000-30000", "interval": "45"
-    }
+    assert out["streamSettings"]["finalmask"]["udp"] == [
+        {"type": "udphop", "settings": {"mode": "intervalLocal,intervalRemote",
+                                        "remotePorts": "20000-30000",
+                                        "interval": "45"}}
+    ]
 
 
 def test_hysteria2_port_hopping_without_interval_omits_it():
     # No interval typed: omit the key entirely and let Xray use its own
     # default, rather than us guessing one.
     out = outbounds.build(_hy2(hy2_ports="20000-30000"), "proxy")
-    assert "interval" not in out["streamSettings"]["finalmask"]["quicParams"]["udpHop"]
+    settings = out["streamSettings"]["finalmask"]["udp"][0]["settings"]
+    assert "interval" not in settings
+
+
+def test_hysteria2_udphop_is_the_last_udp_mask():
+    # The new core refuses the udphop mask anywhere but last in
+    # finalmask.udp.
+    out = outbounds.build(_hy2(hy2_obfs_password="obfspass",
+                               hy2_ports="20000-30000"), "proxy")
+    udp = out["streamSettings"]["finalmask"]["udp"]
+    assert [m["type"] for m in udp] == ["salamander", "udphop"]
 
 
 def test_hysteria2_brutal_up_down():
@@ -288,10 +300,35 @@ def test_hysteria2_xray_test_accepts_or_omits_hop_interval(
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(hy2_ports="20000-30000", hy2_hop_interval=interval)
     out = outbounds.build(p, "proxy")
-    has_key = "interval" in out["streamSettings"]["finalmask"]["quicParams"]["udpHop"]
+    udp = out["streamSettings"]["finalmask"].get("udp", [])
+    has_key = any(m.get("type") == "udphop"
+                  and "interval" in m.get("settings", {}) for m in udp)
     assert has_key == expect_key
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert xraycheck.check_config(text) is None, interval
+
+
+@pytest.mark.parametrize("raw,expected", [
+    # The new core refuses an interval below 5: raise it at both ends.
+    ("2", "5"), ("0", "5"), ("5", "5"), ("30", "30"),
+    ("2-10", "5-10"), ("3-4", "5-5"),
+    # A reversed range is dropped entirely.
+    ("10-2", None), ("30-10", None),
+])
+def test_hysteria2_hop_interval_is_clamped_to_the_cores_minimum(raw, expected):
+    from xrayui.core.outbounds.hysteria2 import normalize_hop_interval
+    assert normalize_hop_interval(raw) == expected
+
+
+def test_hysteria2_port_hopping_reaches_the_real_core(tmp_path, monkeypatch):
+    # The rendered config must run on the real main core: the udphop mask
+    # is the shape it reads.
+    _skip_if_no_binary()
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    p = _hy2(hy2_ports="20000-30000", hy2_hop_interval="30",
+             hy2_obfs_password="obfspass")
+    text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
+    assert xraycheck.check_config(text) is None
 
 
 def test_hysteria2_ports_accepts_colon_and_comma_forms():
@@ -314,7 +351,7 @@ def test_hysteria2_garbage_ports_omits_udphop_but_still_validates(tmp_path, monk
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(hy2_ports="not-a-port-range")
     out = outbounds.build(p, "proxy")
-    assert "udpHop" not in out["streamSettings"]["finalmask"]["quicParams"]
+    assert "udp" not in out["streamSettings"]["finalmask"]
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert xraycheck.check_config(text) is None
 
@@ -486,8 +523,8 @@ def test_xray_test_accepts_a_bound_xhttp_download(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("raw", ["۴۴۳-۴۴۴", "۴۴۳,۴۴۴", "443-۴۴۴", "٤٤٣-٤٤٤"])
 def test_hysteria2_ports_rejects_digits_the_core_cannot_parse(raw):
-    # Bare \d matches Persian digits and int() converts them, so udpHop.ports
-    # carried them into the config and the core refused the whole file
+    # Bare \d matches Persian digits and int() converts them, so the port
+    # list carried them into the config and the core refused the whole file
     # ("Invalid integer range") -- a field that should simply be omitted.
     from xrayui.core.outbounds.hysteria2 import normalize_ports
     assert normalize_ports(raw) is None
@@ -501,15 +538,18 @@ def test_hysteria2_hop_interval_rejects_digits_the_core_cannot_parse(raw):
 
 @pytest.mark.parametrize("field,value", [
     ("hy2_ports", "۴۴۳-۴۴۴"),
-    ("hy2_hop_interval", "۳۰"),   # with ASCII ports, so udpHop is built at all
+    ("hy2_hop_interval", "۳۰"),   # with ASCII ports, so the mask is built
 ])
 def test_hysteria2_persian_digits_omit_the_field_but_still_validate(tmp_path, monkeypatch,
                                                                     field, value):
     _skip_if_no_binary()
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(**{"hy2_ports": "20000-30000", field: value})
-    hop = outbounds.build(p, "proxy")["streamSettings"]["finalmask"]["quicParams"]
-    assert field.removeprefix("hy2_") not in hop.get("udpHop", {})
+    udp = outbounds.build(p, "proxy")["streamSettings"]["finalmask"].get("udp", [])
+    # A Persian-digit interval is dropped: no udphop mask at all, or one
+    # without the interval key.
+    assert all("interval" not in m.get("settings", {})
+               for m in udp if m.get("type") == "udphop")
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert value not in text
     assert xraycheck.check_config(text) is None
