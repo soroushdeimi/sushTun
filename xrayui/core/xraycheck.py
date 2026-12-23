@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 from .. import paths
-from . import proc
+from . import proc, xraycore
 
 _CONFIG_PREFIX = "xraycheck-"
 _CONFIG_SUFFIX = ".json"
@@ -39,9 +39,12 @@ def _run_test(config_text: str, asset_dir=None) -> str | None:
             f.write(config_text)
 
         env = proc.child_env({"XRAY_LOCATION_ASSET": str(asset_dir or paths.asset_dir())})
+        # The core the config itself needs: a plaintext server config must be
+        # checked with the legacy core, or a valid config reads as invalid.
+        binary = xraycore.binary_for_file(config_path)
         try:
             result = subprocess.run(
-                [str(paths.xray_exe()), "run", "-test", "-c", str(config_path)],
+                [str(binary), "run", "-test", "-c", str(config_path)],
                 capture_output=True, text=True, env=env, cwd=str(paths.base_dir()),
                 timeout=20, creationflags=proc.CREATE_NO_WINDOW, startupinfo=proc._startupinfo(),
             )

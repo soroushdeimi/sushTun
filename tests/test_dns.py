@@ -243,10 +243,12 @@ def test_tun_mtu_is_a_known_setting_with_a_safe_default():
     assert app_settings.load()["tun_mtu"] == 1420
 
 
-def test_tun_adapter_gets_a_resolver_from_the_template():
+def test_tun_adapter_carries_no_dns_entry():
+    # 26.3.27 ignored the template's tun-in dns; the new core really sets
+    # it on the Windows adapter. Removing the line keeps the behaviour.
     tun = next(i for i in json.loads(TEMPLATE.read_text(encoding="utf-8"))["inbounds"]
                if i["tag"] == "tun-in")
-    assert tun["settings"]["dns"] == ["127.0.0.1"]
+    assert "dns" not in tun["settings"]
 
 
 # -- Phase 3: domestic DNS, remote-via-tunnel, raw override -----------------

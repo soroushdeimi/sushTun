@@ -1909,6 +1909,8 @@ class SettingsWindow(QDialog):
             "killswitch": {"enabled": self._pages["security"].killswitch.isChecked()},
             "strict": self._pages["security"].collect()["strict"],
             "leakcheck": self._pages["security"].collect()["leakcheck"],
+            "selfheal": self._pages["security"].collect()["selfheal"],
+            "ipv6": self._pages["security"].collect()["ipv6"],
             "speedtest": self._pages["general"].collect()["speedtest"],
             "language": self._pages["language"].language.currentData() or "en",
             "geo": self._pages["geo-data"].collect(),

@@ -1,5 +1,59 @@
 # Changelog
 
+## v0.17.0
+
+### Added
+- **The connection heals itself** (Security page, on by default). While connected, sushTun checks every 20 seconds that real traffic comes back through the tunnel. If Xray dies, or three checks in a row fail, it rebuilds the connection to the same server and keeps trying until it works or you press Disconnect.
+- **Switch to another server when this one is dead** (off by default). After repeated failures it moves to the fastest other server you have tested. Your exit country may change, so you have to turn it on yourself.
+- **IPv6 is blocked while connected** (on by default). The tunnel carries IPv4 only, so on a network with IPv6 your real address could be seen. Turn it off on the Security page if you need IPv6 on your own network.
+- Servers that only have an IPv6 address are accepted. They do not work together with the kill switch; sushTun says so instead of failing.
+
+### Fixed
+- **The kill switch and the firewall stay up during a reconnect.** They used to be lifted while the old connection closed and the new one opened, so your real IP was visible for that moment, and stayed visible if the new connection failed. Now the internet stays blocked until the tunnel is back or you press Disconnect.
+- **Debian 12, Debian 13 and Ubuntu 22.04/24.04: the .deb could not be installed** because it asked for glibc 2.43. It is now built on Ubuntu 22.04, and every release is installed and started on Debian 12, Debian 13 and Ubuntu 22.04 before it is published. The portable Linux build is made the same way.
+- **A damaged settings file no longer turns your protection off.** After a crash or a full disk the app used to start with default settings, with the kill switch off. Files are now written atomically, and the previous copy is restored.
+- **Your servers and settings are readable only by the app.** On macOS and Linux other users of the same computer could read them. Existing files are fixed on the first start.
+- **MASQUE servers did not work in v0.16.** The bundled Xray did not have that transport.
+- **Sites set to "direct" were blocked when the firewall was on** (macOS and Linux).
+- The macOS helper no longer writes its log to a shared folder.
+
+### Security
+- Xray-core is now 26.11.9, which fixes GHSA-5wf9-h793-w73c (high). In 26.3.27 a pinned certificate with no server name could be accepted wrongly; sushTun now always sends a name too.
+- New Xray versions refuse VLESS and Trojan without encryption on public addresses. For those servers only, sushTun still runs the older 26.3.27, so they keep working. **They are not encrypted: move to TLS or REALITY if you can.**
+- The Xray downloads used for the builds are checked against pinned SHA-256 hashes.
+
+### Notes
+- Checked in an isolated Linux network with a real tunnel: during repeated reconnects, with the kill switch or with the firewall on, not one request left with the real address. The IPv6 block and reconnecting a proxy chain were checked the same way.
+- **Not tested on a real Windows machine:** the new Xray core and the reconnect with the kill switch held. The Windows builds are made and the automated tests pass.
+- On macOS the reconnect with the kill switch held was only tested automatically, not on a live connection. IPv6-only servers were not tested on a real network, and the IPv6 block was not tested live on Windows or macOS.
+
+<!-- fa -->
+
+### چی اضافه شده
+- **اتصال خودش رو ترمیم می‌کنه** (صفحه‌ی Security، پیش‌فرض روشن). وقتی وصلی، هر ۲۰ ثانیه چک می‌کنه که واقعاً از تونل جواب برمی‌گرده یا نه. اگه Xray از کار بیفته یا سه بار پشت سر هم جواب نیاد، دوباره به همون سرور وصل می‌شه و اون‌قدر ادامه می‌ده تا درست بشه یا خودت Disconnect بزنی.
+- **رفتن به سرور دیگه وقتی این یکی جواب نمی‌ده** (پیش‌فرض خاموش). بعد از چند بار شکست، می‌ره روی سریع‌ترین سروری که قبلاً تست کردی. چون ممکنه کشور خروجیت عوض بشه، باید خودت روشنش کنی.
+- **IPv6 موقع اتصال بسته می‌شه** (پیش‌فرض روشن). تونل فقط از IPv4 پشتیبانی می‌کنه، پس روی شبکه‌ای که IPv6 داره ممکن بود آدرس واقعیت دیده بشه. اگه توی شبکه‌ی خودت IPv6 لازم داری، از صفحه‌ی Security خاموشش کن.
+- سرورهایی که فقط آدرس IPv6 دارن هم قبول می‌شن. با kill switch کار نمی‌کنن و برنامه همین رو بهت می‌گه.
+
+### چی درست شده
+- **kill switch و فایروال موقع اتصال دوباره بسته می‌مونن.** قبلاً بین قطع شدن اتصال قدیمی و وصل شدن جدید برداشته می‌شدن و IP واقعیت یه لحظه دیده می‌شد؛ اگه اتصال جدید شکست می‌خورد، همون‌طور باز می‌موند. حالا تا تونل برنگرده یا خودت Disconnect نزنی، اینترنت بسته‌ست.
+- **دبین ۱۲ و ۱۳ و اوبونتو ۲۲.۰۴ و ۲۴.۰۴: فایل ‎.deb نصب نمی‌شد**، چون glibc 2.43 می‌خواست. حالا روی اوبونتو ۲۲.۰۴ ساخته می‌شه و هر نسخه قبل از انتشار روی دبین ۱۲، دبین ۱۳ و اوبونتو ۲۲.۰۴ نصب و اجرا می‌شه. نسخه‌ی portable لینوکس هم همین‌طور ساخته می‌شه.
+- **خراب شدن فایل تنظیمات دیگه محافظتت رو خاموش نمی‌کنه.** قبلاً بعد از کرش یا پر شدن دیسک، برنامه با تنظیمات پیش‌فرض بالا می‌اومد و kill switch خاموش می‌شد. حالا نسخه‌ی سالم قبلی برمی‌گرده.
+- **سرورها و تنظیماتت رو فقط خود برنامه می‌تونه بخونه.** روی مک و لینوکس، کاربرهای دیگه‌ی همون کامپیوتر هم می‌تونستن بخوننشون. فایل‌های قبلی هم توی اولین اجرا درست می‌شن.
+- **سرورهای MASQUE توی نسخه‌ی ۰.۱۶ کار نمی‌کردن**، چون Xray همراه برنامه اصلاً پشتیبانیش نمی‌کرد.
+- **با فایروال روشن، سایت‌هایی که روی direct بودن بسته می‌شدن** (مک و لینوکس).
+- لاگ helper مک دیگه توی پوشه‌ی مشترک نوشته نمی‌شه.
+
+### امنیت
+- Xray-core شد 26.11.9 که مشکل GHSA-5wf9-h793-w73c (شدت بالا) رو حل می‌کنه.
+- Xray جدید به VLESS و Trojan بدون رمزنگاری روی آدرس‌های عمومی وصل نمی‌شه. فقط برای همین سرورها هنوز از 26.3.27 استفاده می‌شه که از کار نیفتن. **این سرورها رمزنگاری ندارن؛ اگه می‌تونی برو سراغ TLS یا REALITY.**
+- فایل‌های Xray موقع ساخت برنامه با هش ثابت SHA-256 چک می‌شن.
+
+### نکته‌ها
+- با یه تونل واقعی توی شبکه‌ی ایزوله‌ی لینوکس تست شد: توی چند بار اتصال دوباره، چه با kill switch و چه با فایروال، حتی یه درخواست هم با IP واقعی بیرون نرفت. بسته شدن IPv6 و اتصال دوباره‌ی زنجیره‌ی سرورها هم همون‌جا چک شد.
+- **روی ویندوز واقعی تست نشده:** هسته‌ی جدید Xray و بسته موندن kill switch موقع اتصال دوباره. نسخه‌ی ویندوز ساخته می‌شه و تست‌های خودکار سبزن.
+- روی مک، بسته موندن kill switch موقع اتصال دوباره فقط با تست خودکار چک شده، نه روی اتصال زنده. سرورهایی که فقط IPv6 دارن روی شبکه‌ی واقعی تست نشدن، و بسته شدن IPv6 هم روی ویندوز و مک زنده تست نشده.
+
 ## v0.16.1
 
 ### Added

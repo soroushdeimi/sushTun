@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 
 from .. import paths
-from . import geo_exit, proc
+from . import fsio, geo_exit, proc
 
 # -- verdict -----------------------------------------------------------------
 OK = "ok"
@@ -188,8 +188,7 @@ def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
     paths.state_dir().mkdir(parents=True, exist_ok=True)
     config_path = paths.state_dir() / "leakcheck-probe.json"
     log_path = paths.state_dir() / "leakcheck-probe.log"
-    config_path.write_text(json.dumps(build_probe_config(port, iface_alias)),
-                           encoding="utf-8")
+    fsio.write_private(config_path, json.dumps(build_probe_config(port, iface_alias)))
     env = proc.child_env({"XRAY_LOCATION_ASSET": str(paths.asset_dir())})
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         popen = subprocess.Popen(

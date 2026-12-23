@@ -23,6 +23,27 @@ def _parse_extra(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# The new core renamed the xhttp session keys; a config carrying only one
+# spelling works on one core and silently loses the session on the other.
+_SESSION_TWIN = {"sessionPlacement": "sessionIDPlacement",
+                 "sessionKey": "sessionIDKey",
+                 "sessionIDPlacement": "sessionPlacement",
+                 "sessionIDKey": "sessionKey"}
+
+
+def _mirror_session_keys(extra: dict) -> dict:
+    """Write the twin of every session key the extra carries (case-
+    insensitive), so both cores read the same session. The stored profile
+    is never touched: the copy is only for rendering."""
+    if not isinstance(extra, dict):
+        return extra
+    lower = {str(key).lower(): key for key in extra}
+    for old, new in _SESSION_TWIN.items():
+        if old.lower() in lower and new.lower() not in lower:
+            extra[new] = extra[lower[old.lower()]]
+    return extra
+
+
 def has_download_settings(p: Profile) -> bool:
     """True when the profile's xhttp_extra declares a separate download path.
 
@@ -49,6 +70,10 @@ def stream_settings(p: Profile) -> dict:
             pcs = normalize_pcs(p.pcs)
             if valid_pcs(pcs):
                 tls["pinnedPeerCertSha256"] = pcs
+                # A pinned cert must be verified against a name: without one
+                # the core either refuses the pin or accepts any certificate
+                # that matches it. The server address is the honest name.
+                tls.setdefault("serverName", p.address)
         if p.vcn:
             tls["verifyPeerCertByName"] = p.vcn
         # allow_insecure is intentionally never rendered here: the bundled
@@ -104,8 +129,16 @@ def stream_settings(p: Profile) -> dict:
             if not isinstance(sockopt, dict):
                 sockopt = download["sockopt"] = {}
             sockopt.setdefault("interface", _PLACEHOLDER)
+            download_xhttp = download.get("xhttpSettings")
+            if isinstance(download_xhttp, dict):
+                download_extra = download_xhttp.get("extra")
+                if isinstance(download_extra, dict):
+                    download_xhttp["extra"] = _mirror_session_keys(download_extra)
+                # The download path can carry the session keys directly on
+                # its own xhttpSettings, not only inside extra.
+                _mirror_session_keys(download_xhttp)
         if extra:
-            xhttp["extra"] = extra
+            xhttp["extra"] = _mirror_session_keys(extra)
         stream["xhttpSettings"] = xhttp
     elif p.network == "httpupgrade":
         hu: dict = {}

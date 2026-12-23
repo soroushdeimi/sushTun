@@ -3,11 +3,31 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import os
+import time
 from collections.abc import Callable
 
 from .. import paths
+from . import fsio
 
 LOG_LEVELS = ("debug", "info", "warning", "error", "none")
+
+logger = logging.getLogger(__name__)
+
+# A settings.json the loader could not use is kept under this name instead of
+# being deleted, and the previous good one comes back from .bak.
+CORRUPT_SUFFIX = ".corrupt"
+BACKUP_SUFFIX = ".bak"
+
+# Reading the file can fail for a reason that is not corruption -- an
+# unelevated launch with no read permission, or a Windows sharing violation
+# while another process has it open. Try again briefly before giving up.
+_READ_ATTEMPTS = 3
+_READ_DELAY = 0.05
+
+# What load() found last time, for load_problem(); "" means nothing did.
+_problem = ""
 
 # Bump when DEFAULTS' shape changes, and add a migration below so an old
 # settings.json keeps loading instead of silently losing data to _merge.
@@ -153,6 +173,14 @@ DEFAULTS: dict = {
     # leaking to the physical default route. Off: identical behaviour to
     # before — no extra routes at all.
     "killswitch": {"enabled": False},
+    # Healing (core/health.py). `enabled` watches the tunnel every 20 s and
+    # reconnects it by itself when it dies; `failover` then switches to the
+    # fastest server with a measured result after two failed reconnects in a
+    # row to the same one. Off: nothing is probed and no server is changed.
+    "selfheal": {"enabled": True, "failover": False},
+    # The tunnel carries IPv4 only, so IPv6 would leave in the clear while
+    # connected. Read when the connection is made: applies on the next one.
+    "ipv6": {"block": True},
     # Strict mode (core/strict.py). Off by default: an untouched install
     # renders the same config and runs the same commands as before. `domains`
     # is a list (replaced wholesale by _merge, like dns.hosts); the curated AI
@@ -228,24 +256,101 @@ def _path():
     return paths.base_dir() / "settings.json"
 
 
-def load() -> dict:
-    p = _path()
-    if p.exists():
+def _read(p) -> str:
+    """The file's text, retried: a PermissionError from an unelevated launch or
+    a Windows sharing violation is not corruption, so the caller must not move
+    the file aside for it -- but it may be worth one more read."""
+    last: OSError | None = None
+    for attempt in range(_READ_ATTEMPTS):
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-        except ValueError:
-            raw = None
-        # A settings.json that parses but isn't an object (corruption, or
-        # something else wrote to the path) is as unusable as invalid JSON;
-        # _migrate/_merge both assume a dict and would raise AttributeError
-        # on anything else, which would stop the app from starting at all.
-        if isinstance(raw, dict):
-            merged = _merge(DEFAULTS, _migrate(raw))
-            if merged.get("language") not in ("en", "fa"):
-                merged["language"] = "en"
-            return merged
+            return p.read_text(encoding="utf-8")
+        except OSError as exc:
+            last = exc
+            if attempt < _READ_ATTEMPTS - 1:
+                time.sleep(_READ_DELAY)
+    raise last
+
+
+def _load_json(p):
+    """(raw, unreadable): the parsed JSON object at `p`, or None when it is
+    missing, invalid JSON, or valid JSON that is not an object. `unreadable`
+    says the file could not be read at all, which is not corruption."""
+    try:
+        text = _read(p)
+    except OSError:
+        return None, True
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None, False
+    # A file that parses but isn't an object (corruption, or something else
+    # wrote to the path) is as unusable as invalid JSON; _migrate/_merge both
+    # assume a dict and would raise AttributeError on anything else, which
+    # would stop the app from starting at all.
+    return (raw if isinstance(raw, dict) else None), False
+
+
+def _merge_and_clean(raw: dict) -> dict:
+    merged = _merge(DEFAULTS, _migrate(raw))
+    if merged.get("language") not in ("en", "fa"):
+        merged["language"] = "en"
+    return merged
+
+
+def load() -> dict:
+    global _problem
+    p = _path()
+    if not p.exists():
+        # Nothing to recover and nothing wrong: a first run has no file yet.
+        _problem = ""
+        return copy.deepcopy(DEFAULTS)
+    raw, unreadable = _load_json(p)
+    if raw is not None:
+        return _merge_and_clean(raw)
+    # Either invalid JSON or a file that refused to be read. A truncated one is
+    # kept under the corrupt name (so nothing overwrites it) and the last good
+    # copy comes back; an unreadable one keeps its name, since a
+    # PermissionError says nothing about its contents.
+    _problem = "settings.json could not be read"
+    if not unreadable:
+        try:
+            os.replace(p, p.with_name(p.name + CORRUPT_SUFFIX))
+        except OSError:
+            pass
+    backup = p.with_name(p.name + BACKUP_SUFFIX)
+    raw, _ = _load_json(backup)
+    if raw is not None:
+        _problem += ", so the previous copy was used instead"
+        logger.warning("settings: %s is not a valid settings file, using %s", p, backup.name)
+        # Put it back, or the next load() would find no settings.json and
+        # return the defaults -- and a protection turned on there, such as the
+        # kill switch, would be off again on every connect.
+        try:
+            fsio.write_private(p, json.dumps(raw, indent=2, ensure_ascii=False))
+        except OSError:
+            pass
+        return _merge_and_clean(raw)
+    _problem += ", and there was no previous copy either, so the defaults are in use"
+    logger.warning("settings: %s is not a valid settings file and there is no backup", p)
     return copy.deepcopy(DEFAULTS)
 
 
+def load_problem() -> str:
+    """What load() did about a bad file; "" while there is nothing to say.
+
+    Cleared by save() and by a load() that finds no file at all; a good load
+    leaves it, since load() runs on every connect and the UI shows the message
+    after the load that produced it, not after the next one."""
+    return _problem
+
+
 def save(data: dict) -> None:
-    _path().write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    global _problem
+    p = _path()
+    # Keep the copy being replaced, so the next truncated write can recover.
+    current, _ = _load_json(p)
+    if current is not None:
+        fsio.write_private(p.with_name(p.name + BACKUP_SUFFIX),
+                           json.dumps(current, indent=2, ensure_ascii=False))
+    fsio.write_private(p, json.dumps(data, indent=2, ensure_ascii=False))
+    _problem = ""

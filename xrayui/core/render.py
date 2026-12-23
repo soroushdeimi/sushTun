@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 
 from .. import paths
-from . import ai_lock, chains, coreopts, outbounds
+from . import ai_lock, chains, coreopts, fsio, outbounds
 from . import dns as dns_mod
 from . import exits as exits_mod
 from . import forwards as forwards_mod
@@ -258,7 +258,8 @@ def build_text(
             # hosts map only with a domain strategy. Later hops must keep
             # AsIs so their hostnames are resolved by the preceding server.
             entry = next(o for o in cfg["outbounds"] if o.get("tag") == "chain-1")
-            entry["streamSettings"]["sockopt"]["domainStrategy"] = "ForceIPv4"
+            entry["streamSettings"]["sockopt"]["domainStrategy"] = \
+                serverless_mod.force_family(server_ip)
     if serverless_mod.is_only(profile_entry):
         serverless_mod.apply_only_network(cfg, serverless_bootstrap)
     elif serverless_mod.enabled(serverless_cfg):
@@ -296,29 +297,26 @@ def build(
     out = paths.runtime_config()
     # Forward by keyword: a positional forward silently mis-binds the next time
     # a parameter is added in the middle.
-    out.write_text(
-        build_text(
-            profile,
-            iface_alias,
-            template_path=template_path,
-            routing_rules=routing_rules,
-            domain_strategy=domain_strategy,
-            stats=stats,
-            include_tun=include_tun,
-            log_level=log_level,
-            dns_cfg=dns_cfg,
-            tun_mtu=tun_mtu,
-            server_ip=server_ip,
-            core_cfg=core_cfg,
-            exits=exits,
-            exits_cfg=exits_cfg,
-            forwards=forwards,
-            tun_name=tun_name,
-            system_dns=system_dns,
-            serverless_cfg=serverless_cfg,
-            serverless_bootstrap=serverless_bootstrap,
-            strict_cfg=strict_cfg,
-        ),
-        encoding="utf-8",
-    )
+    fsio.write_private(out, build_text(
+        profile,
+        iface_alias,
+        template_path=template_path,
+        routing_rules=routing_rules,
+        domain_strategy=domain_strategy,
+        stats=stats,
+        include_tun=include_tun,
+        log_level=log_level,
+        dns_cfg=dns_cfg,
+        tun_mtu=tun_mtu,
+        server_ip=server_ip,
+        core_cfg=core_cfg,
+        exits=exits,
+        exits_cfg=exits_cfg,
+        forwards=forwards,
+        tun_name=tun_name,
+        system_dns=system_dns,
+        serverless_cfg=serverless_cfg,
+        serverless_bootstrap=serverless_bootstrap,
+        strict_cfg=strict_cfg,
+    ))
     return out

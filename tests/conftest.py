@@ -1,7 +1,44 @@
 """Suite-wide guards."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _settings_go_to_a_tmp_dir(tmp_path, monkeypatch):
+    """No test writes settings.json, profiles/ or state/ into the repo.
+
+    Only the *data* paths are redirected: config_template(), xray_exe(),
+    geo_dir(), asset_dir() and font_file() keep pointing at the checkout, so a
+    window built by a test still renders the real template. A test that patches
+    base_dir() itself gets its own directories too: every path here is
+    base_dir() / <name>, and the one exception -- an untouched base_dir(), the
+    repo root -- goes to this test's tmp dir instead."""
+    from xrayui import paths
+    from xrayui.core import settings
+
+    repo = Path(paths.__file__).resolve().parent.parent
+    monkeypatch.setattr(settings, "_path", _deferring(repo, tmp_path, "settings.json"))
+    for name, child in (("profiles_dir", "profiles"), ("state_dir", "state"),
+                        ("runtime_config", "config.runtime.json"),
+                        ("log_file", "xray.log")):
+        monkeypatch.setattr(paths, name, _deferring(repo, tmp_path, child))
+
+
+def _deferring(repo: Path, tmp_path, child: str):
+    """`paths.<name>` for a data path: base_dir() / child, except when
+    base_dir() is the untouched repo root -- then this test's tmp dir, so no
+    test ever writes settings.json, profiles/ or state/ into the checkout."""
+
+    def resolve():
+        from xrayui import paths
+
+        base = paths.base_dir()
+        return (tmp_path if base == repo else base) / child
+
+    return resolve
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +67,20 @@ def _stop_leaked_log_tailers():
     except ImportError:
         return
     LogTailer.stop_all()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_health_probes(monkeypatch, request):
+    # The health tick probes the internet every 20 s. Offscreen tests build
+    # windows whose timers outlive them, and a real probe there would reach
+    # for the network on a machine that may have none. Answer True instead.
+    # A test that cares patches `health.probe` itself; a file marked
+    # `real_probe` (test_health.py) is about the probe and keeps the real one.
+    from xrayui.core import health
+
+    if request.node.get_closest_marker("real_probe") is not None:
+        return
+    monkeypatch.setattr(health, "probe", lambda timeout=6.0, opener=None: True)
 
 
 @pytest.fixture(autouse=True)

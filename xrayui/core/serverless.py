@@ -44,11 +44,23 @@ def problem(profile: Profile) -> str | None:
     return None
 
 
-def outbound() -> dict:
+def force_family(server_ip: str | None) -> str:
+    """The domain strategy for a dial that must reach `server_ip`: its own
+    family, or IPv4 when the server is a name or nothing at all."""
+    try:
+        return "ForceIPv6" if ipaddress.ip_address(server_ip or "").version == 6 \
+            else "ForceIPv4"
+    except ValueError:
+        return "ForceIPv4"
+
+
+def outbound(server_ip: str | None = None) -> dict:
+    # The fragmenting outbound dials straight out of the NIC, so it must use
+    # the same family as the server: an IPv6 one is unreachable over v4.
     return {
         "tag": TAG,
         "protocol": "freedom",
-        "settings": {"domainStrategy": "ForceIPv4"},
+        "settings": {"domainStrategy": force_family(server_ip)},
         "streamSettings": {
             "sockopt": {"interface": "__IFACE__"},
             "finalmask": {
@@ -69,7 +81,7 @@ def apply(cfg: dict, entry_address: str, server_ip: str | None) -> None:
     if entry is None:
         return
 
-    new_out = outbound()
+    new_out = outbound(server_ip)
     stream = entry.setdefault("streamSettings", {})
     sockopt = stream.setdefault("sockopt", {})
     sockopt.pop("interface", None)

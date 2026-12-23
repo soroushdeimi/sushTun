@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 
 from .. import paths
 from ..i18n import tr
-from . import coreopts, outbounds
+from . import coreopts, fsio, outbounds
 from .profiles import Profile
 
 SUPPORTED_PROTOCOLS = frozenset({"vless", "vmess", "trojan", "shadowsocks", "http", "socks"})
@@ -50,8 +50,10 @@ class ChainStore:
 
     def _write(self, items: list[Chain]) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        self.file.write_text(json.dumps([c.to_dict() for c in items], indent=2,
-                                        ensure_ascii=False), encoding="utf-8")
+        fsio.write_private(
+            self.file,
+            json.dumps([c.to_dict() for c in items], indent=2, ensure_ascii=False),
+        )
 
     def save(self, chain: Chain) -> Chain:
         self._write([c for c in self.list() if c.uid != chain.uid] + [chain])

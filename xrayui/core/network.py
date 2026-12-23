@@ -331,6 +331,15 @@ def add_killswitch_routes() -> None:
     _add_killswitch_v6()
 
 
+def block_ipv6() -> bool:
+    """Blackhole IPv6 alone, with no kill switch and no uplink table: the
+    tunnel carries IPv4 only, so v6 would otherwise leave in the clear while
+    connected. Returns True when both halves are in; a machine with IPv6
+    refused simply skips them (the same leniency as add_killswitch_routes).
+    """
+    return _add_killswitch_v6()
+
+
 def remove_killswitch_routes() -> None:
     """Delete the kill switch blackholes (v4 and v6). Best-effort, like every
     teardown delete: a route whose owner is already gone fails, and that is
@@ -345,21 +354,24 @@ def remove_killswitch_routes() -> None:
         list(pool.map(_run_best_effort, cmds))
 
 
-def remove_routes(server_ip: str | None = None) -> None:
+def remove_routes(server_ip: str | None = None, keep_killswitch: bool = False) -> None:
     # The bare /0 is what releases before the split default installed.
     # Independent, best-effort deletes: side by side, never one hung call
     # stalling the disconnect. The kill switch blackholes are deleted too, so
     # a disconnect (or a failed connect, or boot restore) never leaves one
-    # behind to keep the user's internet blocked.
+    # behind to keep the user's internet blocked -- unless a reconnect is
+    # holding them up on purpose (keep_killswitch).
     cmds = [["route", "delete", "0.0.0.0", "mask", "0.0.0.0", "0.0.0.0"]]
     for dest, mask in DEFAULT_SPLIT:
         cmds.append(["route", "delete", dest, "mask", mask, "0.0.0.0"])
         # The blackhole, matched on its loopback gateway so the tunnel route
         # (next hop 0.0.0.0) is never taken down by mistake.
-        cmds.append(["route", "delete", dest, "mask", mask, KILLSWITCH_GATEWAY,
-                     "if", KILLSWITCH_IF])
-    cmds += [["route", "-6", "delete", dest, KILLSWITCH_V6_GATEWAY,
-              "if", KILLSWITCH_IF] for dest in KILLSWITCH_V6_SPLIT]
+        if not keep_killswitch:
+            cmds.append(["route", "delete", dest, "mask", mask, KILLSWITCH_GATEWAY,
+                         "if", KILLSWITCH_IF])
+    if not keep_killswitch:
+        cmds += [["route", "-6", "delete", dest, KILLSWITCH_V6_GATEWAY,
+                  "if", KILLSWITCH_IF] for dest in KILLSWITCH_V6_SPLIT]
     if server_ip:
         cmds.append(["route", "delete", server_ip, "mask", "255.255.255.255"])
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -434,6 +446,7 @@ if sys.platform != "win32":
     add_default_routes = _posix.add_default_routes
     add_killswitch_routes = _posix.add_killswitch_routes
     remove_killswitch_routes = _posix.remove_killswitch_routes
+    block_ipv6 = _posix.block_ipv6
     ipv6_blocked = _posix.ipv6_blocked
     repair_tun_routes = _posix.repair_tun_routes
     remove_routes = _posix.remove_routes

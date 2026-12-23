@@ -40,6 +40,9 @@ LABEL = "com.soroushdeimi.sushtun.helper"
 PLIST_NAME = f"{LABEL}.plist"
 PLIST_PATH = Path("/Library/LaunchDaemons") / PLIST_NAME
 SOCK_PATH = Path("/var/run/sushtun-helper.sock")
+# The daemon's log, written as root: /var/log is root-owned, so a local user
+# cannot plant a symlink there the way /tmp lets them.
+HELPER_LOG = "/var/log/sushtun-helper.log"
 # launchd.plist: "Property lists don't support octal, so convert to decimal."
 # The socket is root:daemon, and connecting needs write permission, so 0660
 # kept the signed-in user out entirely: ping failed with "permission denied".
@@ -634,10 +637,18 @@ def _spawn(cmd: list[str]) -> None:
     The helper is a launchd job: its stdio are pipes that launchd closes, so
     the child's stdio must go to files, never pipes, or it would outlive the
     helper and block launchd.
+
+    The log lives in /var/log, not /tmp: /tmp is world-writable and sticky, so
+    any local user could plant a symlink there and have root write through it.
+    O_NOFOLLOW refuses that instead of following it; an unreadable or missing
+    /var/log then costs the log, never the launch.
     """
     devnull = os.open(os.devnull, os.O_RDWR)
-    log = os.open(os.path.join("/tmp", "sushtun-helper.log"),
-                  os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    try:
+        log = os.open(HELPER_LOG, flags, 0o600)
+    except OSError:
+        log = os.open(os.devnull, os.O_WRONLY)
     try:
         subprocess.Popen(
             cmd,

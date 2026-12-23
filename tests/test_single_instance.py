@@ -98,6 +98,21 @@ def test_the_listener_advertises_its_version_and_withdraws_it(state):
     assert single_instance.running_instance() is None
 
 
+def test_the_advertisement_is_readable_whatever_the_umask(state):
+    # The launcher that reads it has not elevated yet: under a umask of 077 a
+    # file written with the process umask would be 0600 and unreadable to it.
+    import stat
+
+    old = os.umask(0o077)
+    try:
+        single_instance.advertise()
+        mode = stat.S_IMODE(single_instance.identity_path().stat().st_mode)
+    finally:
+        os.umask(old)
+    assert mode == 0o644
+    assert single_instance.running_instance() is not None
+
+
 def test_nothing_advertised_reads_as_unknown(state):
     # What an older build leaves behind: no file at all.
     assert single_instance.running_instance() is None

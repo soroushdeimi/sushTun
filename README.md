@@ -77,6 +77,12 @@ dependencies.
   and whether joined devices can see each other. On Windows the same page sets the
   name, password, security and band of the Mobile hotspot Windows itself runs; a
   field left blank keeps what Windows has.
+- **Self-healing connection** — while connected, sushTun checks that real traffic comes
+  back through the tunnel and rebuilds the connection when it does not. It can also
+  move to your fastest other server, if you turn that on.
+- **Kill switch, firewall and AI lock** — turn on the kill switch or the firewall and the
+  internet stays blocked if the tunnel drops, including while it reconnects. AI services
+  can be limited to the tunnel only, and IPv6 is blocked while connected.
 - **Multi-exit port** — one local SOCKS port where the **username picks the exit
   server**: `socks5://de:PASSWORD@127.0.0.1:10809` leaves through the server you named
   "de" while everything else keeps using the main tunnel. A chosen exit wins over the
@@ -181,7 +187,7 @@ adds sushTun to the Start menu, installs into `Program Files`, and keeps
 settings and profiles in `%ProgramData%\sushTun`. Uninstall it from
 Settings → Apps, which also removes that data.
 
-On Debian/Ubuntu the `sushtun_<version>_amd64.deb` asset does the same job:
+On Debian 12+ and Ubuntu 22.04+ the `sushtun_<version>_amd64.deb` asset does the same job:
 it adds sushTun to the app menu with its icon, and keeps settings and profiles
 in `/var/lib/sushtun`.
 

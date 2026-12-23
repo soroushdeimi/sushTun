@@ -107,6 +107,10 @@ _ON_STEP_KEYS = {
     "Previous session left DNS pointing at 127.0.0.1. Restoring...",
     "Disconnecting...",
     "Network restored.",
+    # core/connection.py's IPv6-server refusal, raised as a ConnectError and
+    # shown by ui/main_window.py._on_conn_done's tr(error).
+    "This server only has an IPv6 address, which does not work together with "
+    "the kill switch. Turn the kill switch off or use another server.",
     "Tunnel DNS was cleared by another program — restored.",
     "WARNING: tunnel DNS was cleared by another program and could not "
     "be restored — lookups are leaving outside the tunnel.",

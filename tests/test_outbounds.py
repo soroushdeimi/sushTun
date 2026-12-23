@@ -225,16 +225,28 @@ def test_hysteria2_salamander_obfuscation():
 
 def test_hysteria2_port_hopping():
     out = outbounds.build(_hy2(hy2_ports="20000-30000", hy2_hop_interval="45"), "proxy")
-    assert out["streamSettings"]["finalmask"]["quicParams"]["udpHop"] == {
-        "ports": "20000-30000", "interval": "45"
-    }
+    assert out["streamSettings"]["finalmask"]["udp"] == [
+        {"type": "udphop", "settings": {"mode": "intervalLocal,intervalRemote",
+                                        "remotePorts": "20000-30000",
+                                        "interval": "45"}}
+    ]
 
 
 def test_hysteria2_port_hopping_without_interval_omits_it():
     # No interval typed: omit the key entirely and let Xray use its own
     # default, rather than us guessing one.
     out = outbounds.build(_hy2(hy2_ports="20000-30000"), "proxy")
-    assert "interval" not in out["streamSettings"]["finalmask"]["quicParams"]["udpHop"]
+    settings = out["streamSettings"]["finalmask"]["udp"][0]["settings"]
+    assert "interval" not in settings
+
+
+def test_hysteria2_udphop_is_the_last_udp_mask():
+    # The new core refuses the udphop mask anywhere but last in
+    # finalmask.udp.
+    out = outbounds.build(_hy2(hy2_obfs_password="obfspass",
+                               hy2_ports="20000-30000"), "proxy")
+    udp = out["streamSettings"]["finalmask"]["udp"]
+    assert [m["type"] for m in udp] == ["salamander", "udphop"]
 
 
 def test_hysteria2_brutal_up_down():
@@ -288,10 +300,35 @@ def test_hysteria2_xray_test_accepts_or_omits_hop_interval(
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(hy2_ports="20000-30000", hy2_hop_interval=interval)
     out = outbounds.build(p, "proxy")
-    has_key = "interval" in out["streamSettings"]["finalmask"]["quicParams"]["udpHop"]
+    udp = out["streamSettings"]["finalmask"].get("udp", [])
+    has_key = any(m.get("type") == "udphop"
+                  and "interval" in m.get("settings", {}) for m in udp)
     assert has_key == expect_key
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert xraycheck.check_config(text) is None, interval
+
+
+@pytest.mark.parametrize("raw,expected", [
+    # The new core refuses an interval below 5: raise it at both ends.
+    ("2", "5"), ("0", "5"), ("5", "5"), ("30", "30"),
+    ("2-10", "5-10"), ("3-4", "5-5"),
+    # A reversed range is dropped entirely.
+    ("10-2", None), ("30-10", None),
+])
+def test_hysteria2_hop_interval_is_clamped_to_the_cores_minimum(raw, expected):
+    from xrayui.core.outbounds.hysteria2 import normalize_hop_interval
+    assert normalize_hop_interval(raw) == expected
+
+
+def test_hysteria2_port_hopping_reaches_the_real_core(tmp_path, monkeypatch):
+    # The rendered config must run on the real main core: the udphop mask
+    # is the shape it reads.
+    _skip_if_no_binary()
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    p = _hy2(hy2_ports="20000-30000", hy2_hop_interval="30",
+             hy2_obfs_password="obfspass")
+    text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
+    assert xraycheck.check_config(text) is None
 
 
 def test_hysteria2_ports_accepts_colon_and_comma_forms():
@@ -314,7 +351,7 @@ def test_hysteria2_garbage_ports_omits_udphop_but_still_validates(tmp_path, monk
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(hy2_ports="not-a-port-range")
     out = outbounds.build(p, "proxy")
-    assert "udpHop" not in out["streamSettings"]["finalmask"]["quicParams"]
+    assert "udp" not in out["streamSettings"]["finalmask"]
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert xraycheck.check_config(text) is None
 
@@ -349,6 +386,52 @@ def test_invalid_pcs_is_dropped_for_every_stream_protocol(protocol):
                security="tls", sni="a.example.com", pcs="garbage", **kwargs)
     out = outbounds.build(p, "proxy")
     assert "pinnedPeerCertSha256" not in out["streamSettings"]["tlsSettings"]
+
+
+# -- a pinned certificate always verifies a name ------------------------------
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_pinned_cert_without_sni_gets_the_server_address_as_servername(protocol):
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="", pcs="ab" * 32, **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["pinnedPeerCertSha256"] == "ab" * 32
+    assert tls["serverName"] == "srv.example.com"
+
+
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_pinned_cert_keeps_an_explicit_sni(protocol):
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="other.example.com", pcs="ab" * 32, **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["serverName"] == "other.example.com"
+
+
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_tls_without_a_pin_is_unchanged(protocol):
+    # No pin, no sni: serverName stays out of the output exactly as before.
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="", **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert "serverName" not in tls
+
+
+def test_hysteria2_pinned_cert_without_sni_gets_the_address():
+    p = _hy2(sni="", pcs="ab" * 32)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["pinnedPeerCertSha256"] == "ab" * 32
+    assert tls["serverName"] == "a.example.com"
+
+
+def test_hysteria2_tls_without_a_pin_is_unchanged():
+    p = _hy2(sni="")
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert "serverName" not in tls
 
 
 @pytest.mark.parametrize("variant,kwargs", [
@@ -438,10 +521,109 @@ def test_xray_test_accepts_a_bound_xhttp_download(tmp_path, monkeypatch):
     assert xraycheck.check_config(text) is None
 
 
+# -- the xhttp session keys: both cores read them -----------------------------
+def _xhttp_session(**extra) -> Profile:
+    return Profile(protocol="vless", address="a.com", port=443, id="u",
+                   network="xhttp", security="none", xhttp_extra=json.dumps(extra))
+
+
+def test_an_old_session_key_gets_its_new_twin():
+    extra = outbounds.build(_xhttp_session(sessionPlacement="path",
+                                           sessionKey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionKey"] == "abc"
+    assert extra["sessionIDKey"] == "abc"
+
+
+def test_a_new_session_key_gets_its_old_twin():
+    extra = outbounds.build(_xhttp_session(sessionIDPlacement="path",
+                                           sessionIDKey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDKey"] == "abc"
+    assert extra["sessionKey"] == "abc"
+
+
+def test_a_session_key_is_never_overwritten_by_its_twin():
+    extra = outbounds.build(_xhttp_session(sessionPlacement="path",
+                                           sessionIDPlacement="header",
+                                           sessionKey="old",
+                                           sessionIDKey="new"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDPlacement"] == "header"
+    assert extra["sessionKey"] == "old"
+    assert extra["sessionIDKey"] == "new"
+
+
+def test_session_keys_are_matched_case_insensitively():
+    extra = outbounds.build(_xhttp_session(sessionplacement="path",
+                                           sessionkey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionIDKey"] == "abc"
+
+
+def test_an_extra_without_session_keys_is_unchanged():
+    before = {"headers": {"X-Test": "1"}, "mode": "auto"}
+    extra = outbounds.build(_xhttp_session(**before), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra == before
+
+
+def test_the_download_settings_extra_gets_the_twin_too():
+    extra = {"downloadSettings": {**_DOWNLOAD,
+                                  "xhttpSettings": {"extra": {
+                                      "sessionPlacement": "path",
+                                      "sessionKey": "abc"}}}}
+    rendered = outbounds.build(_xhttp_session(**extra), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    download_extra = rendered["downloadSettings"]["xhttpSettings"]["extra"]
+    assert download_extra["sessionPlacement"] == "path"
+    assert download_extra["sessionIDPlacement"] == "path"
+    assert download_extra["sessionKey"] == "abc"
+    assert download_extra["sessionIDKey"] == "abc"
+
+
+def test_the_download_xhttp_settings_gets_the_twin_directly():
+    # The download path can carry the session keys on its own
+    # xhttpSettings, not only inside extra.
+    extra = {"downloadSettings": {**_DOWNLOAD,
+                                  "xhttpSettings": {
+                                      "sessionPlacement": "path",
+                                      "sessionKey": "abc"}}}
+    rendered = outbounds.build(_xhttp_session(**extra), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    download_xhttp = rendered["downloadSettings"]["xhttpSettings"]
+    assert download_xhttp["sessionPlacement"] == "path"
+    assert download_xhttp["sessionIDPlacement"] == "path"
+    assert download_xhttp["sessionKey"] == "abc"
+    assert download_xhttp["sessionIDKey"] == "abc"
+
+
+def test_the_stored_profile_is_never_touched():
+    p = _xhttp_session(sessionPlacement="path", sessionKey="abc")
+    outbounds.build(p, "proxy")
+    assert p.xhttp_extra == '{"sessionPlacement": "path", "sessionKey": "abc"}'
+
+
+def test_xray_test_accepts_both_session_key_spellings(tmp_path, monkeypatch):
+    _skip_if_no_binary()
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    for extra in ({"sessionPlacement": "path", "sessionKey": "abc"},
+                  {"sessionIDPlacement": "path", "sessionIDKey": "abc"}):
+        text = render.build_text(_xhttp_session(**extra), "lo",
+                                 TEMPLATE, include_tun=False)
+        assert xraycheck.check_config(text) is None, extra
+
+
 @pytest.mark.parametrize("raw", ["۴۴۳-۴۴۴", "۴۴۳,۴۴۴", "443-۴۴۴", "٤٤٣-٤٤٤"])
 def test_hysteria2_ports_rejects_digits_the_core_cannot_parse(raw):
-    # Bare \d matches Persian digits and int() converts them, so udpHop.ports
-    # carried them into the config and the core refused the whole file
+    # Bare \d matches Persian digits and int() converts them, so the port
+    # list carried them into the config and the core refused the whole file
     # ("Invalid integer range") -- a field that should simply be omitted.
     from xrayui.core.outbounds.hysteria2 import normalize_ports
     assert normalize_ports(raw) is None
@@ -455,15 +637,18 @@ def test_hysteria2_hop_interval_rejects_digits_the_core_cannot_parse(raw):
 
 @pytest.mark.parametrize("field,value", [
     ("hy2_ports", "۴۴۳-۴۴۴"),
-    ("hy2_hop_interval", "۳۰"),   # with ASCII ports, so udpHop is built at all
+    ("hy2_hop_interval", "۳۰"),   # with ASCII ports, so the mask is built
 ])
 def test_hysteria2_persian_digits_omit_the_field_but_still_validate(tmp_path, monkeypatch,
                                                                     field, value):
     _skip_if_no_binary()
     monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
     p = _hy2(**{"hy2_ports": "20000-30000", field: value})
-    hop = outbounds.build(p, "proxy")["streamSettings"]["finalmask"]["quicParams"]
-    assert field.removeprefix("hy2_") not in hop.get("udpHop", {})
+    udp = outbounds.build(p, "proxy")["streamSettings"]["finalmask"].get("udp", [])
+    # A Persian-digit interval is dropped: no udphop mask at all, or one
+    # without the interval key.
+    assert all("interval" not in m.get("settings", {})
+               for m in udp if m.get("type") == "udphop")
     text = render.build_text(p, "lo", TEMPLATE, include_tun=False)
     assert value not in text
     assert xraycheck.check_config(text) is None

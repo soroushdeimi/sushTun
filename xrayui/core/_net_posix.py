@@ -551,7 +551,9 @@ def mac_ensure_scoped_default(iface: str, gateway: str) -> bool:
 def mac_other_vpn(iface: str) -> str | None:
     """Another VPN's device currently carrying the default traffic, if any."""
     dev = mac_route_device("1.1.1.1")
-    return dev if dev and dev not in (iface, t2s.DEVICE) else None
+    # With the kill switch blackholes in place macOS answers for loopback:
+    # lo0 is this machine, not another VPN.
+    return dev if dev and dev not in (iface, t2s.DEVICE, "lo0") else None
 
 
 def mac_route_device(dest: str) -> str | None:
@@ -778,6 +780,15 @@ def add_killswitch_routes() -> None:
     _add_killswitch_v6()
 
 
+def block_ipv6() -> bool:
+    """Blackhole IPv6 alone, with no kill switch and no uplink table: the
+    tunnel carries IPv4 only, so v6 would otherwise leave in the clear while
+    connected. Returns True when both halves are in; a machine with IPv6
+    refused simply skips them (the same leniency as add_killswitch_routes).
+    """
+    return _add_killswitch_v6()
+
+
 def remove_killswitch_routes() -> None:
     """Delete the kill switch blackholes (v4 and v6). Best-effort, like every
     teardown delete: a route whose owner is already gone fails, and that is
@@ -822,32 +833,36 @@ def ipv6_blocked() -> bool:
     return set(KILLSWITCH_V6_SPLIT) <= found
 
 
-def remove_routes(server_ip: str | None = None) -> None:
+def remove_routes(server_ip: str | None = None, keep_killswitch: bool = False) -> None:
     # Every delete is independent and best-effort, so they all run side by
     # side: on macOS this used to be thirteen sequential `route` calls, which
     # is where the Disconnect button's seconds went. Both variants per
     # destination stay: an older build (or the other tunnel mode) may have
-    # left the one this session never added.
+    # left the one this session never added. A reconnect that is holding the
+    # kill switch up on purpose passes keep_killswitch, and the blackholes
+    # (plus, on Linux, the uplink table they need) are left alone.
     cmds = []
     if IS_MAC:
         for dest in (*MAC_SPLIT, *_MAC_OLD_SPLIT):
             for native in (True, False):
                 cmds.append(["route", "-n", "delete", "-net", dest, *_mac_via(native)])
-        cmds.extend(["route", "-n", "delete", "-net", dest]
-                    for dest in KILLSWITCH_SPLIT)
-        cmds.extend(["route", "-n", "delete", "-inet6", "-net", dest]
-                    for dest in KILLSWITCH_V6_SPLIT)
+        if not keep_killswitch:
+            cmds.extend(["route", "-n", "delete", "-net", dest]
+                        for dest in KILLSWITCH_SPLIT)
+            cmds.extend(["route", "-n", "delete", "-inet6", "-net", dest]
+                        for dest in KILLSWITCH_V6_SPLIT)
         if server_ip:
             cmds.append(["route", "-n", "delete", "-host", server_ip])
     else:
         cmds.append(["ip", "route", "del", "default", "dev", TUN_NAME])
         for dest in ("0.0.0.0/1", "128.0.0.0/1"):
             cmds.append(["ip", "route", "del", dest, "dev", TUN_NAME])
-        cmds.extend(["ip", "route", "del", "blackhole", dest]
-                    for dest in KILLSWITCH_SPLIT)
-        cmds.extend(["ip", "-6", "route", "del", "blackhole", dest]
-                    for dest in KILLSWITCH_V6_SPLIT)
-        cmds += _linux_uplink_table_deletes()
+        if not keep_killswitch:
+            cmds.extend(["ip", "route", "del", "blackhole", dest]
+                        for dest in KILLSWITCH_SPLIT)
+            cmds.extend(["ip", "-6", "route", "del", "blackhole", dest]
+                        for dest in KILLSWITCH_V6_SPLIT)
+            cmds += _linux_uplink_table_deletes()
         if server_ip:
             cmds.append(["ip", "route", "del", server_ip])
     with ThreadPoolExecutor(max_workers=6) as pool:

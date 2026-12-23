@@ -115,6 +115,15 @@ def test_ruleset_allows_tunnel_servers_loopback_then_blocks():
     assert lines.index("block out quick") == len(lines) - 1
 
 
+def test_ruleset_lets_xrays_own_sockets_through():
+    text = mac.build_ruleset("utun233", ["1.2.3.4"], allow_lan=False)
+    lines = text.splitlines()
+    allow = "pass out quick proto { tcp udp } from any to any group 33445"
+    assert allow in lines
+    # The allow must precede the block.
+    assert lines.index(allow) < lines.index("block out quick")
+
+
 def test_ruleset_includes_lan_and_dhcp_only_when_allowed():
     with_lan = mac.build_ruleset("utun233", ["1.2.3.4"], allow_lan=True)
     assert "pass out quick inet from any to 10.0.0.0/8" in with_lan

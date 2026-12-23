@@ -14,6 +14,8 @@ xray.exe
 wintun.dll
 geoip.dat
 geosite.dat
+# The legacy core, next to the main one (same file name on purpose).
+/legacy/
 
 # Python
 __pycache__/

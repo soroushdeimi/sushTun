@@ -40,6 +40,7 @@ def apply(proxy: dict, p: Profile) -> None:
         "peers": [peer],
         "mtu": int(p.wg_mtu) if p.wg_mtu else 1420,
         "noKernelTun": True,
+        # Gone from the new core (ignored there); the legacy core reads it.
         "domainStrategy": "ForceIP",
     }
     if addrs:

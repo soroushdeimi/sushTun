@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 
 from .. import paths
-from . import leakcheck
+from . import fsio, leakcheck
 from .subscription import Subscription
 
 
@@ -139,7 +139,7 @@ class Throttle:
             return False
         self._data[key] = now
         try:
-            self._file.write_text(json.dumps(self._data), encoding="utf-8")
+            fsio.write_private(self._file, json.dumps(self._data))
         except OSError:
             pass
         return True

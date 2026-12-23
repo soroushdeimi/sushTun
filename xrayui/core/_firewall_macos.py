@@ -77,6 +77,10 @@ def build_ruleset(tun_alias: str, server_ips, allow_lan: bool) -> str:
     for ip in v6:
         lines.append(f"pass out quick inet6 from any to {ip}")
     lines.append("pass out quick on lo0")
+    # Xray's own sockets reach sites routed "direct" (the capture rules
+    # already exclude them with `group != CAPTURE_GID`).
+    lines.append(f"pass out quick proto {{ tcp udp }} from any to any "
+                 f"group {proc.CAPTURE_GID}")
     if allow_lan:
         lines.append(f"pass out quick inet proto udp from any port {DHCP_V4[0]} "
                      f"to any port {DHCP_V4[1]}")

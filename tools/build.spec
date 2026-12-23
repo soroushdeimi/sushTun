@@ -19,6 +19,10 @@ if IS_WIN:
 if IS_MAC:
     _ASSETS.append("tun2socks")
 datas = [(str(ROOT / a), ".") for a in _ASSETS if (ROOT / a).exists()]
+# The legacy core, in its own "legacy" directory: paths.legacy_xray_exe()
+# looks for <resource>/legacy/xray[.exe].
+if (ROOT / "legacy" / xray_bin).exists():
+    datas.append((str(ROOT / "legacy" / xray_bin), "legacy"))
 for _icon in ("assets/icon.png", "assets/icon.ico"):
     if (ROOT / _icon).exists():
         datas.append((str(ROOT / _icon), "assets"))

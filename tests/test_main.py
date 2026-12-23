@@ -1,7 +1,10 @@
 """Entry point: the --autostart flag reaches ui.app.run()."""
 from __future__ import annotations
 
+import builtins
 import os
+
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -123,3 +126,86 @@ def test_ai_lock_off_still_exits_zero_when_disable_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_lock, "disable", boom)
     assert main_mod.main() == 0
     assert "off failed" in log.read_text(encoding="utf-8")
+
+
+# -- the headless --self-check flag ------------------------------------------
+
+def _stub_self_check(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_mod.sys, "argv", ["sushtun", "--self-check"])
+    monkeypatch.setattr(elevate, "apply_session_env", lambda a: a)
+    monkeypatch.setattr(elevate, "is_admin", lambda: True)
+    monkeypatch.setattr(elevate, "relaunch_as_admin", lambda: False)
+    # If the flag ever stops being handled first, the test must fail here
+    # instead of opening a real window.
+    monkeypatch.setattr(single_instance, "hand_over", lambda **kw: False)
+    monkeypatch.setattr(app_mod, "run", lambda argv, **kw: 0)
+    monkeypatch.setattr(paths, "ensure_dirs", lambda: None)
+    # CI has no Xray binaries: small executables stand in for the two cores.
+    for name in ("xray_exe", "legacy_xray_exe"):
+        core = _fake_core(tmp_path / name)
+        monkeypatch.setattr(paths, name, lambda core=core: core)
+
+
+def _fake_core(path, code=0):
+    path.write_text(f'#!/bin/sh\n[ "$1" = version ] || exit 9\necho "broken core" >&2\nexit {code}\n',
+                    encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("name", ["xray_exe", "legacy_xray_exe"])
+def test_self_check_fails_when_a_core_does_not_run(monkeypatch, tmp_path, capsys, name):
+    _stub_self_check(monkeypatch, tmp_path)
+    core = _fake_core(tmp_path / "broken", code=3)
+    monkeypatch.setattr(paths, name, lambda: core)
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "exited 3" in err
+    assert "broken core" in err
+
+
+def test_self_check_passes_with_both_cores(monkeypatch, tmp_path, capsys):
+    _stub_self_check(monkeypatch, tmp_path)
+    assert main_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "sushTun" in out
+    assert "OK" in out
+
+
+def test_self_check_fails_when_a_core_is_missing(monkeypatch, tmp_path, capsys):
+    _stub_self_check(monkeypatch, tmp_path)
+    monkeypatch.setattr(paths, "xray_exe", lambda: tmp_path / "gone")
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "not found" in err
+
+
+def test_self_check_runs_before_the_ui(monkeypatch, tmp_path):
+    """No elevation round-trip and no UI for a headless check."""
+    _stub_self_check(monkeypatch, tmp_path)
+    started = []
+    monkeypatch.setattr(single_instance, "hand_over",
+                        lambda **kw: started.append(kw) or False)
+    monkeypatch.setattr(app_mod, "run", lambda argv, **kw: started.append("ui") or 0)
+    monkeypatch.setattr(paths, "ensure_dirs",
+                        lambda: started.append("ensure") or None)
+    assert main_mod.main() == 0
+    assert started == []
+
+
+def test_self_check_reports_any_qt_import_failure(monkeypatch, tmp_path, capsys):
+    """A missing shared library raises something other than ImportError; the
+    check must still print a reason and exit 1, never raise a traceback."""
+    _stub_self_check(monkeypatch, tmp_path)
+    real_import = builtins.__import__
+
+    def raiser(name, *args, **kwargs):
+        if name == "PySide6.QtWidgets":
+            raise OSError("libQt6Core.so.6: cannot open shared object file")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", raiser)
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "PySide6 did not load" in err
+    assert "libQt6Core" in err

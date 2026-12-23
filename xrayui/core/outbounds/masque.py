@@ -64,6 +64,9 @@ def _tls(p: Profile) -> dict:
         pcs = normalize_pcs(p.pcs)
         if valid_pcs(pcs):
             tls["pinnedPeerCertSha256"] = pcs
+            # Same rule as every other builder: a pin verifies a name, and
+            # without one the core has nothing to check against.
+            tls.setdefault("serverName", p.address)
     if p.vcn:
         tls["verifyPeerCertByName"] = p.vcn
     # allow_insecure is never rendered: the bundled Xray hard-refuses it.

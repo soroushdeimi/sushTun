@@ -256,6 +256,18 @@ def test_masque_tls_verification_keys_render():
     assert tls["verifyPeerCertByName"] == "example.com"
 
 
+def test_masque_pinned_cert_without_sni_gets_the_address_as_servername():
+    out = outbounds.build(_generic(sni="", pcs="ab" * 32), "proxy")
+    tls = out["streamSettings"]["tlsSettings"]
+    assert tls["pinnedPeerCertSha256"] == "ab" * 32
+    assert tls["serverName"] == "1.2.3.4"
+
+
+def test_masque_tls_without_a_pin_is_unchanged():
+    out = outbounds.build(_generic(sni=""), "proxy")
+    assert "serverName" not in out["streamSettings"]["tlsSettings"]
+
+
 def test_masque_builder_rejects_invalid_pcs():
     # An invalid pin is a security downgrade; the builder rejects the profile
     # rather than silently dropping the pin.

@@ -24,8 +24,18 @@ def test_xray_launch_kwargs_darwin_non_root(monkeypatch):
 
 
 def test_xray_launch_kwargs_linux_root(monkeypatch):
+    # The Linux lockdown recognises Xray's sockets by group id too.
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert proc.xray_launch_kwargs() == {
+        "group": proc.CAPTURE_GID,
+        "extra_groups": [proc.CAPTURE_GID],
+    }
+
+
+def test_xray_launch_kwargs_linux_non_root(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     assert proc.xray_launch_kwargs() == {}
 
 

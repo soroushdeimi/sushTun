@@ -28,7 +28,7 @@ else:
 # Must be set before the first QApplication; there is no display on a CI runner.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox  # noqa: E402
 
 from xrayui import i18n as i18n_mod  # noqa: E402
@@ -1394,16 +1394,57 @@ def test_auto_connect_on_startup_connects_once_the_network_is_up(window, monkeyp
     assert calls == [profile.uid]
 
 
+def test_auto_connect_on_startup_arms_the_health_timer(window, monkeypatch):
+    # __init__ arms the health tick before the tunnel exists, so a tunnel
+    # connected at startup would otherwise never be watched at all.
+    profile = window.store.save(Profile(name="p", address="a.example.com", port=443, id="u"))
+    window.store.set_active(profile.uid)
+    window._reload_profiles()
+    window.settings["startup"]["auto_connect"] = True
+    window._health_timer.stop()
+    assert not window._health_timer.isActive()
+
+    monkeypatch.setattr(network_mod, "detect_interface", lambda: SimpleNamespace(alias="eth0"))
+
+    def connected(p):
+        # The real connect() writes the connected flag; without it the health
+        # tick has nothing to watch and would (correctly) stay stopped.
+        window.conn.state.save(SimpleNamespace(alias="eth0", ipv4="192.0.2.2",
+                                               gateway="192.0.2.1"),
+                               "203.0.113.10", 7, SimpleNamespace(mode="DHCP",
+                                                                  servers=[]),
+                               profile_uid=p.uid)
+
+    monkeypatch.setattr(window.conn, "connect", connected)
+    inspected = []
+    monkeypatch.setattr(window, "_after_connect", lambda: inspected.append(1))
+
+    window._auto_connect_on_startup()
+    _pump(lambda: not window._busy)
+
+    assert window._health_timer.isActive()
+    assert inspected == [1]
+
+
 def test_auto_connect_on_startup_retries_until_the_network_appears(window, monkeypatch):
+    # Another window's timer can fire during the pump and share the module's
+    # detect_interface, so this counts only the auto-connect worker's own
+    # calls -- the retry loop is what is under test here.
+    for timer in window.findChildren(QTimer):
+        timer.stop()
     profile = window.store.save(Profile(name="p", address="a.example.com", port=443, id="u"))
     window.store.set_active(profile.uid)
     window._reload_profiles()
     window.settings["startup"]["auto_connect"] = True
 
     attempts = []
+    # The retry loop runs on a pool thread, so "the worker's own call" is
+    # "not the UI thread": that is what keeps another window's timer out.
+    ui_thread = threading.current_thread()
 
     def fake_detect():
-        attempts.append(1)
+        if threading.current_thread() is not ui_thread:
+            attempts.append(1)
         return None if len(attempts) < 3 else SimpleNamespace(alias="eth0")
 
     monkeypatch.setattr(network_mod, "detect_interface", fake_detect)
@@ -2143,13 +2184,14 @@ def test_a_network_move_reconnects_once_and_says_so(window, monkeypatch):
     window._busy = False
     window._last_roam_reconnect = -1e9
     seen, notes = [], []
-    monkeypatch.setattr(window, "_reconnect_now", lambda: seen.append(1))
+    monkeypatch.setattr(window, "_auto_reconnect",
+                        lambda reason: seen.append(reason))
     monkeypatch.setattr(window, "_notify", lambda *a: notes.append(a))
 
     window._reconnect_after_roam()
     window._reconnect_after_roam()      # inside the cooldown: no second one
 
-    assert seen == [1]
+    assert seen == ["roam"]
     assert notes and "en1" in notes[0][1]
 
 
@@ -2157,6 +2199,7 @@ def test_no_roam_means_no_reconnect(window, monkeypatch):
     window.conn.roamed_to = None
     monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     seen = []
-    monkeypatch.setattr(window, "_reconnect_now", lambda: seen.append(1))
+    monkeypatch.setattr(window, "_auto_reconnect",
+                        lambda reason: seen.append(reason))
     window._reconnect_after_roam()
     assert seen == []

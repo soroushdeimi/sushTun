@@ -160,6 +160,51 @@ class SecurityPage(QWidget):
                     "internet back."),
                  tr("Protects an account that bans your real IP if the VPN drops."))
 
+        # The connection that heals itself, right under the kill switch: it
+        # decides what happens when the tunnel dies, and the kill switch
+        # decides what the user sees while it is dead.
+        heal_group = InsetGroup(self)
+        heal_cfg = self._settings.get("selfheal") or {}
+        self.selfheal_enabled = Switch()
+        self.selfheal_enabled.setChecked(bool(heal_cfg.get("enabled", True)))
+        heal_group.add_row(tr("Reconnect by itself when the VPN drops"),
+                           self.selfheal_enabled)
+        set_help(self.selfheal_enabled,
+                 tr("Watches the tunnel every 20 seconds and rebuilds it when it "
+                    "stops answering, so a dropped VPN comes back without you "
+                    "pressing anything. The server you connected to is the one it "
+                    "reconnects to."),
+                 tr("Come back to a working tunnel without touching anything."))
+
+        self.selfheal_failover = Switch()
+        self.selfheal_failover.setChecked(bool(heal_cfg.get("failover", False)))
+        heal_group.add_row(tr("Switch to another server when this one is dead"),
+                           self.selfheal_failover,
+                           tr("Your exit country may change."))
+        set_help(self.selfheal_failover,
+                 tr("When two reconnects to the same server in a row fail, moves "
+                    "to the fastest other server you have tested. Without it the "
+                    "app keeps trying the same server forever."),
+                 tr("Prefer a working server over the one you picked."))
+        # Nothing to switch to while the automatic reconnect is off.
+        self.selfheal_enabled.toggled.connect(self.selfheal_failover.setEnabled)
+        self.selfheal_failover.setEnabled(self.selfheal_enabled.isChecked())
+
+        ipv6_group = InsetGroup(self)
+        ipv6_cfg = self._settings.get("ipv6") or {}
+        self.ipv6_block = Switch()
+        self.ipv6_block.setChecked(bool(ipv6_cfg.get("block", True)))
+        ipv6_group.add_row(tr("Block IPv6 while connected"), self.ipv6_block,
+                           tr("The tunnel carries IPv4 only."))
+        set_help(self.ipv6_block,
+                 tr("The tunnel is IPv4-only, so an IPv6 address would leave in "
+                    "the clear and show sites your real location. Blocking IPv6 "
+                    "keeps every request on the tunnel. Applies on the next "
+                    "connect."),
+                 tr("Stop IPv6 from leaking your real address."))
+        layout.addWidget(heal_group)
+        layout.addWidget(ipv6_group)
+
         # The AI lock sits in the kill switch group: like it, it works while
         # the tunnel is down. Flipping it changes the machine right away, so
         # it is not a setting the page's Save button carries.
@@ -612,6 +657,11 @@ class SecurityPage(QWidget):
                 "enabled": self.leak_enabled.isChecked(),
                 "notify": self.leak_notify.isChecked(),
             },
+            "selfheal": {
+                "enabled": self.selfheal_enabled.isChecked(),
+                "failover": self.selfheal_failover.isChecked(),
+            },
+            "ipv6": {"block": self.ipv6_block.isChecked()},
         }
         if self.firewall_enabled is not None:
             capture = (self.firewall_capture.isChecked()

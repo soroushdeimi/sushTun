@@ -25,6 +25,14 @@ def test_build_spec_bundles_the_country_flags():
     assert (ROOT / "assets" / "flags" / "names.json").is_file()
 
 
+def test_build_spec_bundles_the_legacy_core():
+    # The legacy core ships in its own "legacy" directory, next to the main
+    # one: paths.legacy_xray_exe() resolves <resource>/legacy/xray[.exe].
+    spec = (ROOT / "tools" / "build.spec").read_text(encoding="utf-8")
+    assert 'ROOT / "legacy" / xray_bin' in spec
+    assert '"legacy"' in spec
+
+
 def test_build_spec_drops_unused_qt_but_keeps_what_the_app_loads():
     spec = (ROOT / "tools" / "build.spec").read_text(encoding="utf-8")
     for framework in ("QtQml", "QtQuick", "QtPdf", "QtVirtualKeyboard", "QtOpenGL"):
