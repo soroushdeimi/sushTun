@@ -554,6 +554,104 @@ def test_resolve_accepts_every_address_shape(monkeypatch):
     assert calls[-1] == ("v6", "v6only.example", socket.AF_INET6)
 
 
+# -- a chain must stay a chain ----------------------------------------------
+
+def _chain(monkeypatch, tmp_path, count=3):
+    """A saved chain of `count` hops, plus the profiles it names."""
+    from xrayui.core import chains
+    from xrayui.core.profiles import ProfileStore
+
+    items = [Profile(uid=f"hop-{n}", name=f"Hop {n}", address=f"hop{n}.example",
+                     id="password") for n in range(count)]
+    for item in items:
+        ProfileStore().save(item)
+    return chains.Chain(uid="ordered", name="Ordered",
+                        hops=[item.uid for item in items]), items
+
+
+def _answers(rig, items) -> None:
+    """Teach the rig's fake resolver the chain's own addresses."""
+    for item in items:
+        rig.addresses[item.address] = f"203.0.113.{len(rig.addresses) % 200 + 1}"
+
+
+def test_a_guarded_reconnect_keeps_the_whole_chain(rig, monkeypatch, tmp_path):
+    from xrayui.core import chains
+
+    rig = _rig(rig)
+    _killswitch(rig)
+    chain, items = _chain(monkeypatch, tmp_path)
+    _answers(rig, items)
+    built: list[dict] = []
+
+    def render(profile, *args, **kwargs):
+        built.append(profile if isinstance(profile, chains.ResolvedChain) else None)
+        return tmp_path / "cfg.json"
+
+    monkeypatch.setattr(connection.render, "build", render)
+    rig.conn.connect(chain)
+    assert rig.conn.state.chain_uid == chain.uid
+    del rig.calls[:]
+
+    rig.conn.reconnect(chain)
+
+    # The chain is still the chain: the exit did not silently become the entry.
+    assert rig.conn.state.chain_uid == chain.uid
+    assert rig.conn.state.profile_uid == "hop-2"
+    assert built and built[0] is not None
+    assert [p.uid for p in built[0].profiles] == ["hop-0", "hop-1", "hop-2"]
+    assert rig.conn.guard_held is False
+    assert rig.conn.state.is_connected()
+
+
+def test_a_guarded_reconnect_of_a_resolved_chain_keeps_it(rig, monkeypatch, tmp_path):
+    from xrayui.core import chains
+    from xrayui.core.profiles import ProfileStore
+
+    rig = _rig(rig)
+    _killswitch(rig)
+    chain, items = _chain(monkeypatch, tmp_path)
+    _answers(rig, items)
+    plan = chains.resolve(chain, ProfileStore().list())
+    built: list[object] = []
+
+    def render(profile, *args, **kwargs):
+        built.append(profile)
+        return tmp_path / "cfg.json"
+
+    monkeypatch.setattr(connection.render, "build", render)
+    rig.conn.connect(plan)
+    del rig.calls[:]
+
+    rig.conn.reconnect(plan)
+
+    assert rig.conn.state.chain_uid == chain.uid
+    assert built and [p.uid for p in built[-1].profiles] == ["hop-0", "hop-1", "hop-2"]
+    assert rig.conn.state.is_connected()
+
+
+# -- "restore network" while the guard is held -------------------------------
+
+def test_restore_network_while_guarded_lifts_the_protection(rig):
+    rig = _rig(rig)
+    _killswitch(rig)
+    _firewall(rig)
+    rig.conn.connect(rig.profile())
+    rig.addresses.pop("new.example")
+    with pytest.raises(connection.ConnectError):
+        rig.conn.reconnect(rig.profile("new.example", "p2"))
+    assert rig.conn.guard_held is True
+    del rig.calls[:]
+
+    rig.conn.cleanup()
+
+    assert rig.conn.guard_held is False
+    assert rig.conn.killswitch_active is False
+    assert not rig.conn.state.is_connected()
+    assert "remove_killswitch_routes(keep=False)" in rig.calls
+    assert "fw_remove" in rig.calls
+
+
 # -- every failure point of a guarded rebuild -------------------------------
 
 def _boom(cfg):

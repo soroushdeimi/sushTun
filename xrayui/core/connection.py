@@ -226,15 +226,16 @@ class Connection:
             return
         # Checked before anything is torn down: an invalid profile must leave
         # the live connection untouched.
-        checked = self._check(profile)
+        entry, plan = self._check(profile)
         # An IPv6 server is refused before anything is torn down, so the live
         # connection survives the refusal; a guard already held stays held.
-        if not serverless.is_only(checked) and _is_ipv6(checked.address):
+        if not serverless.is_only(entry) and _is_ipv6(entry.address):
             self._refuse_ipv6_server()
         self._guard_held = True
         if self.state.is_connected():
             self._restore(guarded=True)
-        self.connect(checked)
+        # The plan, not its entry: a chain must stay a chain.
+        self.connect(plan if plan is not None else profile)
 
     def _refuse_ipv6_server(self) -> None:
         """An IPv6-only server cannot be reached once the blackholes go in:
@@ -247,11 +248,16 @@ class Connection:
         if held:
             raise ConnectError(_IPV6_KILLSWITCH_ERROR)
 
-    def _check(self, profile) -> Profile | chains.ResolvedChain:
-        """Everything that can fail without touching the network: the chain
-        resolve, the missing id, MASQUE, WireGuard and the serverless check.
-        An invalid profile must leave a live connection untouched, so this
-        runs before any teardown."""
+    def _check(self, profile):
+        """Everything that can fail without touching the network, and the
+        chain it belongs to: (the entry profile, the resolved chain, or None
+        for a plain profile). An invalid profile must leave a live connection
+        untouched, so this runs before any teardown.
+
+        The entry is what the per-server checks (an id, MASQUE, WireGuard)
+        read; the plan is what gets connected, so a chain stays a chain.
+        """
+        plan = None
         if isinstance(profile, (chains.Chain, chains.ResolvedChain)):
             try:
                 plan = (chains.resolve(profile, ProfileStore().list())
@@ -259,20 +265,20 @@ class Connection:
                 chains.check(plan, app_settings.load().get("core"))
             except ValueError as exc:
                 raise ConnectError(str(exc)) from exc
-            profile = plan.entry
-        only = serverless.is_only(profile)
+        entry = plan.entry if plan is not None else profile
+        only = serverless.is_only(entry)
         if not only and serverless.enabled(app_settings.load().get("serverless")):
-            message = serverless.problem(profile)
+            message = serverless.problem(entry)
             if message:
                 raise ConnectError(message)
-        if not only and (not profile.address or (
-                not profile.id and profile.protocol not in ("http", "socks", "masque"))):
+        if not only and (not entry.address or (
+                not entry.id and entry.protocol not in ("http", "socks", "masque"))):
             raise ConnectError("profile is missing address or id")
-        if profile.protocol == "masque" and not profile.is_valid():
+        if entry.protocol == "masque" and not entry.is_valid():
             raise ConnectError("MASQUE profile has invalid TLS or credential settings")
-        if profile.protocol == "wireguard" and not profile.pbk:
+        if entry.protocol == "wireguard" and not entry.pbk:
             raise ConnectError("WireGuard profile is missing the peer public key")
-        return profile
+        return entry, plan
 
     def remember_addresses(self, profiles) -> None:
         """Resolve failover candidates now, while the tunnel is up and DNS
@@ -288,39 +294,17 @@ class Connection:
             self._resolved[address] = ip
 
     def connect(self, profile: Profile | chains.Chain | chains.ResolvedChain) -> None:
-        plan = None
-        if isinstance(profile, (chains.Chain, chains.ResolvedChain)):
-            try:
-                plan = (chains.resolve(profile, ProfileStore().list())
-                        if isinstance(profile, chains.Chain) else profile)
-                chains.check(plan, app_settings.load().get("core"))
-            except ValueError as exc:
-                raise ConnectError(str(exc)) from exc
-            profile = plan.entry
-        only = serverless.is_only(profile)
+        entry, plan = self._check(profile)
+        only = serverless.is_only(entry)
         if not only and serverless.enabled(app_settings.load().get("serverless")):
-            message = serverless.problem(profile)
-            if message:
-                raise ConnectError(message)
             self._log("Serverless: the first server is dialed through the local fragmenting outbound.")
-        # MASQUE authenticates with basic auth or a WARP identity, not a
-        # VLESS-style id, so it is exempt from the id check.
-        if not only and (not profile.address or (
-                not profile.id and profile.protocol not in ("http", "socks", "masque"))):
-            raise ConnectError("profile is missing address or id")
-        # Full MASQUE validation (TLS-only, h2/h3 carrier, all-or-nothing WARP
-        # identity, basic auth both-or-neither) BEFORE any interface, route,
-        # state or DNS mutation.
-        if profile.protocol == "masque" and not profile.is_valid():
-            raise ConnectError("MASQUE profile has invalid TLS or credential settings")
-        if profile.protocol == "wireguard" and not profile.pbk:
-            raise ConnectError("WireGuard profile is missing the peer public key")
         if self.state.is_connected():
             raise ConnectError("already connected")
-        if not only and _is_ipv6(profile.address):
+        if not only and _is_ipv6(entry.address):
             # The blackholes cover the route to the server itself too, so an
             # IPv6-only server would be unreachable the moment they go in.
             self._refuse_ipv6_server()
+        profile = entry
 
         self._drain_pending_dns(retries=1)
 
@@ -961,6 +945,16 @@ class Connection:
         if hotspot.supported() and (app_settings.load().get("gateway", {}).get("enabled")
                                     or self.state.gateway_on()):
             self._gateway_on = True
+        if self._guard_held:
+            # A guarded _restore keeps the protection, which would leave the
+            # user blocked with no tunnel up: lift it, as Disconnect does.
+            self._guard_held = False
+            for step in (self._restore_if_busy, self._lift_guard):
+                try:
+                    step()
+                except Exception as exc:
+                    self._log(f"WARNING: teardown operation failed: {exc}")
+            return
         self._restore()
 
     def repair_route_if_needed(self) -> str | None:
