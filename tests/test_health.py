@@ -108,21 +108,24 @@ def test_a_dead_xray_reconnects_at_once():
 
 
 def test_three_failed_probes_in_a_row_reconnect():
+    # A tunnel that has been proven good: three bad probes and it is dead.
     policy = health.Policy()
-    assert policy.on_probe(False, True, 0.0) == health.SUSPECT
+    policy.on_probe(True, True, 0.0)
     assert policy.on_probe(False, True, 1.0) == health.SUSPECT
-    assert policy.on_probe(False, True, 2.0) == health.RECONNECT
+    assert policy.on_probe(False, True, 2.0) == health.SUSPECT
+    assert policy.on_probe(False, True, 3.0) == health.RECONNECT
 
 
 def test_a_good_probe_resets_the_count():
     policy = health.Policy()
-    assert policy.on_probe(False, True, 0.0) == health.SUSPECT
+    assert policy.on_probe(True, True, 0.0) == health.OK
     assert policy.on_probe(False, True, 1.0) == health.SUSPECT
-    assert policy.on_probe(True, True, 2.0) == health.OK
+    assert policy.on_probe(False, True, 2.0) == health.SUSPECT
+    assert policy.on_probe(True, True, 3.0) == health.OK
     # Back to the start: two more failures are still "suspect".
-    assert policy.on_probe(False, True, 3.0) == health.SUSPECT
     assert policy.on_probe(False, True, 4.0) == health.SUSPECT
-    assert policy.on_probe(False, True, 5.0) == health.RECONNECT
+    assert policy.on_probe(False, True, 5.0) == health.SUSPECT
+    assert policy.on_probe(False, True, 6.0) == health.RECONNECT
 
 
 # -- the backoff schedule ----------------------------------------------------
@@ -155,6 +158,10 @@ def test_a_successful_reconnect_clears_the_schedule():
     policy.on_reconnect_failed(1.0)
     policy.on_reconnect_ok(2.0)
     assert policy.next_attempt_at is None
+    # Only a probe that answers proves the tunnel; a success on its own does
+    # not clear what the server did before it.
+    assert policy.should_failover() is True
+    policy.on_probe(True, True, 2.5)
     assert policy.should_failover() is False
     # And the next failure starts the backoff over again.
     assert policy.on_reconnect_failed(3.0) == 8.0
@@ -175,6 +182,11 @@ def test_one_success_ends_the_incident():
     policy.on_reconnect_failed(0.0)
     policy.on_reconnect_ok(1.0)
     policy.on_reconnect_failed(2.0)
+    # The success did not prove anything by itself: only a probe does that.
+    assert policy.should_failover() is True
+    policy.on_probe(True, True, 3.0)
+    assert policy.should_failover() is False
+    policy.on_reconnect_failed(4.0)
     assert policy.should_failover() is False
 
 

@@ -154,7 +154,7 @@ def win(qapp, tmp_path, monkeypatch):
         try:
             result = fn()
         except Exception as exc:  # what the real worker reports
-            done(error=str(exc))
+            done(error=exc)
         else:
             done(result=result)
 
@@ -343,26 +343,33 @@ def test_failover_on_switches_after_two_failures(win):
     win._auto_reconnect("no answer")  # failure 1
     assert win.conn.reconnect_target.uid == a.uid
     win._auto_reconnect("no answer")  # failure 2: this server is dead
-    assert win.conn.reconnect_target.uid == b.uid
-    # Only once it connected does it become the user's server.
-    assert win.store.active_uid() == "u1"
+    # The offer is scheduled with the normal first backoff delay, not run
+    # on the spot: a list of dead servers must not be walked through in one
+    # go. Nothing is announced while it is still unproven.
+    assert win._auto_pending is True
+    assert win._auto_target.uid == b.uid
+    assert not any("Switched to" in title for title, _ in win.notes)
+    # The switch itself succeeds; only then does it become the user's
+    # server, and only then does the message go out.
     win.conn.reconnect_error = None
-    win._auto_reconnect("failover")
-    _connect_to(win, b)
     win._after_auto_connect()
     assert win.store.active_uid() == "u2"
     assert any("Switched to" in title for title, _ in win.notes)
 
 
 def test_a_chain_never_fails_over(win):
+    from xrayui.core import chains
+
     _connect_to(win, win.store.get("u1"))
     win.settings["selfheal"]["failover"] = True
+    plan = chains.ResolvedChain(uid="c1", name="Chain", _profile_data=())
     win.conn.state.chain_uid = "c1"
-    win._connected_chain = SimpleNamespace(uid="c1", name="Chain")
+    win._connected_chain = plan
     for _ in range(4):
         win._auto_reconnect("no answer")
-    assert win.conn.reconnect_target is None or \
-        win.conn.reconnect_target.name == "Chain"
+    # A failed attempt clears conn.state, so the target's own type is what
+    # keeps the chain from ever being switched.
+    assert win.conn.reconnect_target is plan
     assert win.store.active_uid() == "u1"
 
 
@@ -372,7 +379,10 @@ def test_no_probing_when_offline(win):
     _connect_to(win, win.store.get("u1"))
     network_mod.detect_interface = lambda: None
     win._check_health()
-    assert win.probes == []
+    # The probe is what answers first; the interface is only asked about
+    # when nothing came back, and an offline machine changes nothing.
+    assert win.probes == [True]
+    assert win.conn.reconnect_target is None
 
 
 def test_no_probing_while_busy(win):

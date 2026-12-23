@@ -28,6 +28,11 @@ _BACKOFF_S = (5.0, 10.0, 20.0, 40.0)
 _BACKOFF_MAX_S = 60.0
 # Reconnects to one server that failed before the server is called dead.
 _FAILED_RECONNECTS = 2
+# A rebuild whose tunnel is still unproven must not repeat every 20 s: with
+# failover off, a dead server would be torn down forever. Space those out
+# instead: 60 s, then 120, then 300 s forever.
+_UNPROVEN_S = (60.0, 120.0)
+_UNPROVEN_MAX_S = 300.0
 
 OK = "ok"
 SUSPECT = "suspect"
@@ -64,9 +69,15 @@ class Policy:
 
     def __init__(self) -> None:
         self._last_failure = 0.0
+        self._last_rebuild = 0.0
+        self._unproven_rebuilds = 0
         self._failed_probes = 0
         self._failed_reconnects = 0
         self._attempts = 0
+        # A tunnel that came up is not a working tunnel: connect() succeeds
+        # even when the server behind Xray is dead, because the TUN answers
+        # locally. Nothing counts for failover until a probe has proven it.
+        self._unproven = True
 
     # -- the tunnel's health ------------------------------------------------
 
@@ -74,28 +85,59 @@ class Policy:
         """One probe result: "ok", "suspect" or "reconnect".
 
         A dead Xray process needs no probing -- the reconnect is immediate.
+        A rebuild that no probe has proven yet is spaced out, so a dead
+        server is not torn down every 20 s while failover is off.
         """
         if not xray_alive:
             return RECONNECT
         if ok:
             self._failed_probes = 0
+            self._unproven = False
+            # The tunnel answered: this server carried traffic, whatever the
+            # attempts before it did.
+            self._failed_reconnects = 0
             return OK
         self._failed_probes += 1
-        return RECONNECT if self._failed_probes >= _FAILED_PROBES else SUSPECT
+        if self._failed_probes < _FAILED_PROBES:
+            return SUSPECT
+        # Three bad probes in a row: the tunnel is dead. On a rebuild no
+        # probe has proven yet the next rebuild is spaced out -- a dead
+        # server torn down every 20 s would never stop while failover is
+        # off. The count of those rebuilds is what grows the wait.
+        self._failed_probes = 0
+        if not self._unproven:
+            return RECONNECT
+        delay = (_UNPROVEN_S[self._unproven_rebuilds]
+                 if self._unproven_rebuilds < len(_UNPROVEN_S)
+                 else _UNPROVEN_MAX_S)
+        if now - self._last_rebuild < delay:
+            return SUSPECT
+        self._unproven_rebuilds += 1
+        return RECONNECT
 
     # -- the retry schedule -------------------------------------------------
 
-    def on_reconnect_failed(self, now: float) -> float:
-        """One failed attempt. Returns when the next one is due."""
+    def on_reconnect_failed(self, now: float, server_fault: bool = True) -> float:
+        """One failed attempt. Returns when the next one is due.
+
+        *server_fault* is False when the failure was the machine's own (no
+        interface): the backoff still applies, but the server is not being
+        judged by it.
+        """
         self._last_failure = now
+        self._last_rebuild = now
         self._attempts += 1
-        self._failed_reconnects += 1
+        if server_fault:
+            self._failed_reconnects += 1
         return self.next_attempt_at
 
     def on_reconnect_ok(self, now: float) -> None:
-        """A reconnect that worked ends the incident and the backoff."""
+        """A reconnect that worked: the retry schedule ends, but the tunnel
+        is not trusted until a probe proves it carries traffic."""
         self._attempts = 0
-        self._failed_reconnects = 0
+        self._failed_probes = 0
+        self._unproven = True
+        self._last_rebuild = now
 
     @property
     def next_attempt_at(self) -> float | None:

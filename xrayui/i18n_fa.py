@@ -1607,6 +1607,8 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Switched to {name}": "به {name} سوئیچ شد",
     "The other server is carrying the traffic now.":
         "آن سرور دیگر الان ترافیک را حمل می‌کند.",
+    "Your settings file was damaged. The last good copy was restored; please check Security.":
+        "فایل تنظیماتت آسیب دیده بود. آخرین نسخهٔ سالم جایگزین شد؛ لطفاً بخش امنیت را بررسی کن.",
 
     # -- dialogs.py: SettingsDialog language ---------------------------------
     "Language": "زبان",
