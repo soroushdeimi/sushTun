@@ -390,16 +390,18 @@ def test_failover_on_switches_after_two_failures(win):
     win._auto_reconnect("no answer")  # failure 1
     assert win.conn.reconnect_target.uid == a.uid
     win._auto_reconnect("no answer")  # failure 2: this server is dead
-    # The offer is scheduled with the normal first backoff delay, not run
-    # on the spot: a list of dead servers must not be walked through in one
-    # go. Nothing is announced while it is still unproven.
+    # The other server is now the target, and the attempt is scheduled with
+    # the normal first backoff delay -- not run on the spot: a list of dead
+    # servers must not be walked through in one go. Nothing is announced
+    # while the tunnel is still unproven.
     assert win._auto_pending is True
-    assert win._auto_target.uid == b.uid
+    assert win._live_target.uid == b.uid
     assert not any("Switched to" in title for title, _ in win.notes)
-    # The switch itself succeeds; only then does it become the user's
-    # server, and only then does the message go out.
+    # The switch succeeds; only the probe that answers announces it.
     win.conn.reconnect_error = None
-    win._after_auto_connect()
+    win._auto_reconnect("failover")
+    win._policy.on_probe(True, True, 0.0)
+    win._after_good_probe()
     assert win.store.active_uid() == "u2"
     assert any("Switched to" in title for title, _ in win.notes)
 
@@ -423,25 +425,28 @@ def test_a_chain_never_fails_over(win):
 def test_a_dead_server_is_not_torn_down_every_minute(win):
     # Failover off: the tunnel keeps coming up on a dead server, so the
     # rebuilds are spaced out (60 s, then 120, then 300 s) instead of
-    # repeating every tick forever. Three bad probes are what makes a
-    # tunnel dead, and each probe that answers resets the count.
+    # repeating every tick forever. The 20 s tick's probes are what count.
     _connect_to(win, win.store.get("u1"))
     win.settings["selfheal"]["failover"] = False
     policy = win._policy
+
+    def bad(at):
+        return policy.on_probe(False, True, at, False)
+
+    # A tunnel that came up at t=0 and answers nothing: the first two bad
+    # probes only watch, and the third, past the 60 s wait, rebuilds.
     policy.on_reconnect_ok(0.0)
-
-    def three_bad(at):
-        for step in range(2):
-            assert policy.on_probe(False, True, at + 20 * step) == health.SUSPECT
-        return policy.on_probe(False, True, at + 40)
-
-    # Inside the first 60 s: the third bad probe holds the rebuild back.
-    assert three_bad(10.0) == health.SUSPECT
-    # Past it: the rebuild goes, and the next one waits twice as long.
-    assert three_bad(61.0) == health.RECONNECT
-    policy.on_reconnect_ok(101.0)
-    assert three_bad(111.0) == health.SUSPECT
-    assert three_bad(182.0) == health.RECONNECT
+    assert [bad(t) for t in (20.0, 40.0)] == [health.SUSPECT, health.SUSPECT]
+    assert bad(60.0) == health.RECONNECT
+    # The next rebuild waits 120 s, then 300 s -- measured on the tick.
+    policy.on_reconnect_ok(60.0)
+    assert [bad(t) for t in (80.0, 100.0, 120.0, 140.0, 160.0)] == \
+        [health.SUSPECT] * 5
+    assert bad(180.0) == health.RECONNECT
+    policy.on_reconnect_ok(180.0)
+    assert [bad(t) for t in (200.0, 220.0, 240.0, 260.0)] == \
+        [health.SUSPECT] * 4
+    assert bad(480.0) == health.RECONNECT
 
 
 # -- what the timer watches ---------------------------------------------------

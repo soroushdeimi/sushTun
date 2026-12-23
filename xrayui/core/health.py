@@ -24,15 +24,12 @@ _OK_STATUS = (200, 204)
 # Failed probes in a row before the tunnel is called dead.
 _FAILED_PROBES = 3
 # Retry backoff, in seconds: 5, 10, 20, 40, then 60 forever.
-_BACKOFF_S = (5.0, 10.0, 20.0, 40.0)
-_BACKOFF_MAX_S = 60.0
+_BACKOFF_S = (5.0, 10.0, 20.0, 40.0, 60.0)
+# A rebuild that did not help is not repeated every minute: the wait grows
+# 60 s, then 120, then 300 s forever.
+_UNPROVEN_S = (60.0, 120.0, 300.0)
 # Reconnects to one server that failed before the server is called dead.
 _FAILED_RECONNECTS = 2
-# A rebuild whose tunnel is still unproven must not repeat every 20 s: with
-# failover off, a dead server would be torn down forever. Space those out
-# instead: 60 s, then 120, then 300 s forever.
-_UNPROVEN_S = (60.0, 120.0)
-_UNPROVEN_MAX_S = 300.0
 
 OK = "ok"
 SUSPECT = "suspect"
@@ -63,99 +60,73 @@ def probe(timeout: float = PROBE_TIMEOUT_S, opener=None) -> bool:
 class Policy:
     """The heal decision as pure state: every method takes the clock reading.
 
-    No threads and no I/O, so a test can drive a whole incident with a list
-    of timestamps.
+    connect() succeeds even when the server is dead, because Xray's TUN
+    answers locally. So only a good probe proves a server, and only a good
+    probe ends an incident.
     """
 
     def __init__(self) -> None:
-        self._last_failure = 0.0
+        self._bad_probes = 0
+        self._rebuilds = 0          # rebuilds since the last good probe
         self._last_rebuild = 0.0
-        self._unproven_rebuilds = 0
-        self._failed_probes = 0
-        self._failed_reconnects = 0
-        self._attempts = 0
-        # A tunnel that came up is not a working tunnel: connect() succeeds
-        # even when the server behind Xray is dead, because the TUN answers
-        # locally. Nothing counts for failover until a probe has proven it.
-        self._unproven = True
+        self._failures = 0          # evidence against the current server
+        self._attempts = 0          # failed attempts in a row, for the backoff
+        self._last_failure = 0.0
 
-    # -- the tunnel's health ------------------------------------------------
-
-    def on_probe(self, ok: bool, xray_alive: bool, now: float) -> str:
+    def on_probe(self, ok: bool, xray_alive: bool, now: float,
+                 fast: bool = False) -> str:
         """One probe result: "ok", "suspect" or "reconnect".
 
-        A dead Xray process needs no probing -- the reconnect is immediate.
-        A rebuild that no probe has proven yet is spaced out, so a dead
-        server is not torn down every 20 s while failover is off.
+        A rebuild that did not help is not repeated every minute: the wait
+        grows, unless *fast* says there is another server to move to.
         """
-        if not xray_alive:
-            return RECONNECT
-        if ok:
-            self._failed_probes = 0
-            self._unproven = False
-            # The tunnel answered: this server carried traffic, whatever the
-            # attempts before it did.
-            self._failed_reconnects = 0
+        if ok and xray_alive:
+            self.reset()
             return OK
-        self._failed_probes += 1
-        if self._failed_probes < _FAILED_PROBES:
-            return SUSPECT
-        # Three bad probes in a row: the tunnel is dead. On a rebuild no
-        # probe has proven yet the next rebuild is spaced out -- a dead
-        # server torn down every 20 s would never stop while failover is
-        # off. The count of those rebuilds is what grows the wait.
-        self._failed_probes = 0
-        if not self._unproven:
-            return RECONNECT
-        delay = (_UNPROVEN_S[self._unproven_rebuilds]
-                 if self._unproven_rebuilds < len(_UNPROVEN_S)
-                 else _UNPROVEN_MAX_S)
-        if now - self._last_rebuild < delay:
-            return SUSPECT
-        self._unproven_rebuilds += 1
+        self._bad_probes += 1
+        if xray_alive:
+            if self._bad_probes < _FAILED_PROBES:
+                return SUSPECT
+            if self._rebuilds and not fast:
+                wait = _UNPROVEN_S[min(self._rebuilds, len(_UNPROVEN_S)) - 1]
+                if now - self._last_rebuild < wait:
+                    return SUSPECT
+        if self._rebuilds:
+            self._failures += 1     # it was rebuilt and still carries nothing
+        self._bad_probes = 0
         return RECONNECT
 
-    # -- the retry schedule -------------------------------------------------
+    def on_reconnect_ok(self, now: float) -> None:
+        """The tunnel is up again, but nothing has proven it yet."""
+        self._attempts = 0
+        self._last_failure = 0.0
+        self._bad_probes = 0
+        self._rebuilds += 1
+        self._last_rebuild = now
 
     def on_reconnect_failed(self, now: float, server_fault: bool = True) -> float:
-        """One failed attempt. Returns when the next one is due.
-
-        *server_fault* is False when the failure was the machine's own (no
-        interface): the backoff still applies, but the server is not being
-        judged by it.
-        """
-        self._last_failure = now
-        self._last_rebuild = now
+        """One failed attempt. Returns when the next one is due."""
         self._attempts += 1
+        self._last_failure = now
         if server_fault:
-            self._failed_reconnects += 1
+            self._failures += 1
         return self.next_attempt_at
-
-    def on_reconnect_ok(self, now: float) -> None:
-        """A reconnect that worked: the retry schedule ends, but the tunnel
-        is not trusted until a probe proves it carries traffic."""
-        self._attempts = 0
-        self._failed_probes = 0
-        self._unproven = True
-        self._last_rebuild = now
 
     @property
     def next_attempt_at(self) -> float | None:
-        """When the next attempt is due, or None when there is no incident."""
         if not self._attempts:
             return None
-        index = self._attempts - 1
-        delay = (_BACKOFF_S[index] if index < len(_BACKOFF_S)
-                 else _BACKOFF_MAX_S)
-        return self._last_failure + delay
-
-    # -- the server's health ------------------------------------------------
+        return self._last_failure + _BACKOFF_S[min(self._attempts, len(_BACKOFF_S)) - 1]
 
     def should_failover(self) -> bool:
-        return self._failed_reconnects >= _FAILED_RECONNECTS
+        return self._failures >= _FAILED_RECONNECTS
+
+    def on_switch(self) -> None:
+        """Another server is next: it gets one chance, not two."""
+        self.reset()
+        self._failures = _FAILED_RECONNECTS - 1
 
     def reset(self) -> None:
-        """A user connect or disconnect: the whole incident history goes."""
         self.__init__()
 
 
