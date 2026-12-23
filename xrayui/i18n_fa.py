@@ -1603,12 +1603,12 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Reconnecting to {name}…": "در حال اتصال دوباره به {name}…",
     "Connection lost. Reconnecting…": "اتصال قطع شد. در حال اتصال دوباره…",
     "Reconnecting… internet is blocked until the VPN is back.":
-        "در حال اتصال دوباره… اینترنت تا برگشتن VPN مسدود است.",
-    "Switched to {name}": "به {name} سوئیچ شد",
+        "در حال اتصال دوباره… تا برگشتن VPN اینترنت بسته می‌ماند.",
+    "Switched to {name}": "سرور عوض شد: {name}",
     "The other server is carrying the traffic now.":
-        "آن سرور دیگر الان ترافیک را حمل می‌کند.",
+        "سرور قبلی جواب نمی‌داد؛ حالا ترافیک از این سرور رد می‌شود.",
     "Your settings file was damaged. The last good copy was restored; please check Security.":
-        "فایل تنظیماتت آسیب دیده بود. آخرین نسخهٔ سالم جایگزین شد؛ لطفاً بخش امنیت را بررسی کن.",
+        "فایل تنظیمات خراب شده بود و آخرین نسخهٔ سالم برگردانده شد. لطفاً صفحهٔ امنیت را یک بار نگاه کن.",
 
     # -- dialogs.py: SettingsDialog language ---------------------------------
     "Language": "زبان",
@@ -2162,36 +2162,36 @@ TRANSLATIONS_FA: dict[str, str] = {
 
     # -- self-healing and IPv6 (security page) ------------------------------
     "Reconnect by itself when the VPN drops":
-        "وقتی VPN قطع شد خودسرانه دوباره وصل شود",
+        "اتصال دوبارهٔ خودکار وقتی VPN قطع می‌شود",
     "Come back to a working tunnel without touching anything.":
-        "بدون دست‌زدن به هیچ‌چیز، تونلِ کارآمد برگردد.",
+        "بدون این‌که کاری کنی، اتصال خودش برمی‌گردد.",
     "Watches the tunnel every 20 seconds and rebuilds it when it stops answering, "
     "so a dropped VPN comes back without you pressing anything. The server you "
     "connected to is the one it reconnects to.":
-        "هر ۲۰ ثانیه تونل را می‌آزماید و وقتی پاسخ نداد دوباره می‌سازد، تا VPNِ "
-        "قطعه‌شده بدون اینکه چیزی بزنید برگردد. به همان سروری وصل می‌شود که "
-        "متصل بودید.",
+        "هر ۲۰ ثانیه بررسی می‌کند که تونل واقعاً کار می‌کند یا نه، و اگر جواب "
+        "نداد آن را دوباره می‌سازد. همیشه به همان سروری وصل می‌شود که خودت "
+        "انتخاب کرده بودی.",
     "Switch to another server when this one is dead":
-        "وقتی این سرور مرد، به سرور دیگری برود",
-    "Your exit country may change.": "ممکن است کشور خروجی‌ات عوض شود.",
+        "رفتن به سرور دیگر وقتی این سرور جواب نمی‌دهد",
+    "Your exit country may change.": "ممکن است کشور خروجی عوض شود.",
     "Prefer a working server over the one you picked.":
-        "سرورِ کارآمد را بر سروری که خودت انتخاب کرده‌ای ترجیح بده.",
+        "وقتی وصل ماندن برایت مهم‌تر از سرور انتخابی است.",
     "When two reconnects to the same server in a row fail, moves to the fastest "
     "other server you have tested. Without it the app keeps trying the same "
     "server forever.":
-        "وقتی دو بار پشت‌سرهم وصل‌شدن دوباره به یک سرور ناموفق باشد، به سریع‌ترین "
-        "سرور دیگری که آزموده‌ای می‌رود. بدون این گزینه برنامه تا ابد همان سرور را "
-        "امتحان می‌کند.",
-    "Block IPv6 while connected": "هنگام اتصال، IPv6 مسدود شود",
-    "The tunnel carries IPv4 only.": "تونل فقط IPv4 حمل می‌کند.",
+        "اگر دو بار اتصال دوباره به همین سرور نتیجه ندهد، به سریع‌ترین سرور "
+        "دیگری که تست کرده‌ای وصل می‌شود. اگر خاموش باشد، برنامه فقط همین "
+        "سرور را امتحان می‌کند.",
+    "Block IPv6 while connected": "بستن IPv6 هنگام اتصال",
+    "The tunnel carries IPv4 only.": "تونل فقط از IPv4 پشتیبانی می‌کند.",
     "Stop IPv6 from leaking your real address.":
-        "بگذارد IPv6 آدرس واقعی‌ات را فاش نکند.",
+        "جلوگیری از لو رفتن آدرس واقعی از راه IPv6.",
     "The tunnel is IPv4-only, so an IPv6 address would leave in the clear and show "
     "sites your real location. Blocking IPv6 keeps every request on the tunnel. "
     "Applies on the next connect.":
-        "تونل فقط IPv4 است، برای همین یک آدرس IPv6 بی‌رمز از تونل بیرون می‌رفت و "
-        "موقعیت واقعی‌ات را به سایت‌ها می‌گفت. مسدود کردن IPv6 هر درخواست را داخل "
-        "تونل نگه می‌دارد. از اتصال بعدی اعمال می‌شود.",
+        "تونل فقط از IPv4 پشتیبانی می‌کند؛ پس اگر شبکه‌ات IPv6 داشته باشد، "
+        "بعضی سایت‌ها می‌توانند آدرس واقعی‌ات را ببینند. با روشن بودن این گزینه "
+        "IPv6 بسته می‌شود. از اتصال بعدی اعمال می‌شود.",
 
     # -- AI lock (security page) --------------------------------------------
     "Reach AI services only through the tunnel (AI lock)":
