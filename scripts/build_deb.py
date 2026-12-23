@@ -10,7 +10,7 @@ artifact: the portable one-file build is untouched.
 """
 from __future__ import annotations
 
-import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -100,9 +100,43 @@ fi
 """
 
 
-def _control(version: str, arch: str, size_kb: int) -> str:
-    # The bundle links against the build machine's glibc, so that is the floor.
-    glibc = platform.libc_ver()[1] or "2.35"
+_GLIBC_RE = re.compile(rb"GLIBC_2\.(\d+)\0")
+# Debian 12's glibc is 2.36, but a package older than any distro we support
+# must still say the oldest floor it can claim.
+_GLIBC_MIN = (2, 31)
+
+
+def glibc_floor(bundle: Path) -> str:
+    """The glibc version the bundled ELF files need, as "2.NN".
+
+    Scans every ELF file for GLIBC_2.NN version strings and takes the highest,
+    floored at 2.31. Reading the bundle instead of the build machine is what
+    makes the package installable on an older distro than the one it was built
+    on: the bundle only references the glibc symbols it actually uses, so its
+    floor is below the builder's (ubuntu-latest is 2.39; Debian 12 is 2.36).
+    """
+    highest = (0, 0)
+    for path in bundle.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if not data.startswith(b"\x7fELF"):
+            continue
+        for minor in _GLIBC_RE.findall(data):
+            pair = (2, int(minor))
+            if pair > highest:
+                highest = pair
+    if highest < _GLIBC_MIN:
+        highest = _GLIBC_MIN
+    return f"{highest[0]}.{highest[1]}"
+
+
+def _control(version: str, arch: str, size_kb: int, bundle: Path) -> str:
+    # The bundle's own glibc references are the floor, not the build machine's.
+    glibc = glibc_floor(bundle)
     return f"""\
 Package: {PKG}
 Version: {version}
@@ -158,7 +192,7 @@ def stage(onedir: Path, root: Path, version: str, arch: str) -> Path:
     size_kb = sum(p.stat().st_size for p in root.rglob("*")
                   if p.is_file() and not p.is_symlink()) // 1024
     debian = root / "DEBIAN"
-    _write(debian / "control", _control(version, arch, size_kb))
+    _write(debian / "control", _control(version, arch, size_kb, root))
     _write(debian / "postinst", POSTINST, 0o755)
     _write(debian / "postrm", POSTRM, 0o755)
     _write(debian / "prerm", PRERM, 0o755)

@@ -123,3 +123,46 @@ def test_ai_lock_off_still_exits_zero_when_disable_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_lock, "disable", boom)
     assert main_mod.main() == 0
     assert "off failed" in log.read_text(encoding="utf-8")
+
+
+# -- the headless --self-check flag ------------------------------------------
+
+def _stub_self_check(monkeypatch, tmp_path):
+    monkeypatch.setattr(main_mod.sys, "argv", ["sushtun", "--self-check"])
+    monkeypatch.setattr(elevate, "apply_session_env", lambda a: a)
+    monkeypatch.setattr(elevate, "is_admin", lambda: True)
+    monkeypatch.setattr(elevate, "relaunch_as_admin", lambda: False)
+    # If the flag ever stops being handled first, the test must fail here
+    # instead of opening a real window.
+    monkeypatch.setattr(single_instance, "hand_over", lambda **kw: False)
+    monkeypatch.setattr(app_mod, "run", lambda argv, **kw: 0)
+    monkeypatch.setattr(paths, "ensure_dirs", lambda: None)
+
+
+def test_self_check_passes_with_both_cores(monkeypatch, tmp_path, capsys):
+    _stub_self_check(monkeypatch, tmp_path)
+    assert main_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "sushTun" in out
+    assert "OK" in out
+
+
+def test_self_check_fails_when_a_core_is_missing(monkeypatch, tmp_path, capsys):
+    _stub_self_check(monkeypatch, tmp_path)
+    monkeypatch.setattr(paths, "xray_exe", lambda: tmp_path / "gone")
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "not found" in err
+
+
+def test_self_check_runs_before_the_ui(monkeypatch, tmp_path):
+    """No elevation round-trip and no UI for a headless check."""
+    _stub_self_check(monkeypatch, tmp_path)
+    started = []
+    monkeypatch.setattr(single_instance, "hand_over",
+                        lambda **kw: started.append(kw) or False)
+    monkeypatch.setattr(app_mod, "run", lambda argv, **kw: started.append("ui") or 0)
+    monkeypatch.setattr(paths, "ensure_dirs",
+                        lambda: started.append("ensure") or None)
+    assert main_mod.main() == 0
+    assert started == []

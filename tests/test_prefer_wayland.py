@@ -53,12 +53,13 @@ def test_defaults_to_process_environment(monkeypatch):
     assert elevate.os.environ["QT_QPA_PLATFORM"] == "wayland;xcb"
 
 
-def test_deb_depends_on_xcb_cursor():
+def test_deb_depends_on_xcb_cursor(tmp_path):
     root = Path(__file__).resolve().parent.parent
     spec = importlib.util.spec_from_file_location("build_deb", root / "scripts" / "build_deb.py")
     deb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deb)
-    fields = dict(line.split(": ", 1) for line in deb._control("0.10.0", "amd64", 1).splitlines()
+    fields = dict(line.split(": ", 1) for line in deb._control("0.10.0", "amd64", 1,
+                                                              tmp_path).splitlines()
                   if ": " in line)
     assert "libxcb-cursor0" in fields["Depends"].split(", ")
     assert "libxcb-cursor0" not in fields["Recommends"].split(", ")

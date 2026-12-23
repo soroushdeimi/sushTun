@@ -79,3 +79,38 @@ def test_yaml_pasteboard_uses_absolute_interpreter_under_sudo(wf):
     run = next(s for s in steps if s.get("name") == "Pasteboard seen from root")["run"]
     assert 'PY="$(command -v python)"' in run
     assert '"$PY" -c' in run
+
+
+# -- release.yml: the Linux artifacts install on Debian 12 -------------------
+RELEASE = CI.parent / "release.yml"
+
+
+def _release() -> str:
+    return RELEASE.read_text(encoding="utf-8")
+
+
+def test_release_builds_linux_inside_the_old_glibc_container():
+    text = _release()
+    # The portable linux build and the .deb both run inside ubuntu:22.04.
+    assert "linux-portable:" in text
+    assert "container: ubuntu:22.04" in text
+    assert text.count("container: ubuntu:22.04") >= 2
+
+
+def test_release_publish_waits_for_every_artifact():
+    text = _release()
+    needs = re.search(r"publish:\n    needs: \[(.*?)\]", text).group(1)
+    for job in ("build", "linux-portable", "windows-installer", "macos-app",
+                "deb", "deb-smoke", "rpm"):
+        assert job in needs, f"publish does not wait for {job}"
+
+
+def test_release_deb_smoke_covers_three_distributions():
+    text = _release()
+    job = text[text.index("  deb-smoke:"):]
+    assert "needs: deb" in job
+    assert "debian:12" in job and "ubuntu:22.04" in job and "debian:13" in job
+    # The installed package must be proven to load: both cores and the app.
+    assert "/opt/sushtun/xray version" in job
+    assert "/opt/sushtun/legacy/xray version" in job
+    assert "--self-check" in job

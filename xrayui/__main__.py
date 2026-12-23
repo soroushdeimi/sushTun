@@ -14,6 +14,8 @@ def main() -> int:
     sys.argv = elevate.apply_session_env(sys.argv)
     elevate.prefer_wayland()
     argv = sys.argv
+    if "--self-check" in argv:
+        return _self_check()
     if is_restore_argv(argv):
         return _restore_stale_main()
     if "--ai-lock-apply" in argv:
@@ -31,6 +33,42 @@ def main() -> int:
     paths.ensure_dirs()
     from xrayui.ui.app import run
     return run(argv, elevated=elevate.is_admin(), autostart=autostart)
+
+
+def _self_check() -> int:
+    """Headless proof the installed bundle is whole: Qt loads, and both Xray
+    cores run. No files written, no network touched."""
+    import os
+    import subprocess
+
+    from . import __version__
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError as exc:
+        print(f"self-check: PySide6 did not load: {exc}", file=sys.stderr)
+        return 1
+    # A QApplication already exists in a test process; only create one here.
+    if QApplication.instance() is None:
+        QApplication([]).quit()
+    for name, path in (("xray", paths.xray_exe()),
+                       ("legacy xray", paths.legacy_xray_exe())):
+        if not path.exists():
+            print(f"self-check: {name} not found at {path}", file=sys.stderr)
+            return 1
+        try:
+            result = subprocess.run([str(path), "version"], capture_output=True,
+                                    text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"self-check: {name} did not run: {exc}", file=sys.stderr)
+            return 1
+        if result.returncode != 0:
+            print(f"self-check: {name} exited {result.returncode}: "
+                  f"{(result.stderr or result.stdout).strip()}", file=sys.stderr)
+            return 1
+    print(f"sushTun {__version__} OK")
+    return 0
 
 
 def _restore_stale_main() -> int:
