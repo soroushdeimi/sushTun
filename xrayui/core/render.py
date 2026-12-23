@@ -258,7 +258,8 @@ def build_text(
             # hosts map only with a domain strategy. Later hops must keep
             # AsIs so their hostnames are resolved by the preceding server.
             entry = next(o for o in cfg["outbounds"] if o.get("tag") == "chain-1")
-            entry["streamSettings"]["sockopt"]["domainStrategy"] = "ForceIPv4"
+            entry["streamSettings"]["sockopt"]["domainStrategy"] = \
+                serverless_mod.force_family(server_ip)
     if serverless_mod.is_only(profile_entry):
         serverless_mod.apply_only_network(cfg, serverless_bootstrap)
     elif serverless_mod.enabled(serverless_cfg):

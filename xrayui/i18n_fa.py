@@ -1651,6 +1651,12 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Starting tun2socks bridge...": "در حال اجرای پل tun2socks...",
     "Previous session left DNS pointing at 127.0.0.1. Restoring...":
         "نشست قبلی DNS را روی 127.0.0.1 رها کرده بود. در حال بازگردانی...",
+    # core/connection.py: the IPv6-server refusal, raised as a ConnectError and
+    # shown by ui/main_window.py._on_conn_done's tr(error).
+    "This server only has an IPv6 address, which does not work together with "
+    "the kill switch. Turn the kill switch off or use another server.":
+        "این سرور فقط نشانی IPv6 دارد و با کیل‌سوئیچ کار نمی‌کند. "
+        "کیل‌سوئیچ را خاموش کن یا سرور دیگری بردار.",
     "Disconnecting...": "در حال قطع اتصال...",
     "Network restored.": "شبکه بازگردانی شد.",
     "Tunnel DNS was cleared by another program — restored.":
