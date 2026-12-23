@@ -173,6 +173,14 @@ DEFAULTS: dict = {
     # leaking to the physical default route. Off: identical behaviour to
     # before — no extra routes at all.
     "killswitch": {"enabled": False},
+    # Healing (core/health.py). `enabled` watches the tunnel every 20 s and
+    # reconnects it by itself when it dies; `failover` then switches to the
+    # fastest server with a measured result after two failed reconnects in a
+    # row to the same one. Off: nothing is probed and no server is changed.
+    "selfheal": {"enabled": True, "failover": False},
+    # The tunnel carries IPv4 only, so IPv6 would leave in the clear while
+    # connected. Read when the connection is made: applies on the next one.
+    "ipv6": {"block": True},
     # Strict mode (core/strict.py). Off by default: an untouched install
     # renders the same config and runs the same commands as before. `domains`
     # is a list (replaced wholesale by _merge, like dns.hosts); the curated AI

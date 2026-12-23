@@ -33,6 +33,7 @@ from ..core import (
     alerts,
     chain_test,
     chains,
+    health,
     hotspot,
     network,
     serverless,
@@ -46,6 +47,7 @@ from ..core import settings as app_settings
 from ..core import subscription as sub_mod
 from ..core.alerts import human_bytes
 from ..core.connection import Connection, _resolve
+from ..core.health import Policy
 from ..core.profiles import Profile, ProfileStore
 from ..core.xray import is_xray_running
 from ..i18n import ltr, tr
@@ -79,6 +81,11 @@ _STATUS_MS = 2000
 _ROUTE_MS = 15_000
 _ROUTE_HIDDEN_MS = 60_000
 _ROAM_COOLDOWN_S = 60
+# How often the tunnel is checked for real traffic (core/health.py), while
+# connected or while a reconnect is still pending. Runs from the tray too.
+_HEALTH_MS = 20_000
+# The candidates remembered after a connect, for a server that dies.
+_REMEMBER_CANDIDATES = 5
 _EDGE_CURSORS = {
     Qt.LeftEdge: Qt.SizeHorCursor,
     Qt.RightEdge: Qt.SizeHorCursor,
@@ -351,6 +358,17 @@ class MainWindow(QMainWindow):
         self._chain_cancel = None
         self._connected_chain = None
         self._reconnect_to_active = False
+        # Self-healing (core/health.py): the incident's decision state, what
+        # the tunnel was when it worked, and the retry bookkeeping.
+        self._policy = Policy()
+        self._auto_target = None  # the profile/chain the tunnel was built from
+        self._auto_reason = ""
+        self._auto_notified = False
+        self._auto_tried: list = []
+        self._auto_pending = False
+        self._auto_switched = False
+        self._health_probing = False
+        self._retry_generation = 0
         self.settings = app_settings.load()
         self.throttle = alerts.Throttle()
         self.pool = QThreadPool.globalInstance()
@@ -428,6 +446,11 @@ class MainWindow(QMainWindow):
         self.geo_timer.timeout.connect(self._maybe_auto_update_geo)
         self.geo_timer.start(60 * 60_000)
         QTimer.singleShot(60_000, self._maybe_auto_update_geo)
+        # Started and stopped by _sync_health_timer; never by the window being
+        # shown or hidden -- a dead tunnel must be found from the tray too.
+        self._health_timer = QTimer(self)
+        self._health_timer.setTimerType(Qt.CoarseTimer)
+        self._health_timer.timeout.connect(self._check_health)
         self.update_check_timer = QTimer(self)
         self.update_check_timer.setTimerType(Qt.VeryCoarseTimer)
         self.update_check_timer.timeout.connect(self._maybe_check_updates)
@@ -447,6 +470,10 @@ class MainWindow(QMainWindow):
         self._refresh_status()
         self._reregister_autostart_if_enabled()
         self._auto_connect_on_startup()
+        # Armed here, not only from _on_conn_done: a window launched into an
+        # already-running tunnel (or an auto-connect that finished during
+        # __init__) still gets its health tick.
+        self._sync_health_timer()
 
     # ── autostart / auto-connect ──────────────────────────────────────────
 
@@ -968,6 +995,243 @@ class MainWindow(QMainWindow):
         self.prepare_quit()
         QApplication.instance().quit()
 
+    # ── self-healing: settings and helpers ----------------------------------
+
+    def _selfheal_on(self) -> bool:
+        return bool((self.settings.get("selfheal") or {}).get("enabled"))
+
+    def _failover_on(self) -> bool:
+        return bool((self.settings.get("selfheal") or {}).get("failover"))
+
+    def _guard_held(self) -> bool:
+        """The kill switch is holding the internet with no tunnel up.
+
+        This branch's Connection has no `guard_held` yet; the default keeps a
+        build without it behaving exactly as before.
+        """
+        return bool(getattr(self.conn, "guard_held", False))
+
+    def _conn_reconnect(self, target) -> None:
+        """Rebuild the tunnel on *target*: conn.reconnect when this build has
+        it (it keeps the kill switch up across the swap), else the two calls."""
+        reconnect = getattr(self.conn, "reconnect", None)
+        if callable(reconnect):
+            reconnect(target)
+            return
+        self.conn.disconnect()
+        self.conn.connect(target)
+
+    def _remember_candidates(self) -> None:
+        """Hand the connection the best candidate addresses, for a server
+        that dies mid-connection. Called off the UI thread."""
+        remember = getattr(self.conn, "remember_addresses", None)
+        if not callable(remember):
+            return
+        uid = self.conn.state.profile_uid or ""
+        results = self.results.load()
+        pool = self.store.list()
+        picked: list[Profile] = []
+        tried = [uid] if uid else []
+        while len(picked) < _REMEMBER_CANDIDATES:
+            pick = health.next_server(pool, results, uid, tried + [p.uid for p in picked])
+            if pick is None:
+                break
+            picked.append(pick)
+        if picked:
+            remember(picked)
+
+    def _auto_target_name(self) -> str:
+        target = self._auto_target
+        name = getattr(target, "name", "") if target is not None else ""
+        return str(name)
+
+    # ── self-healing: the probe and the retry ------------------------------
+
+    def _sync_health_timer(self) -> None:
+        """Run the health tick while connected or while a retry is pending.
+
+        Not part of _apply_polling_policy: a hidden window still has a tunnel
+        to watch, and a retry that only ran while visible would stall for as
+        long as the user kept the window shut. Quitting stops it for good.
+        """
+        want = bool(self._selfheal_on() and not self._quitting
+                    and (self.conn.is_connected() or self._auto_pending))
+        if want and not self._health_timer.isActive():
+            self._health_timer.start(_HEALTH_MS)
+        elif not want and self._health_timer.isActive():
+            self._health_timer.stop()
+
+    def _check_health(self) -> None:
+        if self._busy or self._health_probing or not self._selfheal_on():
+            return
+        if self._auto_pending:
+            # A retry is in flight or waiting: nothing to decide yet.
+            return
+        profile = self._connected_profile()
+        if profile is None or serverless.is_only(profile):
+            return  # Serverless only has no server of ours to watch
+        try:
+            offline = network.detect_interface() is None
+        except OSError:
+            offline = True
+        if offline:
+            return  # offline is not a dead server
+        self._health_probing = True
+
+        def work():
+            alive = bool(self.conn.xray.is_running())
+            return health.probe(), alive
+
+        def done(result=None, error=None):
+            self._health_probing = False
+            if error is not None:
+                return
+            ok, alive = result
+            now = time.monotonic()
+            decision = self._policy.on_probe(bool(ok), bool(alive), now)
+            if decision == health.OK:
+                # The tunnel came back by itself: the incident is over.
+                self._policy.on_reconnect_ok(now)
+                self._end_auto_incident()
+            elif decision == health.RECONNECT:
+                self._auto_reconnect("xray died" if not alive else "no answer")
+
+        self._run_async(work, done)
+
+    def _auto_reconnect(self, reason: str) -> None:
+        """Rebuild the tunnel on the server/chain that WAS connected.
+
+        Never the selected row: that is how a dropped tunnel used to move the
+        user to another server without asking.
+        """
+        if self._auto_target is None:
+            chain = self._connected_chain
+            target = chain if (chain is not None and self.conn.state.chain_uid) \
+                else self._connected_profile()
+            if target is None:
+                return
+            self._auto_target = target
+            self._auto_reason = reason
+            self._auto_notified = False
+            self._auto_switched = False
+            self._auto_tried = []
+        target = self._auto_target
+        self._auto_pending = True
+        self._set_busy(True)
+        self.step_label.setText(tr("Reconnecting…"))
+        self._sync_health_timer()
+        generation = self._retry_generation
+
+        def work():
+            self._conn_reconnect(target)
+
+        def done(result=None, error=None):
+            if generation != self._retry_generation:
+                return  # the user connected, disconnected or quit meanwhile
+            if error is None:
+                self._policy.on_reconnect_ok(time.monotonic())
+                self._set_busy(False)
+                self._after_auto_connect()
+                return
+            self._policy.on_reconnect_failed(time.monotonic())
+            self._set_busy(False)
+            self._notify_retry()
+            if self._failover_on() and self._try_failover():
+                return
+            self._schedule_retry(generation)
+
+        self._run_async(work, done)
+
+    def _notify_retry(self) -> None:
+        """One tray message per incident, not one per attempt."""
+        if self._auto_notified:
+            return
+        self._auto_notified = True
+        name = self._auto_target_name()
+        self._notify("sushTun",
+                     tr("Reconnecting to {name}…", name=name) if name
+                     else tr("Reconnecting…"),
+                     QSystemTrayIcon.Warning)
+
+    def _schedule_retry(self, generation: int) -> None:
+        due = self._policy.next_attempt_at
+        if due is None:
+            return
+        delay_ms = max(0, int(round((due - time.monotonic()) * 1000)))
+        self._auto_pending = True
+        self._sync_health_timer()
+        # Guarded by the generation: a user action during the wait cancels it.
+        QTimer.singleShot(delay_ms, lambda: self._fire_retry(generation))
+
+    def _fire_retry(self, generation: int) -> None:
+        if generation != self._retry_generation or self._busy:
+            return
+        self._auto_reconnect(self._auto_reason)
+
+    def _end_auto_incident(self) -> None:
+        self._auto_pending = False
+        self._auto_target = None
+        self._auto_reason = ""
+        self._auto_notified = False
+        self._auto_switched = False
+        self._auto_tried = []
+        self._retry_generation += 1
+        self._sync_health_timer()
+
+    def _cancel_auto_retries(self) -> None:
+        """A user Connect/Disconnect/Quit cancels the pending attempt."""
+        self._retry_generation += 1
+        self._auto_pending = False
+        self._auto_target = None
+        self._auto_reason = ""
+        self._auto_notified = False
+        self._auto_switched = False
+        self._auto_tried = []
+        self._policy.reset()
+        self._sync_health_timer()
+
+    def _try_failover(self) -> bool:
+        """Switch to the best other server. True when one was offered."""
+        if not self._policy.should_failover():
+            return False
+        if self.conn.state.chain_uid:
+            return False  # a chain has no single server to switch
+        current = self._auto_target
+        current_uid = getattr(current, "uid", None)
+        if current_uid is None:
+            return False
+        if current_uid not in self._auto_tried:
+            self._auto_tried.append(current_uid)
+        pick = health.next_server(self.store.list(), self.results.load(),
+                                  current_uid, self._auto_tried)
+        if pick is None:
+            return False
+        self._auto_target = pick
+        self._auto_switched = True
+        self._auto_notified = False
+        self._notify(tr("Switched to {name}", name=pick.name),
+                     tr("The other server is carrying the traffic now."),
+                     QSystemTrayIcon.Information)
+        self._auto_reconnect("failover")
+        return True
+
+    def _after_auto_connect(self) -> None:
+        """The tunnel is back on its own reconnect: bring the window in line."""
+        if self._auto_switched:
+            # Only a failover moves the user's selected row; a retry always
+            # rebuilds the server that was connected.
+            self._auto_switched = False
+            uid = getattr(self._auto_target, "uid", "")
+            if uid:
+                self._set_active(uid)
+        self._end_auto_incident()
+        self._apply_polling_policy()
+        self._refresh_status()
+        self._reload_chains()
+        if self._failover_on():
+            self._run_async(self._remember_candidates,
+                            lambda result=None, error=None: None)
+
     # ── page switching ────────────────────────────────────────────────────
 
     def _show_page(self, index: int) -> None:
@@ -1008,7 +1272,17 @@ class MainWindow(QMainWindow):
         # red instead of the calm "Connected" line.
         dropped = (connected and self.conn.killswitch_active
                    and not self._xray_running)
-        if dropped:
+        # A retry is pending, or the guard is deliberately held with no
+        # tunnel: the app is working on bringing it back. Say that instead of
+        # "Disconnected", which would read as "you are not connected at all".
+        # Both are read defensively: the connection may be a stub and the
+        # window may be a namespace without the retry bookkeeping.
+        guard = bool(getattr(self.conn, "guard_held", False))
+        retry = bool(getattr(self, "_auto_pending", False)) or guard
+        if retry:
+            text = (tr("Reconnecting… internet is blocked until the VPN is back.")
+                    if guard else tr("Connection lost. Reconnecting…"))
+        elif dropped:
             text = tr("VPN dropped: internet is blocked. Reconnect, or press "
                       "Disconnect to restore normal internet.")
         elif connected and profile:
@@ -1021,10 +1295,11 @@ class MainWindow(QMainWindow):
         # repaint each triggers) when nothing actually changed.
         if self.toolbar.subtitle.text() != text:
             self.toolbar.subtitle.setText(text)
-        if dropped != self._subtitle_dropped:
-            self._subtitle_dropped = dropped
+        err = dropped or (retry and guard)
+        if err != self._subtitle_dropped:
+            self._subtitle_dropped = err
             self.toolbar.subtitle.setStyleSheet(
-                f"font-size:11px; color:{ERR if dropped else MUTED}; "
+                f"font-size:11px; color:{ERR if err else MUTED}; "
                 "background:transparent;")
         if pix is not self._subtitle_pix:
             self._subtitle_pix = pix
@@ -1819,6 +2094,7 @@ class MainWindow(QMainWindow):
                 tr("Import or select a profile first."))
             return
         self.store.set_active(profile.uid)
+        self._cancel_auto_retries()  # a manual Connect wins over the retry
         self._set_busy(True)
         self.log.append_line(
             f"Connecting to {profile.name} ({profile.endpoint})…")
@@ -1835,6 +2111,9 @@ class MainWindow(QMainWindow):
         # Connected until the teardown actually finishes (see _on_conn_done),
         # so nobody acts on a network that is not safe yet.
         self.step_label.setText(tr("Disconnecting..."))
+        self._cancel_auto_retries()  # a manual Disconnect ends the incident
+        # conn.disconnect() also lifts the guard the kill switch holds while
+        # a reconnect is pending, so the internet comes back with it.
         self._run_async(self.conn.disconnect, self._on_conn_done)
 
     def _cleanup(self) -> None:
@@ -1863,11 +2142,17 @@ class MainWindow(QMainWindow):
         self._apply_polling_policy()
         self._refresh_status()
         self._reload_chains()
+        # Connected, the tunnel is worth watching again; not connected, the
+        # health tick has nothing to do and stops.
+        self._sync_health_timer()
         if not error and self.conn.is_connected():
             self._detect_exit_after_connect()
             # First leak check right after connecting; the timer keeps the
             # cadence. No-op when the leak check is off.
             self._run_leak_check_now()
+            if self._failover_on():
+                self._run_async(self._remember_candidates,
+                                lambda result=None, error=None: None)
 
     def _on_step(self, msg: str) -> None:
         self.step_label.setText(tr(msg))
@@ -2128,7 +2413,10 @@ class MainWindow(QMainWindow):
         """The network moved to another adapter (hotspot to Wi-Fi, a dock, a
         new router). Xray is pinned to the old one, so the tunnel is dead until
         it is rebuilt: do that ourselves instead of waiting for a manual
-        disconnect and connect. Spaced out so a flapping link cannot loop."""
+        disconnect and connect. Spaced out so a flapping link cannot loop.
+
+        The rebuild goes through the same path as a dropped tunnel, so a roam
+        that fails is retried on the backoff instead of stranding the user."""
         target = getattr(self.conn, "roamed_to", None)
         if not target or self._busy or not self.conn.is_connected():
             return
@@ -2139,7 +2427,10 @@ class MainWindow(QMainWindow):
         self._notify(tr("Network changed"),
                      tr("Reconnecting on {name}.", name=target),
                      QSystemTrayIcon.Information)
-        self._reconnect_now()
+        # The same path a dropped tunnel takes, so a roam that fails to
+        # rebuild the tunnel is retried instead of stranding the user. The
+        # target is the connected server, never whichever row is selected.
+        self._auto_reconnect("roam")
 
     def _sample_live(self, tun: int) -> None:
         self._sampling = True
@@ -2231,12 +2522,12 @@ class MainWindow(QMainWindow):
             profile = self._connected_chain if self.conn.state.chain_uid else self._active_profile()
         if not profile:
             return
+        self._cancel_auto_retries()  # the button replaces the automatic retry
         self._set_busy(True)
         self.step_label.setText(tr("Disconnecting..."))
 
         def work():
-            self.conn.disconnect()
-            self.conn.connect(profile)
+            self._conn_reconnect(profile)
 
         self._run_async(work, self._on_conn_done)
 
@@ -2798,8 +3089,17 @@ class MainWindow(QMainWindow):
                         "sushTun", hint, QSystemTrayIcon.Information, 5000)
             return
         for t in (self.timer, self.alert_timer, self.autorefresh_timer,
-                  self.route_timer, self.geo_timer, self.update_check_timer):
+                  self.route_timer, self.geo_timer, self.update_check_timer,
+                  self._health_timer):
             t.stop()
+        # No retry survives the app, and the guard goes with it: leaving the
+        # tunnel held means leaving the internet blocked.
+        self._cancel_auto_retries()
+        if self._guard_held():
+            try:
+                self.conn.disconnect()
+            except Exception:
+                pass
         self.tailer.stop()
         if self._test_cancel is not None:
             self._test_cancel.set()

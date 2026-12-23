@@ -2143,13 +2143,14 @@ def test_a_network_move_reconnects_once_and_says_so(window, monkeypatch):
     window._busy = False
     window._last_roam_reconnect = -1e9
     seen, notes = [], []
-    monkeypatch.setattr(window, "_reconnect_now", lambda: seen.append(1))
+    monkeypatch.setattr(window, "_auto_reconnect",
+                        lambda reason: seen.append(reason))
     monkeypatch.setattr(window, "_notify", lambda *a: notes.append(a))
 
     window._reconnect_after_roam()
     window._reconnect_after_roam()      # inside the cooldown: no second one
 
-    assert seen == [1]
+    assert seen == ["roam"]
     assert notes and "en1" in notes[0][1]
 
 
@@ -2157,6 +2158,7 @@ def test_no_roam_means_no_reconnect(window, monkeypatch):
     window.conn.roamed_to = None
     monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     seen = []
-    monkeypatch.setattr(window, "_reconnect_now", lambda: seen.append(1))
+    monkeypatch.setattr(window, "_auto_reconnect",
+                        lambda reason: seen.append(reason))
     window._reconnect_after_roam()
     assert seen == []

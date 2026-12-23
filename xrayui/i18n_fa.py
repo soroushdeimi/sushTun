@@ -1598,6 +1598,16 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Still running in the menu bar. Quit from this icon's menu, or press Cmd+Q.":
         "همچنان در نوار منو در حال اجراست. از منوی این آیکون خارج شوید یا Cmd+Q را بزنید.",
 
+    # -- self-healing: the tunnel that reconnects by itself -----------------
+    "Reconnecting…": "در حال اتصال دوباره…",
+    "Reconnecting to {name}…": "در حال اتصال دوباره به {name}…",
+    "Connection lost. Reconnecting…": "اتصال قطع شد. در حال اتصال دوباره…",
+    "Reconnecting… internet is blocked until the VPN is back.":
+        "در حال اتصال دوباره… اینترنت تا برگشتن VPN مسدود است.",
+    "Switched to {name}": "به {name} سوئیچ شد",
+    "The other server is carrying the traffic now.":
+        "آن سرور دیگر الان ترافیک را حمل می‌کند.",
+
     # -- dialogs.py: SettingsDialog language ---------------------------------
     "Language": "زبان",
     "Restart sushTun to apply the new language.": "برای اعمال زبان جدید، sushTun را دوباره اجرا کنید.",
@@ -2141,6 +2151,39 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Network changed": "شبکه عوض شد",
     "Reconnecting on {name}.": "در حال اتصال دوباره از {name}.",
     "Off: sushTun asks for your password every time it opens.": "خاموش: sushTun هر بار که باز می‌شه پسورد می‌خواد.",
+
+    # -- self-healing and IPv6 (security page) ------------------------------
+    "Reconnect by itself when the VPN drops":
+        "وقتی VPN قطع شد خودسرانه دوباره وصل شود",
+    "Come back to a working tunnel without touching anything.":
+        "بدون دست‌زدن به هیچ‌چیز، تونلِ کارآمد برگردد.",
+    "Watches the tunnel every 20 seconds and rebuilds it when it stops answering, "
+    "so a dropped VPN comes back without you pressing anything. The server you "
+    "connected to is the one it reconnects to.":
+        "هر ۲۰ ثانیه تونل را می‌آزماید و وقتی پاسخ نداد دوباره می‌سازد، تا VPNِ "
+        "قطعه‌شده بدون اینکه چیزی بزنید برگردد. به همان سروری وصل می‌شود که "
+        "متصل بودید.",
+    "Switch to another server when this one is dead":
+        "وقتی این سرور مرد، به سرور دیگری برود",
+    "Your exit country may change.": "ممکن است کشور خروجی‌ات عوض شود.",
+    "Prefer a working server over the one you picked.":
+        "سرورِ کارآمد را بر سروری که خودت انتخاب کرده‌ای ترجیح بده.",
+    "When two reconnects to the same server in a row fail, moves to the fastest "
+    "other server you have tested. Without it the app keeps trying the same "
+    "server forever.":
+        "وقتی دو بار پشت‌سرهم وصل‌شدن دوباره به یک سرور ناموفق باشد، به سریع‌ترین "
+        "سرور دیگری که آزموده‌ای می‌رود. بدون این گزینه برنامه تا ابد همان سرور را "
+        "امتحان می‌کند.",
+    "Block IPv6 while connected": "هنگام اتصال، IPv6 مسدود شود",
+    "The tunnel carries IPv4 only.": "تونل فقط IPv4 حمل می‌کند.",
+    "Stop IPv6 from leaking your real address.":
+        "بگذارد IPv6 آدرس واقعی‌ات را فاش نکند.",
+    "The tunnel is IPv4-only, so an IPv6 address would leave in the clear and show "
+    "sites your real location. Blocking IPv6 keeps every request on the tunnel. "
+    "Applies on the next connect.":
+        "تونل فقط IPv4 است، برای همین یک آدرس IPv6 بی‌رمز از تونل بیرون می‌رفت و "
+        "موقعیت واقعی‌ات را به سایت‌ها می‌گفت. مسدود کردن IPv6 هر درخواست را داخل "
+        "تونل نگه می‌دارد. از اتصال بعدی اعمال می‌شود.",
 
     # -- AI lock (security page) --------------------------------------------
     "Reach AI services only through the tunnel (AI lock)":
