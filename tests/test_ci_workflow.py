@@ -97,6 +97,33 @@ def test_release_builds_linux_inside_the_old_glibc_container():
     assert text.count("container: ubuntu:22.04") >= 2
 
 
+def _job_body(text: str, name: str) -> str:
+    start = text.index(f"  {name}:")
+    rest = text[start + len(name) + 3:]
+    nxt = re.search(r"^  [a-z][a-z0-9-]*:$", rest, re.M)
+    return rest[:nxt.start()] if nxt else rest
+
+
+def test_the_container_jobs_use_a_self_contained_python():
+    # actions/setup-python hands a container the runner's own cached Python,
+    # built for Ubuntu 24.04: libpython3.12.so.1.0 wants GLIBC_2.38, which
+    # ubuntu:22.04 does not have. uv's managed build runs on any of them.
+    text = _release()
+    for job in ("linux-portable", "deb"):
+        body = _job_body(text, job)
+        # The comment explains why setup-python is gone; the step must not be.
+        assert "uses: actions/setup-python" not in body, job
+        assert "astral-sh/setup-uv@v6" in body, f"{job} does not use uv"
+        assert "uv venv --managed-python --python 3.12 /opt/venv" in body
+        assert 'echo /opt/venv/bin >> "$GITHUB_PATH"' in body
+
+
+def test_the_other_jobs_keep_setup_python():
+    text = _release()
+    for job in ("build", "windows-installer", "macos-app"):
+        assert "setup-python@v5" in _job_body(text, job), job
+
+
 def test_release_publish_waits_for_every_artifact():
     text = _release()
     needs = re.search(r"publish:\n    needs: \[(.*?)\]", text).group(1)

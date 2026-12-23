@@ -46,7 +46,9 @@ def _self_check() -> int:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
         from PySide6.QtWidgets import QApplication
-    except ImportError as exc:
+    except Exception as exc:
+        # Not only ImportError: a missing shared library raises something
+        # else, and the check must report a reason, not a traceback.
         print(f"self-check: PySide6 did not load: {exc}", file=sys.stderr)
         return 1
     # A QApplication already exists in a test process; only create one here.

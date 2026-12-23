@@ -1,6 +1,7 @@
 """Entry point: the --autostart flag reaches ui.app.run()."""
 from __future__ import annotations
 
+import builtins
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -166,3 +167,21 @@ def test_self_check_runs_before_the_ui(monkeypatch, tmp_path):
                         lambda: started.append("ensure") or None)
     assert main_mod.main() == 0
     assert started == []
+
+
+def test_self_check_reports_any_qt_import_failure(monkeypatch, tmp_path, capsys):
+    """A missing shared library raises something other than ImportError; the
+    check must still print a reason and exit 1, never raise a traceback."""
+    _stub_self_check(monkeypatch, tmp_path)
+    real_import = builtins.__import__
+
+    def raiser(name, *args, **kwargs):
+        if name == "PySide6.QtWidgets":
+            raise OSError("libQt6Core.so.6: cannot open shared object file")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", raiser)
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "PySide6 did not load" in err
+    assert "libQt6Core" in err
