@@ -555,8 +555,13 @@ class MainWindow(QMainWindow):
                 self._on_step(tr("Auto-connect failed: {error}", error=error))
                 return
             self.btn_reconnect.setVisible(False)
+            self._apply_polling_policy()
             self._refresh_status()
-            self._detect_exit_after_connect()
+            # Connected at startup like anywhere else: watched, inspected and
+            # remembered. Without this the health tick never armed, because
+            # __init__ ran _sync_health_timer before the tunnel existed.
+            self._sync_health_timer()
+            self._after_connect()
 
         self._run_async(work, done)
 
@@ -1378,13 +1383,7 @@ class MainWindow(QMainWindow):
         self._apply_polling_policy()
         self._refresh_status()
         self._reload_chains()
-        # The same two things a user connect does, so a healed tunnel is
-        # inspected like any other.
-        self._detect_exit_after_connect()
-        self._run_leak_check_now()
-        if self._failover_on():
-            self._run_async(self._remember_candidates,
-                            lambda result=None, error=None: None)
+        self._after_connect()
 
     # ── page switching ────────────────────────────────────────────────────
 
@@ -2317,13 +2316,22 @@ class MainWindow(QMainWindow):
             # target: fall back to what is connected, once.
             if self._live_target is None:
                 self._live_target = self._heal_target()
-            self._detect_exit_after_connect()
-            # First leak check right after connecting; the timer keeps the
-            # cadence. No-op when the leak check is off.
-            self._run_leak_check_now()
-            if self._failover_on():
-                self._run_async(self._remember_candidates,
-                                lambda result=None, error=None: None)
+            self._after_connect()
+
+    def _after_connect(self) -> None:
+        """Everything a freshly connected tunnel needs, whatever built it.
+
+        The user's Connect, the auto-connect at startup and the automatic
+        rebuild all land here, so a tunnel is inspected and watched the same
+        way whichever route put it up.
+        """
+        self._detect_exit_after_connect()
+        # First leak check right after connecting; the timer keeps the
+        # cadence. No-op when the leak check is off.
+        self._run_leak_check_now()
+        if self._failover_on():
+            self._run_async(self._remember_candidates,
+                            lambda result=None, error=None: None)
 
     def _on_step(self, msg: str) -> None:
         self.step_label.setText(tr(msg))
