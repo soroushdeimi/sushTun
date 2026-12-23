@@ -16,15 +16,29 @@ from .. import paths
 # A plaintext value: empty, "none", or the key missing entirely.
 _PLAINTEXT = ("", "none")
 
+# The addresses Xray itself calls private: ipaddress.is_private is wider
+# (198.18.0.0/15, 198.51.100.0/24, 192.0.0.0/24, 240.0.0.0/4, 2001:db8::/32)
+# and the new core refuses plaintext there, so the choice must be narrow.
+# Everything else goes to the legacy core, which accepts every plaintext
+# address, so a too-narrow list is always safe.
+_PRIVATE_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("::1/128"),
+)
+
 
 def _private(address) -> bool:
-    """True when the server address is a private/loopback IP literal. Xray
-    itself allows plaintext on a private address, so the legacy core is not
-    needed there. Hostnames are not literals and count as public."""
+    """True when the server address is one of Xray's own private networks.
+    A hostname is not an IP literal and counts as public."""
     try:
-        return ipaddress.ip_address(address).is_private
+        ip = ipaddress.ip_address(str(address).strip("[]"))
     except ValueError:
         return False
+    return any(ip in net for net in _PRIVATE_NETS)
 
 
 def _plaintext_vless(out: dict) -> bool:

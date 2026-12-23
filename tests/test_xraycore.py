@@ -83,6 +83,22 @@ def test_needs_legacy_private_ip_literal_never_needs_the_legacy_core():
         assert xraycore.needs_legacy(_cfg(outbound)) is False, outbound
 
 
+@pytest.mark.parametrize("address,private", [
+    # Xray's own private networks.
+    ("10.0.0.1", True), ("172.16.3.4", True), ("192.168.1.1", True),
+    ("127.0.0.1", True), ("fd00::1", True), ("::1", True),
+    # ipaddress.is_private is wider; the new core refuses plaintext here,
+    # so these must NOT count as private.
+    ("198.18.0.5", False), ("198.51.100.11", False), ("192.0.0.5", False),
+    ("240.0.0.1", False), ("2001:db8::1", False),
+    ("169.254.1.1", False), ("100.64.0.1", False),
+    # Not literals at all.
+    ("example.com", False), ("", False),
+])
+def test_private_matches_xrays_own_list(address, private):
+    assert xraycore._private(address) is private
+
+
 @pytest.mark.parametrize("security,encryption", [
     ("", ""), ("", "none"), (None, ""), ("none", "none"),
 ])
@@ -413,3 +429,49 @@ def test_the_newer_core_refuses_what_the_legacy_core_accepts():
         result = subprocess.run([str(exe), "run", "-test", "-c", name],
                                 capture_output=True, text=True, timeout=20)
         assert (result.returncode == 0) is expect_ok, exe
+
+
+ADDRESSES = ["10.0.0.1", "172.16.3.4", "192.168.1.1", "127.0.0.1", "fd00::1",
+             "::1", "198.18.0.5", "198.51.100.11", "192.0.0.5", "240.0.0.1",
+             "169.254.1.1", "100.64.0.1", "example.com"]
+
+
+def _run_config(exe, cfg):
+    import subprocess
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(cfg, fh)
+        name = fh.name
+    return subprocess.run([str(exe), "run", "-test", "-c", name],
+                          capture_output=True, text=True, timeout=20)
+
+
+def test_the_main_core_accepts_every_config_needs_legacy_spares():
+    """For every address where needs_legacy is False, the real main core
+    must accept the config -- the choice is only safe if the core it picks
+    really runs it. And for the addresses it spares, the legacy core must
+    NOT be needed: the main core is the one that runs them."""
+    _skip_if_no_binaries()
+    for address in ADDRESSES:
+        cfg = {"log": {"loglevel": "warning"}, "inbounds": [],
+               "outbounds": [_vless(address=address)]}
+        needs = xraycore.needs_legacy(cfg)
+        if not needs:
+            result = _run_config(paths.xray_exe(), cfg)
+            assert result.returncode == 0, f"{address}: {result.stderr[-200:]}"
+        else:
+            # The main core refused it (198.18.0.5 and friends: private in
+            # Python, not in Xray) -- the legacy core must accept it.
+            result = _run_config(paths.legacy_xray_exe(), cfg)
+            assert result.returncode == 0, f"{address}: {result.stderr[-200:]}"
+
+
+def test_the_legacy_core_accepts_every_address():
+    """The other half: the legacy core runs plaintext on every address in
+    the list, so a too-narrow private list is always safe."""
+    _skip_if_no_binaries()
+    for address in ADDRESSES:
+        cfg = {"log": {"loglevel": "warning"}, "inbounds": [],
+               "outbounds": [_vless(address=address)]}
+        result = _run_config(paths.legacy_xray_exe(), cfg)
+        assert result.returncode == 0, f"{address}: {result.stderr[-200:]}"
