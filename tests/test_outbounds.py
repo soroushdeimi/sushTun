@@ -351,6 +351,52 @@ def test_invalid_pcs_is_dropped_for_every_stream_protocol(protocol):
     assert "pinnedPeerCertSha256" not in out["streamSettings"]["tlsSettings"]
 
 
+# -- a pinned certificate always verifies a name ------------------------------
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_pinned_cert_without_sni_gets_the_server_address_as_servername(protocol):
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="", pcs="ab" * 32, **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["pinnedPeerCertSha256"] == "ab" * 32
+    assert tls["serverName"] == "srv.example.com"
+
+
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_pinned_cert_keeps_an_explicit_sni(protocol):
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="other.example.com", pcs="ab" * 32, **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["serverName"] == "other.example.com"
+
+
+@pytest.mark.parametrize("protocol", ["vless", "vmess", "trojan", "shadowsocks"])
+def test_tls_without_a_pin_is_unchanged(protocol):
+    # No pin, no sni: serverName stays out of the output exactly as before.
+    id_ = "11111111-1111-1111-1111-111111111111" if protocol == "vmess" else "pw"
+    kwargs = {"ss_method": "aes-256-gcm"} if protocol == "shadowsocks" else {}
+    p = Profile(protocol=protocol, address="srv.example.com", port=443, id=id_,
+               security="tls", sni="", **kwargs)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert "serverName" not in tls
+
+
+def test_hysteria2_pinned_cert_without_sni_gets_the_address():
+    p = _hy2(sni="", pcs="ab" * 32)
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert tls["pinnedPeerCertSha256"] == "ab" * 32
+    assert tls["serverName"] == "a.example.com"
+
+
+def test_hysteria2_tls_without_a_pin_is_unchanged():
+    p = _hy2(sni="")
+    tls = outbounds.build(p, "proxy")["streamSettings"]["tlsSettings"]
+    assert "serverName" not in tls
+
+
 @pytest.mark.parametrize("variant,kwargs", [
     ("plain", {}),
     ("salamander", {"hy2_obfs_password": "obfspass"}),

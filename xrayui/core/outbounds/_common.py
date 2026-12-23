@@ -49,6 +49,10 @@ def stream_settings(p: Profile) -> dict:
             pcs = normalize_pcs(p.pcs)
             if valid_pcs(pcs):
                 tls["pinnedPeerCertSha256"] = pcs
+                # A pinned cert must be verified against a name: without one
+                # the core either refuses the pin or accepts any certificate
+                # that matches it. The server address is the honest name.
+                tls.setdefault("serverName", p.address)
         if p.vcn:
             tls["verifyPeerCertByName"] = p.vcn
         # allow_insecure is intentionally never rendered here: the bundled

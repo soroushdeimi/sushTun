@@ -69,6 +69,9 @@ def apply(proxy: dict, p: Profile) -> None:
         pcs = normalize_pcs(p.pcs)
         if valid_pcs(pcs):
             tls["pinnedPeerCertSha256"] = pcs
+            # Same rule as every other builder: a pin verifies a name, and
+            # without one the core has nothing to check against.
+            tls.setdefault("serverName", p.address)
     if p.vcn:
         tls["verifyPeerCertByName"] = p.vcn
 
