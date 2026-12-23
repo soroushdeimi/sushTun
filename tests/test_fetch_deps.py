@@ -84,3 +84,62 @@ def test_an_override_version_without_a_digest_is_skipped_with_a_notice(
     deps._fetch_xray("linux", "Xray-linux-64.zip", "v99.1.2", target)
     assert target.read_bytes() == b"binary"
     assert "no pinned SHA-256" in capsys.readouterr().out
+
+
+def test_a_pinned_version_without_a_digest_raises(deps, monkeypatch):
+    # Someone bumps XRAY_VERSION and forgets the hash: the pin table must
+    # not pass silently.
+    monkeypatch.delenv("SUSHTUN_XRAY_VERSION", raising=False)
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xray", b"binary")
+    monkeypatch.setattr(deps, "_get", lambda url: buf.getvalue())
+    with pytest.raises(SystemExit) as excinfo:
+        deps._fetch_xray("linux", "Xray-linux-64.zip", "v99.0.0",
+                         _tmp_target(monkeypatch))
+    assert "no pinned SHA-256" in str(excinfo.value)
+
+
+def test_a_zip_without_a_binary_raises(deps, monkeypatch):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("readme.txt", b"not a binary")
+    # An override version: no digest check stands in the way of the
+    # extraction failure this test is about.
+    monkeypatch.setenv("SUSHTUN_XRAY_VERSION", "v99.1.2")
+    monkeypatch.setattr(deps, "_get", lambda url: buf.getvalue())
+    with pytest.raises(SystemExit) as excinfo:
+        deps._fetch_xray("linux", "Xray-linux-64.zip", "v99.1.2",
+                         _tmp_target(monkeypatch))
+    assert "neither xray nor xray.exe" in str(excinfo.value)
+
+
+def test_fetching_into_a_missing_directory_creates_it(deps, monkeypatch, tmp_path):
+    # A clean checkout has no legacy/ directory: the fetcher must create it.
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xray", b"binary")
+    tun = io.BytesIO()
+    with zipfile.ZipFile(tun, "w") as zf:
+        zf.writestr("tun2socks-darwin-arm64", b"tun")
+    monkeypatch.setattr(deps, "ROOT", tmp_path)
+    monkeypatch.delenv("SUSHTUN_XRAY_VERSION", raising=False)
+
+    def fake_get(url):
+        if "tun2socks" in url:
+            return tun.getvalue()
+        return buf.getvalue()
+
+    monkeypatch.setattr(deps, "_get", fake_get)
+    # Both pinned versions get their fake zip regardless of the digest:
+    # stub the check out so the test is about the directory.
+    monkeypatch.setattr(deps, "_check_digest", lambda version, asset, data: None)
+    assert deps.main() == 0
+    assert (tmp_path / "xray").read_bytes() == b"binary"
+    assert (tmp_path / "legacy" / "xray").read_bytes() == b"binary"

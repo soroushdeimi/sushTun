@@ -111,6 +111,28 @@ def test_needs_legacy_missing_encryption_key_is_plaintext():
     assert xraycore.needs_legacy(_cfg(out)) is True
 
 
+def test_one_plaintext_user_among_encrypted_ones_needs_legacy():
+    # The core refuses the whole outbound if any one user is plaintext.
+    encrypted = {"id": "u", "encryption": "mlkem768x25519kyber768"}
+    plain = {"id": "v", "encryption": "none"}
+    for users in ([encrypted, plain], [plain, encrypted]):
+        out = {"tag": "proxy", "protocol": "vless",
+               "settings": {"vnext": [{"address": "a.example.com", "port": 443,
+                                       "users": users}]},
+               "streamSettings": {"network": "tcp", "security": "none"}}
+        assert xraycore.needs_legacy(_cfg(out)) is True
+
+
+def test_every_user_encrypted_needs_no_legacy():
+    users = [{"id": "u", "encryption": "mlkem768x25519kyber768"},
+             {"id": "v", "encryption": "mlkem768x25519kyber1024"}]
+    out = {"tag": "proxy", "protocol": "vless",
+           "settings": {"vnext": [{"address": "a.example.com", "port": 443,
+                                   "users": users}]},
+           "streamSettings": {"network": "tcp", "security": "none"}}
+    assert xraycore.needs_legacy(_cfg(out)) is False
+
+
 def test_needs_legacy_flat_settings_shape():
     # A flat {"address", "port", "users"} settings block (no vnext wrapper).
     flat = {"tag": "proxy", "protocol": "vless",

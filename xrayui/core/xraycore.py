@@ -37,29 +37,29 @@ def _plaintext_vless(out: dict) -> bool:
         return False
     vnext = settings.get("vnext")
     if isinstance(vnext, list):
-        saw_server = False
         for server in vnext:
             if not isinstance(server, dict):
                 continue
-            saw_server = True
             users = server.get("users")
             if not isinstance(users, list):
                 return True  # no user list: nothing carries an encryption
+            # True when ANY user is plaintext: the core refuses the whole
+            # outbound if one of them is.
             for user in users:
                 enc = user.get("encryption") if isinstance(user, dict) else None
                 # A missing key counts as plaintext: both cores demand an
                 # explicit value, and neither can tell "" from absent.
-                if enc is not None and enc not in _PLAINTEXT:
-                    return False  # an encryption the core understands
-        return saw_server
+                if enc is None or enc in _PLAINTEXT:
+                    return True
+        return False
     # Flat settings ({"address", "port", "users"}): no vnext wrapper.
     users = settings.get("users")
     if isinstance(users, list):
         for user in users:
             enc = user.get("encryption") if isinstance(user, dict) else None
-            if enc is not None and enc not in _PLAINTEXT:
-                return False
-        return True
+            if enc is None or enc in _PLAINTEXT:
+                return True
+        return False
     return False
 
 

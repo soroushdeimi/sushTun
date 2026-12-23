@@ -210,7 +210,9 @@ jobs:
 
   # Install the .deb on the three distributions users run it on, and prove
   # the bundle loads there: the two Xray cores must answer `version` and the
-  # app itself must run --self-check (Qt included) in every container.
+  # app itself must run --self-check (Qt included) in every container. The
+  # package's own Depends must pull in every library the bundle needs --
+  # pre-installing them here would hide a missing one.
   deb-smoke:
     needs: deb
     strategy:
@@ -220,18 +222,14 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ matrix.container }}
     steps:
-      - name: Install system packages
-        run: |
-          apt-get update
-          apt-get install -y ca-certificates libegl1 libgl1 libxkbcommon0 \
-            libfontconfig1 libdbus-1-3 libxcb-cursor0 libglib2.0-0
       - uses: actions/download-artifact@v4
         with:
           name: sushtun-deb
           path: deb
       - name: Install the package
         run: |
-          apt-get install -y ./deb/sushtun_*.deb
+          apt-get update
+          apt-get install -y --no-install-recommends ./deb/sushtun_*.deb
       - name: Both cores load
         run: |
           /opt/sushtun/xray version

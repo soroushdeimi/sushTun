@@ -114,3 +114,15 @@ def test_release_deb_smoke_covers_three_distributions():
     assert "/opt/sushtun/xray version" in job
     assert "/opt/sushtun/legacy/xray version" in job
     assert "--self-check" in job
+
+
+def test_release_deb_smoke_installs_nothing_but_the_package():
+    # Pre-installing the Qt libraries would hide a missing Depends entry:
+    # the smoke job may only apt-get update and install the .deb itself.
+    text = _release()
+    job = text[text.index("  deb-smoke:"):]
+    for lib in ("libegl1", "libgl1", "libxkbcommon0", "libfontconfig1",
+                "libdbus-1-3", "libxcb-cursor0", "libglib2.0-0"):
+        assert lib not in job, f"deb-smoke pre-installs {lib}"
+    assert "apt-get update" in job
+    assert "apt-get install -y --no-install-recommends ./deb/sushtun_*.deb" in job

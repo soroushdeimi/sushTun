@@ -120,18 +120,29 @@ def _check_digest(version: str, asset: str, data: bytes) -> None:
 
 def _fetch_xray(os_name: str, asset: str, version: str, dest: Path) -> None:
     data = _get(XRAY_URL.format(version=version, asset=asset))
-    # A SUSHTUN_XRAY_VERSION override picks a release with no pinned digest:
-    # checked when known, announced and skipped when not. The legacy version
-    # is always pinned and always checked.
+    # Every pinned release is checked. Only an explicit SUSHTUN_XRAY_VERSION
+    # override that differs from both pinned versions may skip the check,
+    # with a notice; a pinned version whose digest is missing is a mistake
+    # in the pin table and must not pass silently.
     if (version, asset) in XRAY_SHA256:
         _check_digest(version, asset, data)
-    elif os.environ.get("SUSHTUN_XRAY_VERSION") and version != LEGACY_XRAY_VERSION:
+    elif (version != XRAY_VERSION and version != LEGACY_XRAY_VERSION
+            and os.environ.get("SUSHTUN_XRAY_VERSION")):
+        # An explicit override of another release: no digest to check it
+        # against, announced rather than fatal.
         print(f"  notice: {version} has no pinned SHA-256; skipping the check")
+    else:
+        raise SystemExit(f"{asset} ({version}) has no pinned SHA-256; "
+                         f"add it to XRAY_SHA256")
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         for name in ("xray.exe", "xray"):
             if name in zf.namelist():
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(zf.read(name))
                 break
+        else:
+            raise SystemExit(f"{asset} ({version}) contains neither xray "
+                             f"nor xray.exe")
     if os_name != "windows":
         dest.chmod(dest.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 

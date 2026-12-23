@@ -101,8 +101,7 @@ fi
 
 
 _GLIBC_RE = re.compile(rb"GLIBC_2\.(\d+)\0")
-# Debian 12's glibc is 2.36, but a package older than any distro we support
-# must still say the oldest floor it can claim.
+# Never claim less than Debian 11's glibc, whatever the scan finds.
 _GLIBC_MIN = (2, 31)
 
 
@@ -145,7 +144,7 @@ Maintainer: soroush <soroushdeimi@gmail.com>
 Section: net
 Priority: optional
 Installed-Size: {size_kb}
-Depends: libc6 (>= {glibc}), libegl1, libgl1, libxkbcommon0, libfontconfig1, libdbus-1-3, iproute2, pkexec | policykit-1, libxcb-cursor0
+Depends: libc6 (>= {glibc}), libegl1, libgl1, libxkbcommon0, libfontconfig1, libdbus-1-3, libglib2.0-0, iproute2, pkexec | policykit-1, libxcb-cursor0
 Recommends: libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-render-util0
 Homepage: https://github.com/soroushdeimi/sushTun
 Description: Xray TUN client with a desktop UI
