@@ -40,3 +40,47 @@ def test_a_malformed_override_is_refused(deps, monkeypatch, bad):
     else:
         with pytest.raises(SystemExit):
             deps.xray_url("a.zip")
+
+
+def test_a_legacy_version_is_pinned_and_digest_pinned(deps):
+    assert deps.LEGACY_XRAY_VERSION.startswith("v")
+    for asset in deps.XRAY_ASSETS.values():
+        assert (deps.LEGACY_XRAY_VERSION, asset) in deps.XRAY_SHA256
+        assert (deps.XRAY_VERSION, asset) in deps.XRAY_SHA256
+
+
+def test_a_digest_mismatch_raises_system_exit(deps, monkeypatch):
+    # The real download path checks the zip bytes against the pinned SHA-256.
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xray", b"binary")
+    monkeypatch.setattr(deps, "_get", lambda url: buf.getvalue())
+    with pytest.raises(SystemExit) as excinfo:
+        deps._fetch_xray("linux", "Xray-linux-64.zip", deps.XRAY_VERSION,
+                         _tmp_target(monkeypatch))
+    assert "SHA-256 mismatch" in str(excinfo.value)
+
+
+def _tmp_target(monkeypatch):
+    import tempfile
+    from pathlib import Path
+    target = Path(tempfile.mkdtemp(prefix="fetch-deps-")) / "xray"
+    return target
+
+
+def test_an_override_version_without_a_digest_is_skipped_with_a_notice(
+        deps, monkeypatch, capsys):
+    monkeypatch.setenv("SUSHTUN_XRAY_VERSION", "v99.1.2")
+    target = _tmp_target(monkeypatch)
+    # A fake zip: the digest check is skipped, extraction must still work.
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("xray", b"binary")
+    monkeypatch.setattr(deps, "_get", lambda url: buf.getvalue())
+    deps._fetch_xray("linux", "Xray-linux-64.zip", "v99.1.2", target)
+    assert target.read_bytes() == b"binary"
+    assert "no pinned SHA-256" in capsys.readouterr().out

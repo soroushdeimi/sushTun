@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .. import paths
-from . import proc
+from . import proc, xraycore
 
 IS_WIN = sys.platform == "win32"
 
@@ -96,9 +96,12 @@ class XrayProcess:
         # Point Xray at the bundled geo data explicitly: without it a frozen
         # build can fail to resolve geoip:/geosite: rules and refuse to start.
         env = proc.child_env({"XRAY_LOCATION_ASSET": str(paths.asset_dir())})
+        # The legacy core runs a config the newer releases refuse; see
+        # xraycore.needs_legacy.
+        binary = xraycore.binary_for_file(config_path)
         try:
             self._proc = subprocess.Popen(
-                [str(paths.xray_exe()), "run", "-c", str(config_path)],
+                [str(binary), "run", "-c", str(config_path)],
                 stdout=self._log,
                 stderr=subprocess.STDOUT,
                 cwd=str(paths.base_dir()),

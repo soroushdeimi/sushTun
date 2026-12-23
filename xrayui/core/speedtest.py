@@ -17,7 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .. import paths
-from . import coreopts, fsio, metrics, outbounds, proc
+from . import coreopts, fsio, metrics, outbounds, proc, xraycore
 from .profiles import Profile
 
 OnResult = Callable[[str, "float | None", "str | None"], None]
@@ -312,9 +312,13 @@ def _run_batch(
     # the live connection's log) and never paths.runtime_config() (the live
     # connection's config -- restarting it drops the tunnel).
     env = proc.child_env({"XRAY_LOCATION_ASSET": str(paths.asset_dir())})
+    # The core the batch's configs need: one plaintext server would break the
+    # whole batch on the newer core, so a mixed batch is split before it gets
+    # here (see _test_group); binary_for covers the single-profile case too.
+    binary = xraycore.binary_for(cfg)
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         popen = subprocess.Popen(
-            [str(paths.xray_exe()), "run", "-c", str(config_path)],
+            [str(binary), "run", "-c", str(config_path)],
             stdout=log, stderr=subprocess.STDOUT, cwd=str(paths.base_dir()), env=env,
             creationflags=proc.CREATE_NO_WINDOW, startupinfo=proc._startupinfo(),
             **proc.xray_launch_kwargs(),
@@ -341,7 +345,45 @@ def _run_batch(
                     pass  # unreapable; its results are already recorded
 
 
+def _split_by_core(profiles: list[Profile]) -> tuple[list[Profile], list[Profile]]:
+    """(main-core profiles, legacy-core profiles), preserving order. One
+    plaintext server breaks a whole batch on the newer core, so the two must
+    never share one -- but each half still batches on its own."""
+    main: list[Profile] = []
+    legacy: list[Profile] = []
+    for p in profiles:
+        # Same outbound the batch builds for this profile, so the split
+        # follows exactly what the core will be asked to run.
+        try:
+            outbound = outbounds.build(p, "out-probe")
+        except Exception:
+            main.append(p)
+            continue
+        if xraycore.needs_legacy({"outbounds": [outbound]}):
+            legacy.append(p)
+        else:
+            main.append(p)
+    return main, legacy
+
+
 def _test_group(
+    profiles: list[Profile], on_result: OnResult, cancel: threading.Event, *,
+    url: str, timeout: float, iface_alias: str, run_batch: RunBatch,
+    core_cfg: dict | None = None,
+) -> None:
+    if cancel.is_set() or not profiles:
+        return
+    # Split before batching: a core is per config, and a config holds the
+    # whole batch. The halving below then only ever splits *within* a core.
+    for part in _split_by_core(profiles):
+        if cancel.is_set():
+            return
+        _test_group_same_core(part, on_result, cancel, url=url, timeout=timeout,
+                              iface_alias=iface_alias, run_batch=run_batch,
+                              core_cfg=core_cfg)
+
+
+def _test_group_same_core(
     profiles: list[Profile], on_result: OnResult, cancel: threading.Event, *,
     url: str, timeout: float, iface_alias: str, run_batch: RunBatch,
     core_cfg: dict | None = None,
@@ -357,14 +399,14 @@ def _test_group(
         on_result(profiles[0].uid, None, f"invalid config: {_short_config_error()}")
         return
     mid = len(profiles) // 2
-    _test_group(profiles[:mid], on_result, cancel,
-                url=url, timeout=timeout, iface_alias=iface_alias, run_batch=run_batch,
-                core_cfg=core_cfg)
+    _test_group_same_core(profiles[:mid], on_result, cancel,
+                          url=url, timeout=timeout, iface_alias=iface_alias,
+                          run_batch=run_batch, core_cfg=core_cfg)
     if cancel.is_set():
         return
-    _test_group(profiles[mid:], on_result, cancel,
-                url=url, timeout=timeout, iface_alias=iface_alias, run_batch=run_batch,
-                core_cfg=core_cfg)
+    _test_group_same_core(profiles[mid:], on_result, cancel,
+                          url=url, timeout=timeout, iface_alias=iface_alias,
+                          run_batch=run_batch, core_cfg=core_cfg)
 
 
 def real_delay_all(
