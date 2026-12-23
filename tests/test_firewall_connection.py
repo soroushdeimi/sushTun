@@ -156,14 +156,41 @@ def test_install_firewall_warns_and_continues_on_error(rig, monkeypatch):
     assert any("could not be enabled" in m for m in messages)
 
 
-def test_server_ips_include_multi_exit_servers(rig):
+def test_server_ips_include_multi_exit_servers(rig, monkeypatch):
     conn, _calls, _cfg, _profile = rig
     from xrayui.core.exits import Exit
+    # A hostname is resolved through the real resolver: the rig's fake returns
+    # one address for every host, which would hide a dropped exit.
+    monkeypatch.setattr(connection, "_resolve", lambda host: host)
     exit_profile = Profile(uid="e1", address="198.51.100.7", id="password")
     exits = [Exit(user="work", profile=exit_profile)]
     assert conn._firewall_server_ips("192.0.2.9", exits, {}) == \
         ["192.0.2.9", "198.51.100.7"]
     assert conn._firewall_server_ips("", exits, {}) == ["198.51.100.7"]
+
+
+def test_a_multi_exit_hostname_is_resolved_and_a_dead_one_dropped(rig, monkeypatch):
+    conn, _calls, _cfg, _profile = rig
+    from xrayui.core.exits import Exit
+    names = {"work.example": "198.51.100.7", "gone.example": None}
+
+    def resolve(host):
+        ip = names.get(host, host)
+        if ip is None:
+            raise OSError(-2, "Name or service not known")
+        return ip
+
+    monkeypatch.setattr(connection, "_resolve", resolve)
+    messages = []
+    monkeypatch.setattr(conn, "_log", messages.append)
+    exits = [Exit(user="work", profile=Profile(uid="e1", address="work.example",
+                                               id="password")),
+             Exit(user="gone", profile=Profile(uid="e2", address="gone.example",
+                                               id="password"))]
+    # The firewall silently drops a name it cannot resolve, so the exit is
+    # resolved here -- and a failure is said out loud, not swallowed.
+    assert conn._firewall_server_ips("192.0.2.9", exits, {}) == ["192.0.2.9", "198.51.100.7"]
+    assert any("WARNING" in m and "gone.example" in m for m in messages)
 
 
 def test_server_ips_include_dns_resolvers(rig):
