@@ -4,6 +4,8 @@ from __future__ import annotations
 import builtins
 import os
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xrayui import __main__ as main_mod  # noqa: E402
@@ -138,6 +140,28 @@ def _stub_self_check(monkeypatch, tmp_path):
     monkeypatch.setattr(single_instance, "hand_over", lambda **kw: False)
     monkeypatch.setattr(app_mod, "run", lambda argv, **kw: 0)
     monkeypatch.setattr(paths, "ensure_dirs", lambda: None)
+    # CI has no Xray binaries: small executables stand in for the two cores.
+    for name in ("xray_exe", "legacy_xray_exe"):
+        core = _fake_core(tmp_path / name)
+        monkeypatch.setattr(paths, name, lambda core=core: core)
+
+
+def _fake_core(path, code=0):
+    path.write_text(f'#!/bin/sh\n[ "$1" = version ] || exit 9\necho "broken core" >&2\nexit {code}\n',
+                    encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("name", ["xray_exe", "legacy_xray_exe"])
+def test_self_check_fails_when_a_core_does_not_run(monkeypatch, tmp_path, capsys, name):
+    _stub_self_check(monkeypatch, tmp_path)
+    core = _fake_core(tmp_path / "broken", code=3)
+    monkeypatch.setattr(paths, name, lambda: core)
+    assert main_mod.main() == 1
+    err = capsys.readouterr().err
+    assert "exited 3" in err
+    assert "broken core" in err
 
 
 def test_self_check_passes_with_both_cores(monkeypatch, tmp_path, capsys):
