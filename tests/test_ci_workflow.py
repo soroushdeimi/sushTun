@@ -138,8 +138,9 @@ def test_release_deb_smoke_covers_three_distributions():
     assert "needs: deb" in job
     assert "debian:12" in job and "ubuntu:22.04" in job and "debian:13" in job
     # The installed package must be proven to load: both cores and the app.
-    assert "/opt/sushtun/xray version" in job
-    assert "/opt/sushtun/legacy/xray version" in job
+    # PyInstaller's one-dir build keeps the data in _internal.
+    assert "/opt/sushtun/_internal/xray version" in job
+    assert "/opt/sushtun/_internal/legacy/xray version" in job
     assert "--self-check" in job
 
 

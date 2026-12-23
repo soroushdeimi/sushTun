@@ -242,8 +242,8 @@ jobs:
           apt-get install -y --no-install-recommends ./deb/sushtun_*.deb
       - name: Both cores load
         run: |
-          /opt/sushtun/xray version
-          /opt/sushtun/legacy/xray version
+          /opt/sushtun/_internal/xray version
+          /opt/sushtun/_internal/legacy/xray version
       - name: The app loads
         run: /opt/sushtun/sushtun --self-check
 
