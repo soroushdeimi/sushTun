@@ -664,7 +664,7 @@ def test_import_prefers_the_new_mask_over_the_old_key():
 
 
 def test_hysteria2_render_import_round_trip():
-    from xrayui.core import outbounds, render
+    from xrayui.core import render
     from xrayui.core.profiles import Profile
     template = Path(__file__).resolve().parent.parent / "config.template.json"
     p = Profile(name="hy", protocol="hysteria2", address="a.example.com",
