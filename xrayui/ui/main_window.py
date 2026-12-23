@@ -1060,8 +1060,8 @@ class MainWindow(QMainWindow):
     def _guard_held(self) -> bool:
         """The kill switch is holding the internet with no tunnel up.
 
-        This branch's Connection has no `guard_held` yet; the default keeps a
-        build without it behaving exactly as before.
+        A connection that has never raised the guard reports False, which is
+        the plain "nothing to hold" case.
         """
         return bool(getattr(self.conn, "guard_held", False))
 
@@ -1245,10 +1245,13 @@ class MainWindow(QMainWindow):
                 return
             if self._auto_stop_requested:
                 # The user pressed Disconnect while the attempt ran: the
-                # teardown they asked for comes now, not another retry.
+                # teardown they asked for comes now, not another retry. The
+                # window stays busy for it, so Connect cannot start a second
+                # one while the tunnel is coming down.
                 self._auto_stop_requested = False
-                self._set_busy(False)
+                self._policy.reset()
                 self._end_auto_incident()
+                self._set_busy(True)
                 self.step_label.setText(tr("Disconnecting..."))
                 self._run_async(self.conn.disconnect, self._on_conn_done)
                 return
@@ -1269,7 +1272,10 @@ class MainWindow(QMainWindow):
             if self._failover_on() and self._policy.should_failover():
                 self._pick_failover()
             # Always: a switch that found nothing still has to come back.
-            self._schedule_retry(generation)
+            # Every candidate has failed: the 5 s delays are done, so the
+            # rebuild is spaced by the minute instead.
+            self._schedule_retry(generation,
+                                 delay_s=60.0 if self._auto_exhausted else None)
 
         self._run_async(work, done)
 
@@ -1285,13 +1291,17 @@ class MainWindow(QMainWindow):
                      QSystemTrayIcon.Warning)
 
     def _schedule_retry(self, generation: int, delay_s: float | None = None) -> None:
+        now = time.monotonic()
         due = self._policy.next_attempt_at
         if due is None:
             # A switch reset the schedule: the new server still gets its
             # first delay, or the app would sit offline forever.
-            due = time.monotonic() + (delay_s if delay_s is not None
-                                      else health._BACKOFF_S[0])
-        delay_ms = max(0, int(round((due - time.monotonic()) * 1000)))
+            due = now + (delay_s if delay_s is not None else health._BACKOFF_S[0])
+        elif delay_s is not None:
+            # The backoff still runs, but never shorter than the floor the
+            # caller asked for: every candidate has already failed.
+            due = max(due, now + delay_s)
+        delay_ms = max(0, int(round((due - now) * 1000)))
         self._auto_pending = True
         self._sync_health_timer()
         # Guarded by the generation: a user action during the wait cancels it.

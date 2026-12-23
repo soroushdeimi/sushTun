@@ -422,6 +422,62 @@ def test_a_chain_never_fails_over(win):
     assert win.store.active_uid() == "u1"
 
 
+def test_every_candidate_failed_spaces_the_retries_by_the_minute(win, monkeypatch):
+    # A, B and C all raise. The first round walks the list on the 5 s
+    # backoff; once every candidate has failed, each rebuild is a minute
+    # apart instead of every 5 s forever.
+    win.store.save(_profile("Third", "u3"))
+    win._reload_profiles()
+    win.results.set("u3", delay_ms=5.0, error=None, skipped=False)
+    _connect_to(win, win.store.get("u1"))
+    win.settings["selfheal"]["failover"] = True
+    scheduled = []
+    monkeypatch.setattr(mw.QTimer, "singleShot",
+                        staticmethod(lambda ms, fn: scheduled.append(ms)),
+                        raising=False)
+    for _ in range(6):
+        win._auto_reconnect("no answer")
+    assert win._auto_exhausted is True
+    # The switch away from a failed server keeps the 5 s first delay...
+    assert scheduled[0] == 5000
+    # ...and once the whole list is exhausted the delay is the minute.
+    assert scheduled[-1] == 60_000
+
+
+def test_the_teardown_of_a_stopped_attempt_keeps_the_window_busy(win, monkeypatch):
+    # The user pressed Disconnect while an attempt ran. The teardown that
+    # follows must hold the window busy, or Connect would start a second
+    # tunnel while the first is still coming down.
+    _connect_to(win, win.store.get("u1"))
+    held = []
+
+    def parked(fn, done):
+        held.append((fn, done))
+
+    monkeypatch.setattr(win, "_run_async", parked)
+    win._auto_reconnect("no answer")
+    win._disconnect()
+    assert win._auto_stop_requested is True
+
+    fn, done = held.pop()
+    try:
+        fn()
+    except Exception as exc:
+        done(error=exc)
+    else:
+        done(result=None)
+
+    assert win._busy is True
+    assert win._auto_pending is False
+    assert win.btn_connect.isEnabled() is False
+    # The teardown itself is queued behind the same handler; run it.
+    teardown, teardown_done = held.pop()
+    teardown()
+    teardown_done()
+    assert win.conn.disconnects == 1
+    assert win._busy is False
+
+
 def test_a_dead_server_is_not_torn_down_every_minute(win):
     # Failover off: the tunnel keeps coming up on a dead server, so the
     # rebuilds are spaced out (60 s, then 120, then 300 s) instead of
