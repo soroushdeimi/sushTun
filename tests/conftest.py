@@ -70,6 +70,20 @@ def _stop_leaked_log_tailers():
 
 
 @pytest.fixture(autouse=True)
+def _no_real_health_probes(monkeypatch, request):
+    # The health tick probes the internet every 20 s. Offscreen tests build
+    # windows whose timers outlive them, and a real probe there would reach
+    # for the network on a machine that may have none. Answer True instead.
+    # A test that cares patches `health.probe` itself; a file marked
+    # `real_probe` (test_health.py) is about the probe and keeps the real one.
+    from xrayui.core import health
+
+    if request.node.get_closest_marker("real_probe") is not None:
+        return
+    monkeypatch.setattr(health, "probe", lambda timeout=6.0, opener=None: True)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_update_checks(monkeypatch, request):
     # MainWindow starts a background GitHub update check during UI tests.
     # On Linux CI, late replies reached already-destroyed windows and caused

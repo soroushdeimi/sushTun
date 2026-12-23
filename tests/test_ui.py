@@ -28,7 +28,7 @@ else:
 # Must be set before the first QApplication; there is no display on a CI runner.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox  # noqa: E402
 
 from xrayui import i18n as i18n_mod  # noqa: E402
@@ -1395,15 +1395,24 @@ def test_auto_connect_on_startup_connects_once_the_network_is_up(window, monkeyp
 
 
 def test_auto_connect_on_startup_retries_until_the_network_appears(window, monkeypatch):
+    # Another window's timer can fire during the pump and share the module's
+    # detect_interface, so this counts only the auto-connect worker's own
+    # calls -- the retry loop is what is under test here.
+    for timer in window.findChildren(QTimer):
+        timer.stop()
     profile = window.store.save(Profile(name="p", address="a.example.com", port=443, id="u"))
     window.store.set_active(profile.uid)
     window._reload_profiles()
     window.settings["startup"]["auto_connect"] = True
 
     attempts = []
+    # The retry loop runs on a pool thread, so "the worker's own call" is
+    # "not the UI thread": that is what keeps another window's timer out.
+    ui_thread = threading.current_thread()
 
     def fake_detect():
-        attempts.append(1)
+        if threading.current_thread() is not ui_thread:
+            attempts.append(1)
         return None if len(attempts) < 3 else SimpleNamespace(alias="eth0")
 
     monkeypatch.setattr(network_mod, "detect_interface", fake_detect)

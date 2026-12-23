@@ -16,4 +16,5 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["real_update_fetch: let the test call updates._default_fetch (it fakes urlopen itself)"]
+markers = ["real_update_fetch: let the test call updates._default_fetch (it fakes urlopen itself)",
+           "real_probe: let the test call health.probe for real (conftest fakes it)"]

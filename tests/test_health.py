@@ -5,8 +5,14 @@ runs in microseconds and the backoff numbers are the ones the module holds.
 """
 from __future__ import annotations
 
+import pytest
+
 from xrayui.core import health
 from xrayui.core.profiles import Profile
+
+# conftest answers every probe True so a window's timer cannot reach the
+# network; this file is about the probe itself and opts back out.
+pytestmark = pytest.mark.real_probe
 
 A = Profile(name="a", protocol="vless", address="a.example.com", uid="u1")
 B = Profile(name="b", protocol="vless", address="b.example.com", uid="u2")
