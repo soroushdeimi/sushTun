@@ -521,6 +521,89 @@ def test_xray_test_accepts_a_bound_xhttp_download(tmp_path, monkeypatch):
     assert xraycheck.check_config(text) is None
 
 
+# -- the xhttp session keys: both cores read them -----------------------------
+def _xhttp_session(**extra) -> Profile:
+    return Profile(protocol="vless", address="a.com", port=443, id="u",
+                   network="xhttp", security="none", xhttp_extra=json.dumps(extra))
+
+
+def test_an_old_session_key_gets_its_new_twin():
+    extra = outbounds.build(_xhttp_session(sessionPlacement="path",
+                                           sessionKey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionKey"] == "abc"
+    assert extra["sessionIDKey"] == "abc"
+
+
+def test_a_new_session_key_gets_its_old_twin():
+    extra = outbounds.build(_xhttp_session(sessionIDPlacement="path",
+                                           sessionIDKey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDKey"] == "abc"
+    assert extra["sessionKey"] == "abc"
+
+
+def test_a_session_key_is_never_overwritten_by_its_twin():
+    extra = outbounds.build(_xhttp_session(sessionPlacement="path",
+                                           sessionIDPlacement="header",
+                                           sessionKey="old",
+                                           sessionIDKey="new"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionPlacement"] == "path"
+    assert extra["sessionIDPlacement"] == "header"
+    assert extra["sessionKey"] == "old"
+    assert extra["sessionIDKey"] == "new"
+
+
+def test_session_keys_are_matched_case_insensitively():
+    extra = outbounds.build(_xhttp_session(sessionplacement="path",
+                                           sessionkey="abc"), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra["sessionIDPlacement"] == "path"
+    assert extra["sessionIDKey"] == "abc"
+
+
+def test_an_extra_without_session_keys_is_unchanged():
+    before = {"headers": {"X-Test": "1"}, "mode": "auto"}
+    extra = outbounds.build(_xhttp_session(**before), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    assert extra == before
+
+
+def test_the_download_settings_extra_gets_the_twin_too():
+    extra = {"downloadSettings": {**_DOWNLOAD,
+                                  "xhttpSettings": {"extra": {
+                                      "sessionPlacement": "path",
+                                      "sessionKey": "abc"}}}}
+    rendered = outbounds.build(_xhttp_session(**extra), "proxy")[
+        "streamSettings"]["xhttpSettings"]["extra"]
+    download_extra = rendered["downloadSettings"]["xhttpSettings"]["extra"]
+    assert download_extra["sessionPlacement"] == "path"
+    assert download_extra["sessionIDPlacement"] == "path"
+    assert download_extra["sessionKey"] == "abc"
+    assert download_extra["sessionIDKey"] == "abc"
+
+
+def test_the_stored_profile_is_never_touched():
+    p = _xhttp_session(sessionPlacement="path", sessionKey="abc")
+    outbounds.build(p, "proxy")
+    assert p.xhttp_extra == '{"sessionPlacement": "path", "sessionKey": "abc"}'
+
+
+def test_xray_test_accepts_both_session_key_spellings(tmp_path, monkeypatch):
+    _skip_if_no_binary()
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    for extra in ({"sessionPlacement": "path", "sessionKey": "abc"},
+                  {"sessionIDPlacement": "path", "sessionIDKey": "abc"}):
+        text = render.build_text(_xhttp_session(**extra), "lo",
+                                 TEMPLATE, include_tun=False)
+        assert xraycheck.check_config(text) is None, extra
+
+
 @pytest.mark.parametrize("raw", ["۴۴۳-۴۴۴", "۴۴۳,۴۴۴", "443-۴۴۴", "٤٤٣-٤٤٤"])
 def test_hysteria2_ports_rejects_digits_the_core_cannot_parse(raw):
     # Bare \d matches Persian digits and int() converts them, so the port
