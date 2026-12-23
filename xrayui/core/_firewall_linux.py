@@ -59,6 +59,9 @@ def build_nft(tun_alias: str, server_ips, allow_lan: bool) -> str:
     for ip in v6:
         lines.append(f"\t\tip6 daddr {ip} accept")
     lines.append('\t\toifname "lo" accept')
+    # Xray's own sockets (CAPTURE_GID) reach sites routed "direct"; without
+    # this they would be dropped like everything else not on the allowlist.
+    lines.append(f"\t\tmeta skgid {proc.CAPTURE_GID} accept")
     if allow_lan:
         lines.append(f"\t\tudp dport {DHCP_V4[1]} accept")
         # `udp6` is not an nft keyword (syntax error on load); in the inet
@@ -131,6 +134,9 @@ def _ipt_rules(tun_alias: str, server_ips, allow_lan: bool, v6: bool) -> list[li
     for ip in ips:
         rules.append([ipt, "-A", CHAIN, "-d", ip, "-j", "ACCEPT"])
     rules.append([ipt, "-A", CHAIN, "-o", "lo", "-j", "ACCEPT"])
+    # Xray's own sockets reach sites routed "direct" (same reason as nft).
+    rules.append([ipt, "-A", CHAIN, "-m", "owner", "--gid-owner",
+                  str(proc.CAPTURE_GID), "-j", "ACCEPT"])
     if allow_lan:
         if v6:
             rules.append([ipt, "-A", CHAIN, "-p", "udp", "--dport", str(DHCP_V6[1]),

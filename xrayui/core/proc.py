@@ -8,13 +8,16 @@ import sys
 IS_WIN = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-# Xray's own sockets carry this group id so the macOS capture rule can skip them (no loop).
+# Xray's own sockets carry this group id so the firewall rules can tell them
+# from everything else: the macOS capture rule skips them (no loop) and the
+# lockdown lets their direct traffic through.
 CAPTURE_GID = 33445
 
 
 def xray_launch_kwargs() -> dict:
-    """Popen kwargs that start Xray with CAPTURE_GID (macOS, running as root only)."""
-    if sys.platform == "darwin" and getattr(os, "geteuid", lambda: -1)() == 0:
+    """Popen kwargs that start Xray with CAPTURE_GID (macOS and Linux, running
+    as root only: the group is only applied when the process can set it)."""
+    if sys.platform in ("darwin", "linux") and getattr(os, "geteuid", lambda: -1)() == 0:
         return {"group": CAPTURE_GID, "extra_groups": [CAPTURE_GID]}
     return {}
 

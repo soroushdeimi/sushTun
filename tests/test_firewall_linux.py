@@ -51,6 +51,13 @@ def test_nft_script_allows_then_drops():
     assert script.rstrip().rsplit("}", 2)[0].rstrip().endswith("drop")
 
 
+def test_nft_script_lets_xrays_own_sockets_through():
+    script = lin.build_nft("xray0", ["1.2.3.4"], allow_lan=False)
+    assert "meta skgid 33445 accept" in script
+    # The allow must precede the drop.
+    assert script.index("meta skgid 33445 accept") < script.rindex("drop")
+
+
 def test_nft_script_omits_lan_when_disabled():
     script = lin.build_nft("xray0", ["1.2.3.4"], allow_lan=False)
     assert "10.0.0.0/8" not in script
@@ -112,6 +119,11 @@ def test_iptables_rules_allow_then_drop(monkeypatch, tmp_path):
     assert rules[-1] == ["iptables", "-A", "SUSHTUN", "-j", "DROP"]
     assert ["iptables", "-A", "SUSHTUN", "-d", "1.2.3.4", "-j", "ACCEPT"] in rules
     assert ["iptables", "-A", "SUSHTUN", "-o", "lo", "-j", "ACCEPT"] in rules
+    # Xray's own sockets (owner gid) are allowed before the drop.
+    owner = ["iptables", "-A", "SUSHTUN", "-m", "owner", "--gid-owner", "33445",
+             "-j", "ACCEPT"]
+    assert owner in rules
+    assert rules.index(owner) < rules.index(rules[-1])
 
 
 def test_iptables_install_hooks_output_after_building_chain(monkeypatch, tmp_path):
