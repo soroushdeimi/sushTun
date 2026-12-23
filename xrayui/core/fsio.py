@@ -22,14 +22,21 @@ _RETRIES = 5
 _RETRY_DELAY = 0.05
 
 
-def write_private(path: Path | str, text: str, *, mode: int = 0o600) -> None:
-    """Write `text` to `path` as UTF-8, mode `mode`, atomically."""
+def write_private(path: Path | str, data: str | bytes, *, mode: int = 0o600) -> None:
+    """Write `data` (text as UTF-8, or bytes as they are) to `path`, mode
+    `mode`, atomically.
+
+    Bytes are accepted so a caller holding bytes -- a backup member, say --
+    cannot fail on a decode halfway through."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent))
+    binary = isinstance(data, bytes)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        mode_str = "wb" if binary else "w"
+        kwargs = {} if binary else {"encoding": "utf-8"}
+        with os.fdopen(fd, mode_str, **kwargs) as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         try:

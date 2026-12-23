@@ -36,3 +36,15 @@ def test_settings_goes_to_the_tmp_dir_too(tmp_path, monkeypatch):
     settings.save({"tour_seen": True})
     assert (tmp_path / "settings.json").exists()
     assert not (REPO_ROOT / "settings.json").exists()
+
+
+def test_an_untouched_base_dir_goes_to_the_tmp_dir_too(tmp_path):
+    # The case the old fixture got wrong: a test that patches nothing would
+    # have written into the repo. Nothing here patches base_dir(), so every
+    # data path must be this test's own tmp dir.
+    assert paths.base_dir() == REPO_ROOT
+    assert paths.profiles_dir() == tmp_path / "profiles"
+    assert paths.state_dir() == tmp_path / "state"
+    assert paths.runtime_config() == tmp_path / "config.runtime.json"
+    assert paths.log_file() == tmp_path / "xray.log"
+    assert settings._path() == tmp_path / "settings.json"

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import zipfile
 
 import pytest
@@ -109,6 +110,41 @@ def test_restore_round_trips_everything(tmp_path, monkeypatch):
     assert (restored / "profiles" / "active.txt").read_text() == p.uid
     assert (restored / "profiles" / "subscriptions.json").exists()
     assert json.loads((restored / "profile_stats.json").read_text()) == {"x": 1}
+
+
+def test_restore_writes_a_member_that_is_not_utf8(tmp_path, monkeypatch):
+    # A member is bytes on disk; the restore must not die on a decode after it
+    # has already written the members before it.
+    import zipfile
+
+    src = tmp_path / "src"
+    src.mkdir()
+    monkeypatch.setattr(paths, "base_dir", lambda: src)
+    paths.ensure_dirs()
+    (src / "settings.json").write_text("{}", encoding="utf-8")
+    (src / "chains.json").write_text("[]", encoding="utf-8")
+    dest = tmp_path / "out.zip"
+    backup.backup(dest)
+
+    # profile_stats.json sorts after settings.json in the archive, so a decode
+    # error here would leave the earlier member written and the restore failed.
+    # Still valid JSON: the restore's own json.loads would accept the bytes.
+    payload = b'{"x": "\\u0641\\u0627\\u0631\\u0633\\u06cc"}'
+    with zipfile.ZipFile(dest, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"app": "sushTun"}))
+        zf.writestr("settings.json", "{}")
+        zf.writestr("profile_stats.json", payload)
+
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    monkeypatch.setattr(paths, "base_dir", lambda: restored)
+    paths.ensure_dirs()
+
+    backup.restore(dest)
+
+    assert (restored / "profile_stats.json").read_bytes() == payload
+    assert (restored / "settings.json").read_text(encoding="utf-8") == "{}"
+    assert stat.S_IMODE((restored / "profile_stats.json").stat().st_mode) == 0o600
 
 
 def test_restore_replaces_the_server_list_wholesale(tmp_path, monkeypatch):

@@ -24,6 +24,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .. import __version__, paths
+from ..core import fsio
 
 # One fixed name for every user: the elevated copy (root) listens and the
 # user's unelevated launch knocks, and there is only one tunnel to own anyway.
@@ -55,12 +56,14 @@ def identity_path() -> Path:
 
 def advertise() -> None:
     """Record who is listening. Best effort: failing to write it only costs
-    a later launch the version in its message."""
+    a later launch the version in its message.
+
+    0644 whatever the umask is: the launcher that reads it has not elevated
+    yet, so under a umask of 077 a 0600 file would be unreadable to it."""
     try:
-        identity_path().parent.mkdir(parents=True, exist_ok=True)
-        identity_path().write_text(json.dumps({
+        fsio.write_private(identity_path(), json.dumps({
             "version": __version__, "exe": sys.executable, "pid": os.getpid(),
-        }), encoding="utf-8")
+        }), mode=0o644)
     except OSError:
         pass
 

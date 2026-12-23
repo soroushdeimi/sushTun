@@ -213,8 +213,9 @@ def _tighten_installed(base: Path) -> None:
     _tightened = True
     identity = base / _IDENTITY
     for name in os.listdir(base):
-        if name.endswith(".json") or name.endswith(".json.") \
-                or name in ("xray.log", "tun2socks.log"):
+        # ".json" anywhere: settings.json itself, its .bak, and the
+        # .corrupt / .bak-before-exits variants this app leaves behind.
+        if ".json" in name or name in ("xray.log", "tun2socks.log"):
             _chmod(base / name, 0o600)
     for sub in ("profiles", "state"):
         directory = base / sub

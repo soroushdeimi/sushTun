@@ -127,6 +127,22 @@ def test_write_private_creates_a_missing_parent(tmp_path):
     assert target.read_text(encoding="utf-8") == "{}"
 
 
+def test_write_private_takes_bytes(tmp_path):
+    # A backup member is bytes: a non-UTF-8 payload must survive the write.
+    target = tmp_path / "member.bin"
+    payload = b"\xff\xfe\x00binary"
+    fsio.write_private(target, payload)
+    assert target.read_bytes() == payload
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_bytes_and_text_write_the_same_file(tmp_path):
+    for value in (b"same", "same"):
+        target = tmp_path / f"same-{type(value).__name__}.txt"
+        fsio.write_private(target, value)
+        assert target.read_bytes() == b"same"
+
+
 def test_write_private_leaves_the_content_byte_identical(tmp_path):
     target = tmp_path / "config.json"
     text = '{"a": 1, "fa": "فارسی"}\n'

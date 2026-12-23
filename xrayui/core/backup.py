@@ -187,8 +187,10 @@ def restore(src_zip: Path) -> None:
         dest = base / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         # 0600 like every other file the app writes: the members are server
-        # credentials, and a restore used to leave them world-readable.
-        fsio.write_private(dest, data.decode("utf-8"))
+        # credentials, and a restore used to leave them world-readable. Bytes,
+        # not decoded text: a member that is not UTF-8 must not fail halfway
+        # through a restore that has already written some of them.
+        fsio.write_private(dest, data)
         written.add(dest)
 
     # A restore replaces the server list wholesale: drop any profile that
