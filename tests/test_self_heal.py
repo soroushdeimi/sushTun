@@ -300,6 +300,53 @@ def test_connect_cancels_a_pending_retry(win, monkeypatch):
     assert win.conn.reconnect_target == before
 
 
+def test_disconnect_during_an_attempt_is_not_ignored(win, monkeypatch):
+    # The attempt is running (busy), so _disconnect() must not queue behind
+    # it and must not drop the click: it is remembered and runs when the
+    # attempt lands. The attempt is held here until the click has landed.
+    _connect_to(win, win.store.get("u1"))
+    held = []
+    queued = []
+
+    def parked(fn, done):
+        held.append((fn, done))
+
+    def run(fn, done):
+        queued.append((fn, done))
+
+    monkeypatch.setattr(win, "_run_async", parked)
+    win._auto_reconnect("no answer")
+    assert win._busy and win._auto_pending
+    win._disconnect()
+    assert win._auto_stop_requested is True
+    assert win.step_label.text() == tr("Disconnecting...")
+
+    # The attempt lands: its own handler must run the teardown the user
+    # asked for, not another retry.
+    monkeypatch.setattr(win, "_run_async", run)
+    fn, done = held.pop()
+    try:
+        fn()
+    except Exception as exc:  # the attempt fails, as it does in the app
+        done(error=exc)
+    else:
+        done(result=None)
+    _pump(win, lambda: not win._busy)
+    assert len(queued) == 1
+    queued[0][0]()  # the teardown the user asked for
+    assert win.conn.disconnects == 1
+    assert win._auto_pending is False
+    assert win._auto_stop_requested is False
+
+
+def test_the_button_stays_enabled_during_an_attempt(win, monkeypatch):
+    _connect_to(win, win.store.get("u1"))
+    monkeypatch.setattr(win, "_run_async", lambda fn, done: None)
+    win._auto_reconnect("no answer")
+    assert win._busy
+    assert win.btn_disconnect.isEnabled()
+
+
 def test_quit_lifts_the_guard_and_stops_the_retry(win, monkeypatch):
     _connect_to(win, win.store.get("u1"))
     win.conn.guard_held = True
@@ -371,6 +418,30 @@ def test_a_chain_never_fails_over(win):
     # keeps the chain from ever being switched.
     assert win.conn.reconnect_target is plan
     assert win.store.active_uid() == "u1"
+
+
+def test_a_dead_server_is_not_torn_down_every_minute(win):
+    # Failover off: the tunnel keeps coming up on a dead server, so the
+    # rebuilds are spaced out (60 s, then 120, then 300 s) instead of
+    # repeating every tick forever. Three bad probes are what makes a
+    # tunnel dead, and each probe that answers resets the count.
+    _connect_to(win, win.store.get("u1"))
+    win.settings["selfheal"]["failover"] = False
+    policy = win._policy
+    policy.on_reconnect_ok(0.0)
+
+    def three_bad(at):
+        for step in range(2):
+            assert policy.on_probe(False, True, at + 20 * step) == health.SUSPECT
+        return policy.on_probe(False, True, at + 40)
+
+    # Inside the first 60 s: the third bad probe holds the rebuild back.
+    assert three_bad(10.0) == health.SUSPECT
+    # Past it: the rebuild goes, and the next one waits twice as long.
+    assert three_bad(61.0) == health.RECONNECT
+    policy.on_reconnect_ok(101.0)
+    assert three_bad(111.0) == health.SUSPECT
+    assert three_bad(182.0) == health.RECONNECT
 
 
 # -- what the timer watches ---------------------------------------------------
