@@ -5,6 +5,40 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _settings_go_to_a_tmp_dir(tmp_path, monkeypatch):
+    """No test writes settings.json, profiles/ or state/ into the repo.
+
+    Only the *data* paths are redirected: config_template(), xray_exe(),
+    geo_dir(), asset_dir() and font_file() keep pointing at the checkout, so a
+    window built by a test still renders the real template. Tests that patch
+    base_dir() themselves get their own directories, since every one of these
+    is base_dir() / <name>."""
+    from xrayui import paths
+    from xrayui.core import settings
+
+    monkeypatch.setattr(settings, "_path", lambda: tmp_path / "settings.json")
+    for name, child in (("profiles_dir", "profiles"), ("state_dir", "state"),
+                        ("runtime_config", "config.runtime.json"),
+                        ("log_file", "xray.log")):
+        monkeypatch.setattr(paths, name, _deferring(child))
+
+
+def _deferring(child: str):
+    """`paths.<name>` for a data path: always base_dir() / child.
+
+    The real functions were exactly this, so a test that does not patch
+    base_dir() keeps the repo's own directories and one that does gets its own.
+    The repo's resources (config template, xray, geo data, assets) are found
+    through resource_dir() and are never redirected."""
+
+    def resolve():
+        from xrayui import paths
+        return paths.base_dir() / child
+
+    return resolve
+
+
+@pytest.fixture(autouse=True)
 def _no_real_network_teardown_at_exit(monkeypatch):
     # Connection() registers an atexit hook that undoes a connection this
     # process made. A test that fakes a successful connect leaves that flag
