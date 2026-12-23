@@ -29,13 +29,14 @@ _spec.loader.exec_module(xk)
 # Keys sushTun writes today that the bundled core does not know. Each is a
 # finding in docs/xray/DESIGN.md; remove a line when its fix lands.
 KNOWN_UNKNOWN = {
-    # Ignored by 26.3.27; newer cores accept it, so a core upgrade changes
-    # behaviour without any change here.
-    "inbounds[].settings{protocol=tun}.dns",
     # network h2/http: the core removed this transport and refuses to start.
     "outbounds[].streamSettings.httpSettings",
     # The legacy `"type": "field"`; ignored, harmless.
     "routing.rules[].type",
+    # Port hopping: the legacy core has no udphop mask (it refuses the whole
+    # config), the new core reads only this mask. Hysteria2 profiles run on
+    # the main core, so the key reaches the core that knows it.
+    "outbounds[].streamSettings.finalmask.udp[].settings{type=udphop}",
 }
 
 

@@ -17,8 +17,7 @@
       "protocol": "tun",
       "settings": {
         "name": "xray0",
-        "mtu": 1420,
-        "dns": ["127.0.0.1"]
+        "mtu": 1420
       },
       "sniffing": {
         "enabled": true,
