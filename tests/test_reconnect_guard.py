@@ -434,7 +434,7 @@ def test_a_hostname_that_resolves_to_ipv6_under_a_guard_keeps_it(rig):
     del rig.calls[:]
     rig.addresses["old.example"] = "2001:db8::9"
     # A guard already held: the refusal happens before anything is torn down,
-    # so the guard survives it (FIX2).
+    # so the guard survives it.
     with pytest.raises(connection.ConnectError, match="only has an IPv6 address"):
         rig.conn.reconnect(rig.profile())
     assert rig.conn.guard_held is True
