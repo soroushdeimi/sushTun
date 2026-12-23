@@ -17,7 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .. import paths
-from . import coreopts, metrics, outbounds, proc
+from . import coreopts, fsio, metrics, outbounds, proc
 from .profiles import Profile
 
 OnResult = Callable[[str, "float | None", "str | None"], None]
@@ -306,7 +306,7 @@ def _run_batch(
     log_path = paths.state_dir() / _LOG_NAME
 
     cfg = build_test_config(profiles, ports, iface_alias, core_cfg=core_cfg)
-    config_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    fsio.write_private(config_path, json.dumps(cfg, indent=2, ensure_ascii=False))
 
     # Our own Popen and log file: never XrayProcess (it truncates xray.log,
     # the live connection's log) and never paths.runtime_config() (the live

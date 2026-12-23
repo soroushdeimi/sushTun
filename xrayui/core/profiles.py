@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import MISSING, dataclass, field, fields
 
 from .. import paths
+from . import fsio
 
 # SubscriptionStore keeps its own file in this same directory; list() must
 # not try to parse it as a profile.
@@ -257,8 +258,9 @@ class ProfileStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         # Never trust a uid from imported/profile data as a filename part.
         profile.uid = _safe_uid(profile.uid)
-        self._path(profile.uid).write_text(
-            json.dumps(profile.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
+        fsio.write_private(
+            self._path(profile.uid),
+            json.dumps(profile.to_dict(), indent=2, ensure_ascii=False),
         )
         return profile
 
@@ -285,7 +287,7 @@ class ProfileStore:
 
     def set_active(self, uid: str) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "active.txt").write_text(uid, encoding="utf-8")
+        fsio.write_private(self.dir / "active.txt", uid)
 
     def active(self) -> Profile | None:
         uid = self.active_uid()

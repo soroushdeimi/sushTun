@@ -10,7 +10,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 
 from .. import paths
-from . import importer
+from . import fsio, importer
 from .profiles import SUBSCRIPTIONS_FILENAME, Profile, ProfileStore
 
 DEFAULT_USER_AGENT = "v2rayNG/1.8.5"
@@ -263,9 +263,9 @@ class SubscriptionStore:
 
     def _write(self, subs: list[Subscription]) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        self.file.write_text(
+        fsio.write_private(
+            self.file,
             json.dumps([s.to_dict() for s in subs], indent=2, ensure_ascii=False),
-            encoding="utf-8",
         )
 
     def save(self, sub: Subscription) -> None:

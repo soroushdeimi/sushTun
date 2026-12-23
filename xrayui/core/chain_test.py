@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 
 from .. import paths
-from . import chains, network, outbounds, proc, settings, speedtest
+from . import chains, fsio, network, outbounds, proc, settings, speedtest
 
 DEFAULT_DOWNLOAD_URL = 'https://speed.cloudflare.com/__down?bytes=25000000'
 __test__ = False
@@ -70,7 +70,8 @@ def _temporary(profiles, *, timeout, cancel, iface_alias, core_cfg):
     with tempfile.TemporaryDirectory(prefix='chain-test-') as directory:
         from pathlib import Path
         config = Path(directory) / 'config.json'
-        config.write_text(json.dumps(build_config(profiles, port, iface_alias, core_cfg)))
+        fsio.write_private(config, json.dumps(build_config(profiles, port, iface_alias,
+                                                           core_cfg)))
         with (Path(directory) / 'xray.log').open('w') as log:
             process = subprocess.Popen(
                 [str(paths.xray_exe()), 'run', '-c', str(config)], stdout=log,

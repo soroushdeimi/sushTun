@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 
 from .. import paths
-from . import _ai_lock_boot, proc, settings, strict
+from . import _ai_lock_boot, fsio, proc, settings, strict
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +388,7 @@ def _save_ips(ips: set[str]) -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"ips": sorted(ips)}
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    fsio.write_private(path, json.dumps(data, indent=2))
 
 
 def learn_ips(server_ips: list[str]) -> list[str]:

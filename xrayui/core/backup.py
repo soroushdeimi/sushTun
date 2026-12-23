@@ -12,13 +12,12 @@ import io
 import json
 import os
 import re
-import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 from .. import __version__, paths
-from . import userfs
+from . import fsio, userfs
 
 # The exact set of names a restore will ever accept -- anything else in the
 # zip (an absolute path, "..", or a file this app never wrote) is rejected
@@ -187,10 +186,9 @@ def restore(src_zip: Path) -> None:
     for name, data in payload.items():
         dest = base / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent))
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp_name, dest)
+        # 0600 like every other file the app writes: the members are server
+        # credentials, and a restore used to leave them world-readable.
+        fsio.write_private(dest, data.decode("utf-8"))
         written.add(dest)
 
     # A restore replaces the server list wholesale: drop any profile that

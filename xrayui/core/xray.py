@@ -1,6 +1,7 @@
 """Manage the xray process and its log file."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -88,7 +89,10 @@ class XrayProcess:
         if already_clean:
             _kill_all()
         log_path = paths.log_file()
-        self._log = open(log_path, "w", encoding="utf-8", errors="replace")
+        # 0600 and still truncating: the log is the only place a failed start
+        # is explained, and nobody else on the machine needs to read it.
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        self._log = os.fdopen(fd, "w", encoding="utf-8", errors="replace")
         # Point Xray at the bundled geo data explicitly: without it a frozen
         # build can fail to resolve geoip:/geosite: rules and refuse to start.
         env = proc.child_env({"XRAY_LOCATION_ASSET": str(paths.asset_dir())})

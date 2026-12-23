@@ -5,6 +5,7 @@ import json
 from dataclasses import asdict, dataclass
 
 from .. import paths
+from . import fsio
 from .network import DnsState, Interface
 
 _FILES = (
@@ -36,7 +37,7 @@ class State:
         return p.read_text(encoding="utf-8").strip() if p.exists() else ""
 
     def _write(self, name: str, value: object) -> None:
-        self._p(name).write_text(str(value), encoding="utf-8")
+        fsio.write_private(self._p(name), str(value))
 
     def save(self, iface: Interface, server_ip: str, tun_index: int, dns: DnsState,
              profile_uid: str = "", chain_uid: str = "") -> None:
@@ -167,10 +168,7 @@ class State:
             target.unlink(missing_ok=True)
             return
         self.dir.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_suffix(".tmp")
-        temporary.write_text(json.dumps({a: asdict(p) for a, p in entries.items()}),
-                             encoding="utf-8")
-        temporary.replace(target)
+        fsio.write_private(target, json.dumps({a: asdict(p) for a, p in entries.items()}))
 
     def save_pending(self, alias: str, dns: DnsState, attempts: int | None = None) -> None:
         entries = self.pending()

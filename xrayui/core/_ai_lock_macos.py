@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 
 from .. import paths
-from . import proc
+from . import fsio, proc
 from .ai_lock import AiLockError
 
 ANCHOR = "sushtun-ai"
@@ -72,7 +72,7 @@ def _save_state(data: dict) -> None:
 
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    fsio.write_private(path, json.dumps(data, indent=2))
 
 
 def _clear_state() -> None:
