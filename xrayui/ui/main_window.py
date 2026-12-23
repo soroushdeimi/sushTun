@@ -1324,7 +1324,7 @@ class MainWindow(QMainWindow):
         self._switch_pending = pick.name
         # The offered server gets the normal treatment, first backoff delay
         # included: a list of dead servers must not be walked through in one
-        # go. The attempt below is scheduled, not run now.
+        # go. The attempt is scheduled, not run on the spot.
         self._auto_pending = False
         self._schedule_retry(self._retry_generation)
         return True
