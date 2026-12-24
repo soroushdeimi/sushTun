@@ -56,13 +56,24 @@ class NewPlaceDialog(QDialog):
         buttons.setSpacing(10)
         self.choices: dict[str, QPushButton] = {}
         for kind, title, changes in _KIND_CHOICES:
+            # One control per answer: a big button with the line under it
+            # saying what it changes, so nothing has to be hovered to read it.
+            choice = QWidget()
+            box = QVBoxLayout(choice)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(2)
             button = QPushButton(tr(title))
             button.setMinimumHeight(52)
             button.clicked.connect(lambda _checked, k=kind: self._choose(k))
             set_help(button, tr(changes),
                      tr("You can change it later on the Places page."))
+            note = QLabel(tr(changes))
+            note.setObjectName("Muted")
+            note.setWordWrap(True)
+            box.addWidget(button)
+            box.addWidget(note)
             self.choices[kind] = button
-            buttons.addWidget(button)
+            buttons.addWidget(choice)
         self.not_now = QPushButton(tr("Not now"))
         self.not_now.clicked.connect(self.reject)
         set_help(self.not_now,
@@ -137,21 +148,21 @@ class _PlaceCard(QFrame):
         outer.addWidget(self.missing_button)
 
         self.auto_connect = _switch(tr("Connect by itself here"), place.get("auto_connect"))
-        set_help(self.auto_connect,
-                 tr("Connects as soon as this network appears."),
-                 tr("Handy at home: no button to press."))
+        self.auto_connect.toggled.connect(self._emit)
+        outer.addWidget(_row(self.auto_connect,
+                             tr("Connects as soon as this network appears."),
+                             tr("Handy at home: no button to press.")))
         self.killswitch = _switch(tr("Block the internet if the tunnel drops"),
                                   place.get("killswitch"))
-        set_help(self.killswitch,
-                 tr("Nothing leaves this computer except through the tunnel."),
-                 tr("A dropped tunnel must not show your real address."))
+        self.killswitch.toggled.connect(self._emit)
+        outer.addWidget(_row(self.killswitch,
+                             tr("Nothing leaves this computer except through the tunnel."),
+                             tr("A dropped tunnel must not show your real address.")))
         self.firewall = _switch(tr("Put the firewall on here"), place.get("firewall"))
-        set_help(self.firewall,
-                 tr("The system itself drops anything that is not on the tunnel."),
-                 tr("The strongest guard against a leak."))
-        for switch in (self.auto_connect, self.killswitch, self.firewall):
-            switch.toggled.connect(self._emit)
-            outer.addWidget(switch)
+        self.firewall.toggled.connect(self._emit)
+        outer.addWidget(_row(self.firewall,
+                             tr("The system itself drops anything that is not on the tunnel."),
+                             tr("The strongest guard against a leak.")))
 
         self.forget = QPushButton(tr("Forget"))
         self.forget.clicked.connect(lambda: self.forgotten.emit(str(self.place.get("id"))))
@@ -192,6 +203,22 @@ def _switch(label: str, value) -> Switch:
     switch.setChecked(value is True)
     switch.setAccessibleName(label)
     return switch
+
+
+def _row(switch: Switch, what: str, example: str) -> QWidget:
+    """One switch with its own words beside it: a screen reader and a hover
+    read the same sentence, and nothing has to be guessed from a bare toggle."""
+    row = QWidget()
+    box = QHBoxLayout(row)
+    box.setContentsMargins(0, 0, 0, 0)
+    box.setSpacing(10)
+    text = QLabel(tr(what))
+    text.setWordWrap(True)
+    box.addWidget(text, 1)
+    box.addWidget(switch, 0, Qt.AlignVCenter)
+    set_help(switch, what, example, title=tr(what))
+    set_help(text, what, example, title=tr(what))
+    return row
 
 
 def _kind_sentence(kind: str) -> str:
