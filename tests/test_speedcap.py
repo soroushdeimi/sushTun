@@ -20,6 +20,9 @@ from xrayui.core import speedcap
 # The servers below write in pieces smaller than the reader's 64 KiB chunk,
 # so one read is one piece and the numbers stay readable.
 CHUNK = 16 * 1024
+# The shared-rate server writes in pieces this small and re-reads its share
+# after each one: a whole file in one burst would hide the sharing.
+PIECE = 4 * 1024
 
 
 def _direct_opener():
@@ -41,6 +44,8 @@ class _Server:
         self.body = body
         self.status = status
         self.requests = requests if requests is not None else []
+        self.open = 0  # connections being served right now
+        self.lock = threading.Lock()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,21 +61,37 @@ class _Server:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(outer.body)))
                 self.end_headers()
-                pace = outer.rate if outer.rate is not None else 0.0
-                if outer.shared is not None:
-                    # A shared cap: each connection takes its share of it.
-                    pace = outer.shared / max(1, len(outer.requests))
-                sent = 0
-                while sent < len(outer.body):
-                    piece = outer.body[sent:sent + CHUNK]
-                    self.wfile.write(piece)
-                    self.wfile.flush()
-                    sent += len(piece)
-                    if pace:
-                        time.sleep(len(piece) / pace)
+                size = PIECE if outer.shared is not None else CHUNK
+                with outer.lock:
+                    outer.open += 1
+                try:
+                    sent = 0
+                    while sent < len(outer.body):
+                        piece = outer.body[sent:sent + size]
+                        self.wfile.write(piece)
+                        self.wfile.flush()
+                        sent += len(piece)
+                        pace = self._pace(outer)
+                        if pace:
+                            time.sleep(len(piece) / pace)
+                finally:
+                    with outer.lock:
+                        outer.open -= 1
 
             def log_message(self, *args):
                 pass
+
+            def _pace(self, server):
+                """Bytes per second this connection may use right now."""
+                if server.rate is not None:
+                    return server.rate
+                if server.shared is None:
+                    return 0.0
+                # A shared cap split over the connections open now, so a
+                # connection that leaves gives its share to the others.
+                with server.lock:
+                    sharing = max(1, server.open)
+                return server.shared / sharing
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
