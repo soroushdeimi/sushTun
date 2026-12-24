@@ -45,7 +45,10 @@ class NewPlaceDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("New network"))
-        self.resize(420, 380)
+        # Never narrower than the widest line under a button in either
+        # language; the height comes from the content, so a shorter Persian
+        # text leaves no empty band at the bottom.
+        self.setMinimumWidth(440)
         self.kind = ""
 
         head = QLabel(tr("You are on a new network. Where are you?"))
@@ -86,7 +89,8 @@ class NewPlaceDialog(QDialog):
         layout.setSpacing(14)
         layout.addWidget(head)
         layout.addLayout(buttons)
-        layout.addStretch(1)
+        # No stretch: the dialog is exactly as tall as its content, so a
+        # shorter Persian text leaves no empty band under the buttons.
 
     def _choose(self, kind: str) -> None:
         self.kind = kind
@@ -121,11 +125,6 @@ class _PlaceCard(QFrame):
                  tr("\"Home\" and \"Office\" are easier to find than a network name."))
         self.name_edit.editingFinished.connect(self._emit)
         outer.addWidget(self.name_edit)
-
-        # Filled in after the switches exist: the line names what is on.
-        self.what = QLabel("")
-        self.what.setObjectName("Muted")
-        self.what.setWordWrap(True)
 
         self.server = QComboBox()
         self.server.addItem(tr("My usual server"), "")
@@ -179,10 +178,6 @@ class _PlaceCard(QFrame):
                              tr("The strongest guard against a leak."),
                              locked=self._user_firewall))
 
-        # After the switches: the line names what is on.
-        outer.insertWidget(2, self.what)
-        self._update_what()
-
         self.forget = QPushButton(tr("Forget"))
         self.forget.clicked.connect(lambda: self.forgotten.emit(str(self.place.get("id"))))
         set_help(self.forget,
@@ -199,22 +194,12 @@ class _PlaceCard(QFrame):
         self.server.setFocus()
         self.server.showPopup()
 
-    def _update_what(self) -> None:
-        """What this place does, named from its own switches."""
-        on = [name for name, switch in (
-            (tr("Connects by itself here"), self.auto_connect),
-            (tr("Blocks the internet if the tunnel drops"), self.killswitch),
-            (tr("Puts the firewall on here"), self.firewall)) if switch.isChecked()]
-        self.what.setText(tr("Nothing changes: your own settings stay as they are.")
-                          if not on else tr("Here: {what}.", what=", ".join(on)))
-
     def _emit(self) -> None:
         self.place = {**self.place, "name": self.name_edit.text().strip(),
                       "profile_uid": str(self.server.currentData() or ""),
                       "auto_connect": self.auto_connect.isChecked(),
                       "killswitch": self.killswitch.isChecked(),
                       "firewall": self.firewall.isChecked()}
-        self._update_what()
         self.changed.emit(dict(self.place))
 
     def collect(self) -> dict:

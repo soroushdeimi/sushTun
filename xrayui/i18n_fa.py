@@ -2774,10 +2774,6 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Moving router? Forget the old place and add the new one.":
         "روتر رو عوض کردی؟ مکان قدیمی رو فراموش کن و جدید رو اضافه کن.",
     "Already on in Settings.": "توی تنظیمات همین حالا روشنِه.",
-    "Connects by itself here": "اینجا خودش وصل می‌شه",
-    "Blocks the internet if the tunnel drops": "اگه تونل قطع شد، اینترنت بسته می‌شه",
-    "Puts the firewall on here": "اینجا فایروال روشن می‌شه",
-    "Here: {what}.": "اینجا: {what}.",
     "No places yet.\n\nA place remembers one network and what should happen "
     "there: which server to use, and whether to connect by itself.":
         "هنوز مکانی نیست.\n\nهر مکان یک شبکه رو به یاد می‌سپاره و می‌دونه اونجا "

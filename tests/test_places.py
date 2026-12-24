@@ -13,6 +13,8 @@ import sys
 import time
 import types
 
+import pytest
+
 from xrayui.core import places
 
 HOME = places.Network("wifi", "Home", "AA:BB:CC:DD:EE:FF", "en0")
@@ -163,13 +165,16 @@ def test_remember_adds_a_place_and_forget_removes_one():
     assert [i["name"] for i in kept] == ["Home"]
 
 
-def test_a_network_leaves_the_place_that_held_it():
+def test_a_network_leaves_the_place_that_held_it_and_the_place_stays():
     fp = places.fingerprint(HOME)
     items = places.remember([], fp, "Home", "home")
     items = places.remember(items, places.fingerprint(CAFE), "Cafe", "public")
     again = places.remember(items, fp, "Home 2", "home")
-    assert [i["name"] for i in again] == ["Cafe", "Home 2"]
-    assert again[1]["networks"] == [fp]
+    assert [i["name"] for i in again] == ["Home", "Cafe", "Home 2"]
+    assert again[0]["networks"] == []          # left without any network
+    assert again[2]["networks"] == [fp]        # and the new place has it
+    # A place with no network keeps its name, its server and its switches.
+    assert again[0]["auto_connect"] is False
 
 
 def test_a_place_holding_other_networks_keeps_them_and_their_switches():
@@ -278,22 +283,43 @@ def test_mark_skipped_does_not_grow_a_duplicate():
 
 
 # -- current(): the system read, one fake per OS -----------------------------
+class _RecordedCalls(list):
+    """The commands a fake ran, plus every stdin they were handed: a test can
+    then prove one scutil call carried the whole read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stdin: list[str] = []
+
+
 def _fake_run(monkeypatch, answers):
-    """proc.run answered from *answers*: a dict of command-prefix -> stdout,
-    or a callable for anything else. Every command is recorded."""
+    """proc.run answered from *answers*: a dict of command -> stdout, whose
+    key is either the whole command ("scutil") or a list of its first tokens
+    (["arp", "-an"]); or a callable (args, kwargs) -> stdout. Every command
+    and every stdin is recorded."""
     from xrayui.core import proc
 
-    calls: list[list[str]] = []
+    ran = _RecordedCalls()
 
-    def run(args, **_k):
-        calls.append(list(args))
-        for prefix, text in answers.items():
-            if list(args)[:len(prefix)] == list(prefix):
-                return types.SimpleNamespace(returncode=0, stdout=text, stderr="")
-        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    def run(args, **kwargs):
+        ran.append(list(args))
+        ran.stdin.append(kwargs.get("stdin") or "")
+        if callable(answers):
+            text = answers(list(args), kwargs)
+        else:
+            text = ""
+            for key, value in answers.items():
+                if isinstance(key, str):
+                    if list(args) == [key]:
+                        text = value
+                        break
+                elif list(args)[:len(key)] == list(key):
+                    text = value
+                    break
+        return types.SimpleNamespace(returncode=0, stdout=text or "", stderr="")
 
     monkeypatch.setattr(proc, "run", run)
-    return calls
+    return ran
 
 
 def _iface(name: str, label: str, kind: str):
@@ -311,6 +337,86 @@ def _fake_snapshot(monkeypatch, ifaces):
     monkeypatch.setattr(netview, "snapshot", lambda: netview.Snapshot(
         ifaces=ifaces, routes=[], default_iface="", warnings=[], errors=[]))
     return netview
+
+
+SCUTIL_TWO_SERVICES = """  subKey [0] = State:/Network/Service/TUN/IPv4
+  subKey [1] = State:/Network/Service/EN0/IPv4
+<dictionary> {
+  Addresses : <array> {
+    0 : 10.96.0.3
+  }
+  InterfaceName : utun4
+  Router : 10.96.0.3
+}
+<dictionary> {
+  ARPResolvedHardwareAddress : 1c:61:b4:93:11:f9
+  ARPResolvedIPAddress : 192.168.1.1
+  Addresses : <array> {
+    0 : 192.168.1.113
+  }
+  InterfaceName : en0
+  Router : 192.168.1.1
+}
+"""
+
+
+def test_macos_reads_the_gateway_mac_from_scutil_in_one_call(monkeypatch):
+    """The neighbour table is hidden from a program without the Local Network
+    permission, so the service dictionary is the answer -- and every `show`
+    goes in the SAME scutil call as the `list`."""
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    ran = _fake_run(monkeypatch, {"scutil": SCUTIL_TWO_SERVICES})
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="192.168.1.113",
+                                                      gateway="192.168.1.1", index=None))
+    _fake_snapshot(monkeypatch, [_iface("en0", "Wi-Fi", "wifi")])
+    net = places.current()
+    assert net.gateway_mac == "1c:61:b4:93:11:f9"
+    assert places.fingerprint(net)
+    # The `list` names the services, and every `show` goes in the SAME
+    # script as the other -- one process for the whole read, not one per
+    # service.
+    scutil = [s for args, s in zip(ran, ran.stdin, strict=False) if args == ["scutil"]]
+    assert len(scutil) == 2, scutil
+    assert scutil[0] == "list State:/Network/Service/.*/IPv4\n"
+    assert scutil[1].splitlines()[0] == "list State:/Network/Service/.*/IPv4"
+    assert scutil[1].count("show State:/Network/Service/") == 2
+
+
+def test_macos_scutil_is_first_and_arp_is_the_second_choice(monkeypatch):
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    ran = _fake_run(monkeypatch, lambda args, _k: (
+        SCUTIL_TWO_SERVICES if args == ["scutil"] else
+        "192.168.1.1 (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0\n"
+        if args[:2] == ["arp", "-n"] else ""))
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="", gateway="192.168.1.1",
+                                                      index=None))
+    _fake_snapshot(monkeypatch, [_iface("en0", "Wi-Fi", "wifi")])
+    # scutil answers it, so `arp` is never reached.
+    assert places._mac_neighbor_mac("192.168.1.1", "en0") == "1c:61:b4:93:11:f9"
+    assert not [args for args in ran if args[:2] == ["arp", "-n"]]
+
+    # scutil has no such line: `arp` answers instead.
+    monkeypatch.setattr(places, "_scutil_keys", lambda: [])
+    assert places._mac_neighbor_mac("192.168.1.1", "en0") == "aa:bb:cc:dd:ee:ff"
+
+
+def test_a_service_that_is_not_the_physical_interface_is_not_the_gateway(monkeypatch):
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    # The utun block comes first and names a different address; the en0 one
+    # is the gateway. Another interface's block must never answer for it.
+    _fake_run(monkeypatch, {"scutil": SCUTIL_TWO_SERVICES})
+    assert places._scutil_mac("192.168.1.1", "en0") == "1c:61:b4:93:11:f9"
+    assert places._scutil_mac("192.168.1.1", "en5") == ""   # no such interface
+    assert places._scutil_mac("10.96.0.3", "utun4") == ""   # no ARP line there
+    assert places._scutil_mac("10.0.0.1", "en0") == ""      # another gateway
 
 
 def test_macos_reads_the_gateway_name_and_its_mac(monkeypatch):
@@ -483,3 +589,23 @@ def test_current_is_under_two_seconds_with_a_wedged_helper(monkeypatch):
     started = time.perf_counter()
     places.current()
     assert time.perf_counter() - started < places._TIMEOUT_S * 4
+
+
+# -- the real machine, macOS only -------------------------------------------
+@pytest.mark.skipif(sys.platform != "darwin", reason="the real macOS network")
+def test_a_real_mac_has_a_gateway_mac_and_a_fingerprint():
+    """No fake at all: on a Mac with a default gateway on Wi-Fi or cable,
+    current() finds the gateway's MAC and fingerprint() recognises it. The
+    MAC itself is never printed -- only that it is there."""
+    from xrayui.core import places
+
+    net = places.current()
+    assert net is not None and net.iface
+    assert net.kind in ("wifi", "wired", "other")
+    if places.IS_MAC:
+        # A machine with a route out has a gateway, and scutil knows its MAC
+        # without the Local Network permission.
+        assert net.gateway_mac, "no gateway MAC on a Mac with a default route"
+        assert places.fingerprint(net)
+        # And the same network always gives the same fingerprint.
+        assert places.fingerprint(places.current()) == places.fingerprint(net)

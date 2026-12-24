@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import socket
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 from . import proc
@@ -33,6 +35,14 @@ _MAX_SKIPPED = 50
 # What macOS prints instead of the Wi-Fi name when the location permission is
 # missing. It is a value, not a name, so it reads as no name at all.
 _REDACTED = "<redacted>"
+# The wait after the one UDP packet that makes the system resolve the
+# gateway (seconds), and the port that packet is sent to: discard, so nobody
+# has to be listening.
+_ARP_WAIT_S = 0.3
+_DISCARD_PORT = 9
+# macOS hides the neighbour table from a program without the Local Network
+# permission, so `scutil`'s service dictionary is read instead of poking it.
+IS_MAC = sys.platform == "darwin"
 
 
 @dataclass
@@ -105,7 +115,7 @@ def _current_mac() -> Network | None:
     if iface is None:
         return None
     return Network(_mac_kind(iface.alias), _mac_ssid(iface.alias),
-                   _mac_neighbor_mac(iface.gateway), iface.alias)
+                   _mac_neighbor_mac(iface.gateway, iface.alias), iface.alias)
 
 
 def _mac_detect() -> Interface | None:
@@ -138,14 +148,37 @@ def _mac_ssid(iface: str) -> str:
     return ""
 
 
-def _mac_neighbor_mac(gateway: str) -> str:
-    """The gateway's own MAC, from the neighbor table.
+def _mac_neighbor_mac(gateway: str, iface: str = "") -> str:
+    """The gateway's own MAC.
+
+    macOS hides the neighbour table from a program without the Local Network
+    permission, so `arp` comes back empty there however many entries the
+    terminal sees; `scutil`'s service dictionary carries the same address
+    with no permission at all, and that is the first choice. `arp` is the
+    second, on every system.
 
     macOS' `arp` answers either way: `arp -an` for the whole table
     ("? (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0 ifscope [ethernet]") or
     `arp -n <address>` for one entry ("192.168.1.1 (192.168.1.1) at
     aa:bb:cc:dd:ee:ff on en0"). A missing entry is the words "-- no entry",
-    which is not a MAC. Both forms carry the MAC after the word "at"."""
+    which is not a MAC. Both forms carry the MAC after the word "at".
+
+    On Linux and Windows the table is simply still empty right after joining
+    a network, and that is exactly when the place is needed: one UDP packet
+    to the gateway's discard port (9) makes the system resolve it, then a
+    short wait and one more read. macOS never pokes: a socket there could
+    open the permission question."""
+    if IS_MAC:
+        return _scutil_mac(gateway, iface) or _arp_mac(gateway)
+    mac = _arp_mac(gateway)
+    if mac or not gateway:
+        return mac
+    _poke(gateway)
+    time.sleep(_ARP_WAIT_S)
+    return _arp_mac(gateway)
+
+
+def _arp_mac(gateway: str) -> str:
     out = _text(["arp", "-an"]) or _text(["arp", "-n", gateway])
     # The address is compared as the parenthesised token, so the gateway
     # 192.168.1.1 is not matched by a neighbour at 192.168.1.10.
@@ -157,6 +190,100 @@ def _mac_neighbor_mac(gateway: str) -> str:
         if at + 1 < len(parts) and f"({gateway})" in line:
             return parts[at + 1]
     return ""
+
+
+def _poke(gateway: str) -> None:
+    """One UDP byte at the gateway's discard port: no answer is expected, the
+    point is only to make the system learn where the gateway is."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(_ARP_WAIT_S)
+            sock.connect((gateway, _DISCARD_PORT))
+            sock.send(b"\0")
+    except OSError:
+        pass  # a gateway that will not answer is still a gateway
+
+
+# The list call, then every `show`, all in ONE scutil script on stdin: a
+# machine with six services costs one process, not seven.
+_LIST_SCRIPT = "list State:/Network/Service/.*/IPv4"
+
+
+def _scutil_script(keys: list[str]) -> str:
+    """The whole read as one scutil script: the list call, then every show."""
+    return "\n".join([_LIST_SCRIPT, *(f"show {key}" for key in keys)])
+
+
+def _scutil_mac(gateway: str, iface: str) -> str:
+    """The gateway's MAC from scutil's service dictionary, which needs no
+    permission at all -- the neighbour table itself is hidden from a program
+    without the Local Network permission.
+
+    The block whose InterfaceName is the physical interface carries
+    ARPResolvedIPAddress and ARPResolvedHardwareAddress; the address must be
+    the gateway itself, because another service (a utun) resolves a different
+    one. Two scutil calls happen: the first to name the services, the second
+    to show all of them at once."""
+    keys = _scutil_keys()
+    if not keys:
+        return ""
+    for block in _scutil_blocks(_scutil(_scutil_script(keys))):
+        if block.get("InterfaceName") != iface:
+            continue
+        if block.get("ARPResolvedIPAddress") != gateway:
+            continue
+        return block.get("ARPResolvedHardwareAddress", "")
+    return ""
+
+
+def _scutil_blocks(text: str) -> list[dict]:
+    """The top-level dictionaries of scutil's output as {key: value}.
+
+    A nested "<array> {" or "<dictionary> {" opens on a line that also holds
+    a key, so the depth counter counts every opening brace and reads only the
+    lines at one level of the outer dictionary -- where InterfaceName and the
+    two ARPResolved keys sit."""
+    blocks: list[dict] = []
+    current: dict[str, str] | None = None
+    depth = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        opens = stripped.count("{")
+        closes = stripped.count("}")
+        if opens and depth == 0:
+            current = {}
+        if current is not None and depth == 1 and " : " in stripped \
+                and not stripped.endswith(("{",)):
+            key, _, value = stripped.partition(" : ")
+            if value.strip():
+                current[key.strip()] = value.strip()
+        depth += opens - closes
+        if depth <= 0 and current is not None:
+            blocks.append(current)
+            current = None
+            depth = 0
+    return blocks
+
+
+def _scutil_keys() -> list[str]:
+    """The service keys of `list State:/Network/Service/.*/IPv4`, which scutil
+    prints as "  subKey [0] = State:/Network/Service/<uuid>/IPv4"."""
+    out = _scutil("list State:/Network/Service/.*/IPv4")
+    keys = []
+    for line in out.splitlines():
+        _, sep, value = line.strip().partition(" = ")
+        if sep and value.strip().startswith("State:/Network/Service/"):
+            keys.append(value.strip())
+    return keys
+
+
+def _scutil(script: str) -> str:
+    """One scutil call with the whole script on stdin."""
+    try:
+        result = proc.run(["scutil"], timeout=_TIMEOUT_S, stdin=script + "\n")
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return result.stdout if result.returncode == 0 else ""
 
 
 _WINDOWS_PS = """
@@ -387,13 +514,11 @@ def remember(items, fp: str | None, name: str, kind: str,
             continue
         # A network belongs to one place only: it leaves whichever place held
         # it, and only that network does. A place left with no network at all
-        # is dropped -- it holds nothing any more.
+        # STAYS, with its name, its server and its switches -- the user gave
+        # it a name and chose what happens there.
         held = _networks_of(item)
         networks = [f for f in held if f != fp]
-        if len(networks) == len(held):
-            out.append(item)
-        elif networks:
-            out.append({**item, "networks": networks})
+        out.append(item if len(networks) == len(held) else {**item, "networks": networks})
     if joined:
         return out
     return [*out, _new_place(fp, name, kind, out)]

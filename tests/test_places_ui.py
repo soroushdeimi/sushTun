@@ -30,6 +30,7 @@ from xrayui.core import places  # noqa: E402
 from xrayui.core.profiles import Profile  # noqa: E402
 from xrayui.i18n import set_language  # noqa: E402
 from xrayui.ui.help import is_help  # noqa: E402
+from xrayui.ui.mac import Switch  # noqa: E402
 from xrayui.ui.places_dialog import NewPlaceDialog, PlacesPage  # noqa: E402
 
 HOME = Profile(uid="home1", name="Home", protocol="vless", address="h.example",
@@ -177,33 +178,33 @@ def test_a_card_shows_the_name_and_the_three_switches(qapp):
         assert card.auto_connect.isChecked() is False
         assert card.killswitch.isChecked() is True
         assert card.firewall.isChecked() is True
-        # The line names what is on -- not the kind, which would say
-        # "nothing changes" with two switches on.
-        assert card.what.text() == ("Here: Blocks the internet if the tunnel "
-                                    "drops, Puts the firewall on here.")
+        # Every switch has its own name and its own explanation on the card:
+        # nothing extra is needed to say what is on.
+        assert card.auto_connect.accessibleName() == "Connect by itself here"
+        assert card.killswitch.accessibleName() == \
+            "Block the internet if the tunnel drops"
+        assert card.firewall.accessibleName() == "Put the firewall on here"
+        notes = [w.text() for w in card.findChildren(QLabel)
+                 if w.objectName() == "GroupRowFootnote"]
+        assert notes == ["Connects as soon as this network appears.",
+                         "Nothing leaves this computer except through the tunnel.",
+                         "The system itself drops anything that is not on the tunnel."]
     finally:
         page.close()
 
 
-def test_a_place_with_nothing_on_says_nothing_changes(qapp):
+def test_the_rows_have_no_background_of_their_own(qapp):
+    """The theme's generic QWidget rule paints BG over the card's SURFACE, so
+    a row that keeps its own background shows a darker strip."""
     page = PlacesPage([HOME])
     page.set_places([dict(SAVED)])
     try:
-        assert page._cards[0].what.text() == \
-            "Nothing changes: your own settings stay as they are."
-    finally:
-        page.close()
-
-
-def test_the_line_follows_the_switches(qapp):
-    page = PlacesPage([HOME])
-    page.set_places([dict(SAVED)])
-    try:
-        card = page._cards[0]
-        card.auto_connect.setChecked(True)
-        assert card.what.text() == "Here: Connects by itself here."
-        card.auto_connect.setChecked(False)
-        assert card.what.text() == "Nothing changes: your own settings stay as they are."
+        rows = [w for w in page._cards[0].findChildren(QWidget)
+                if w.objectName() == "" and w.layout() is not None
+                and any(isinstance(child, Switch) for child in w.findChildren(Switch))]
+        assert rows, "no switch row found"
+        for row in rows:
+            assert row.testAttribute(Qt.WA_TranslucentBackground), row
     finally:
         page.close()
 
