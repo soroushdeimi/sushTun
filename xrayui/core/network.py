@@ -439,6 +439,16 @@ def repair_tun_routes() -> bool | None:
     return None
 
 
+def repair_server_route(server_ip: str, gateway: str) -> bool | None:
+    """Only the Linux backend restores a lost server route in place."""
+    return None
+
+
+def repair_killswitch_uplink() -> bool | None:
+    """The uplink table of the kill switch only exists on Linux."""
+    return None
+
+
 # On Linux/macOS, swap the Windows implementations for the POSIX backend.
 # The Windows code above is left untouched and never runs off-Windows.
 if sys.platform != "win32":
@@ -461,6 +471,8 @@ if sys.platform != "win32":
     block_ipv6 = _posix.block_ipv6
     ipv6_blocked = _posix.ipv6_blocked
     repair_tun_routes = _posix.repair_tun_routes
+    repair_server_route = _posix.repair_server_route
+    repair_killswitch_uplink = _posix.repair_killswitch_uplink
     remove_routes = _posix.remove_routes
     wait_for_tun = _posix.wait_for_tun
     foreign_tunnel = _posix.foreign_tunnel

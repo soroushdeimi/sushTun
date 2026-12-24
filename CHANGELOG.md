@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.17.1
+
+### Fixed
+- **Linux: with the kill switch on, the internet stayed blocked after the network dropped and came back.** The network returned, but the tunnel could not reach its server until the whole connection was rebuilt. sushTun now puts the lost routes back within 15 seconds (up to a minute while the window is hidden), without showing your real IP.
+- **Reconnect is offered whenever the kill switch is holding the internet.** Before, the message told you to reconnect but the button was not there, and Disconnect was the only way out. It goes back to the server that dropped, not to the one you have selected in the list.
+- **A manual reconnect that fails keeps trying.** It used to stop there and leave the internet blocked. With "Reconnect by itself when the VPN drops" turned off it does not retry, and the status line now says so honestly.
+
+### Notes
+- The network drop was reproduced and the repair checked on a Linux virtual machine with a real tunnel. The Reconnect button and the retry were only tested automatically.
+- On Windows and macOS this kind of network drop was not tested. There, the check every 20 seconds rebuilds the connection when no traffic comes back.
+
+<!-- fa -->
+
+### چی درست شده
+- **لینوکس: با kill switch روشن، بعد از قطع و وصل شدن شبکه اینترنت بسته می‌موند.** شبکه برمی‌گشت، ولی تونل تا وقتی کل اتصال از نو ساخته نمی‌شد به سرورش نمی‌رسید. حالا sushTun مسیرهای پاک‌شده رو تا ۱۵ ثانیه بعد برمی‌گردونه (وقتی پنجره مخفیه تا یک دقیقه)، بدون این‌که IP واقعیت دیده بشه.
+- **هر وقت kill switch اینترنت رو بسته باشه، دکمه‌ی اتصال دوباره هم هست.** قبلاً پیام می‌گفت دوباره وصل شو ولی دکمه‌ای نبود و تنها راه Disconnect بود. این دکمه به همون سروری وصل می‌شه که قطع شده، نه سروری که توی لیست انتخاب کردی.
+- **اگه اتصال دوباره‌ی دستی شکست بخوره، برنامه به تلاش ادامه می‌ده.** قبلاً همون‌جا ول می‌کرد و اینترنت بسته می‌موند. اگه «اتصال دوبارهٔ خودکار وقتی VPN قطع می‌شود» رو خاموش کرده باشی دوباره تلاش نمی‌کنه و همین رو درست بهت می‌گه.
+
+### نکته‌ها
+- قطع و وصل شدن شبکه و ترمیمش روی یه ماشین مجازی لینوکس با تونل واقعی تست شده. دکمه‌ی اتصال دوباره و تلاش مجدد فقط با تست خودکار چک شدن.
+- این نوع قطعی روی ویندوز و مک تست نشده. اونجا چک هر ۲۰ ثانیه، وقتی جوابی از تونل برنگرده، اتصال رو از نو می‌سازه.
+
 ## v0.17.0
 
 ### Added

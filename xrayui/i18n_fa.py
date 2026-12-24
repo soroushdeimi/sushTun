@@ -1612,6 +1612,8 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Reconnecting…": "در حال اتصال دوباره…",
     "Reconnecting to {name}…": "در حال اتصال دوباره به {name}…",
     "Connection lost. Reconnecting…": "اتصال قطع شد. در حال اتصال دوباره…",
+    "Internet is blocked until the VPN is back.":
+        "تا وصل شدن دوبارهٔ VPN اینترنت قطع است.",
     "Reconnecting… internet is blocked until the VPN is back.":
         "در حال اتصال دوباره… تا برگشتن VPN اینترنت بسته می‌ماند.",
     "Switched to {name}": "سرور عوض شد: {name}",

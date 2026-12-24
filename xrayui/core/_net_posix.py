@@ -655,6 +655,39 @@ def repair_tun_routes() -> bool | None:
     return True if missing else None
 
 
+def repair_server_route(server_ip: str, gateway: str) -> bool | None:
+    """Put the pinned server route back when a link flap took it.
+
+    The kernel drops every route of a device that goes down. The default route
+    comes back with DHCP; the pinned one belongs to us and does not.
+    """
+    if IS_MAC or not server_ip or ":" in server_ip:
+        return None
+    found = json.loads(_ip_route("-j", "-4", "route", "show", server_ip,
+                                 "table", "main").stdout or "[]")
+    if found:
+        return None
+    replace_host_route(server_ip, gateway)
+    return True
+
+
+def repair_killswitch_uplink() -> bool | None:
+    """Refill the uplink table of the kill switch when a link flap emptied it.
+
+    Without it Xray's own sockets run into the blackholes, so the tunnel can
+    never come back. The blackholes themselves are not touched here.
+    """
+    if IS_MAC:
+        return None
+    # A table that was never filled is an error for `ip`, not an empty list.
+    shown = proc.run(["ip", "-j", "-4", "route", "show", "default",
+                      "table", str(KILLSWITCH_TABLE)])
+    if shown.returncode == 0 and _loads_list(shown.stdout):
+        return None
+    _linux_uplink_table()
+    return True
+
+
 def _add_killswitch_v6() -> bool:
     """Blackhole IPv6 too: the tunnel is IPv4-only, so v6 would otherwise
     leave in the clear while connected. Returns True if both halves are in.

@@ -658,3 +658,76 @@ def test_remembering_is_skipped_without_failover(win):
     win.conn.reconnect_error = None
     win._auto_reconnect("no answer")
     assert win.conn.remember_calls == 0
+
+
+# -- a way back while the kill switch blocks the internet (issue 22) ----------
+
+def _show(win):
+    win.show()
+    QApplication.processEvents()
+
+
+def test_reconnect_is_offered_while_the_guard_blocks_the_internet(win):
+    _show(win)
+    win.conn.guard_held = True
+    win._refresh_status()
+    assert not win.btn_reconnect.isHidden()
+    assert win.btn_reconnect.isEnabled()
+    win.conn.guard_held = False
+    win._refresh_status()
+    assert win.btn_reconnect.isHidden()
+
+
+def test_reconnect_is_offered_when_xray_died_under_the_kill_switch(win):
+    _show(win)
+    _connect_to(win, win.store.get("u1"))
+    win.conn.killswitch_active = True
+    win.conn.xray = SimpleNamespace(is_running=lambda: False)
+    win._xray_running = win._orphan_running = False
+    win._orphan_check_pending = True  # no process query in this test
+    win._refresh_status()
+    assert not win.btn_reconnect.isHidden()
+    win.conn.xray = SimpleNamespace(is_running=lambda: True)
+    win._refresh_status()
+    assert win.btn_reconnect.isHidden()
+
+
+def test_a_settings_notice_survives_the_status_tick(win):
+    _show(win)
+    _connect_to(win, win.store.get("u1"))
+    win._needs_reconnect("DNS changed")
+    win._refresh_status()
+    assert not win.btn_reconnect.isHidden()
+
+
+def test_reconnect_under_the_guard_goes_to_the_server_that_dropped(win):
+    win._live_target = win.store.get("u1")
+    win.store.set_active("u2")
+    win.conn.guard_held = True
+    win.conn.reconnect_error = None
+    win._reconnect_now()
+    assert win.conn.reconnect_target.uid == "u1"
+
+
+def test_a_failed_manual_reconnect_under_the_guard_keeps_retrying(win, monkeypatch):
+    waits = []
+    monkeypatch.setattr(mw.QTimer, "singleShot",
+                        staticmethod(lambda ms, fn: waits.append((ms, fn))), raising=False)
+    win._live_target = win.store.get("u1")
+    win.conn.guard_held = True
+    win._reconnect_now()
+    assert win._auto_pending
+    win.conn.reconnect_error, win.conn.reconnect_target = None, None
+    waits[-1][1]()
+    assert win.conn.reconnect_target.uid == "u1"
+
+
+def test_a_failed_manual_reconnect_does_not_retry_with_healing_off(win):
+    win.settings["selfheal"]["enabled"] = False
+    win._live_target = win.store.get("u1")
+    win.conn.guard_held = True
+    win._reconnect_now()
+    assert not win._auto_pending
+    # Nothing is retrying, so the line must not claim that something is.
+    win._refresh_status_subtitle()
+    assert "VPN dropped" in win.toolbar.subtitle.text()
