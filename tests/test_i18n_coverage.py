@@ -21,8 +21,8 @@ from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
 from xrayui.core import sitepresets as sitepresets_mod
 from xrayui.core.subscription import Subscription, Usage
-from xrayui.ui import places_dialog as places_dialog_mod
 from xrayui.ui import doctor_dialog as doctor_dialog_mod
+from xrayui.ui import places_dialog as places_dialog_mod
 from xrayui.ui import route_map
 from xrayui.ui import routes_panel as routes_panel_mod
 from xrayui.ui import routes_state as routes_state_mod
