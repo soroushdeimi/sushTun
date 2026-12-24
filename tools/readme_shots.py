@@ -7,7 +7,7 @@ stubs are the ones tools/ui_tour.py uses, so nothing touches the network.
 Run:
     QT_QPA_PLATFORM=offscreen .venv/bin/python tools/readme_shots.py [out_dir]
 
-Writes servers.png, chains.png, routing.png and anti-filter.png (default
+Writes routes.png, servers.png, chains.png, routing.png and anti-filter.png (default
 out_dir: docs/screenshots).
 """
 from __future__ import annotations
@@ -31,6 +31,7 @@ import ui_tour  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 WINDOW = (1100, 720)
+ROUTES_HEIGHT = 760
 CHAINS_HEIGHT = 790
 ROUTING_HEIGHT = 940
 SETTINGS_HEIGHT = 820
@@ -51,6 +52,7 @@ def _seed(base_dir: Path) -> None:
     from xrayui import paths
     from xrayui.core import chain_test, chains
     from xrayui.core import settings as app_settings
+    from xrayui.core.lanes.store import LaneRecord, LaneStore
     from xrayui.core.profiles import Profile, ProfileStore
     from xrayui.core.speedtest import ResultStore
     from xrayui.core.subscription import Subscription, SubscriptionStore, Usage
@@ -74,7 +76,6 @@ def _seed(base_dir: Path) -> None:
                             interval="10-20")
     core["mux"].update(enabled=True, concurrency=8, xudp_concurrency=16)
     core["udp_noise"].update(enabled=True, length="10-20", delay="10-16")
-    app_settings.save(settings)
 
     store = ProfileStore()
     results = ResultStore()
@@ -96,6 +97,14 @@ def _seed(base_dir: Path) -> None:
         results.set(saved[name].uid, delay_ms=float(delay), error=None, skipped=False,
                     country=country, exit_ip=f"203.0.113.{10 + index}")
     store.set_active(saved["Frankfurt"].uid)
+    settings["local_proxies"] = [
+        {"port": 10820, "profile_uid": saved["Amsterdam"].uid, "enabled": True}]
+    settings["site_routes"] = [
+        {"profile_uid": saved["Helsinki"].uid, "enabled": True,
+         "domains": ["video.example.com", "chat.example.org"]}]
+    app_settings.save(settings)
+    LaneStore().save(LaneRecord(kind="wireguard", name="Office", color="warn",
+                                wants=["10.20.0.0/16", "10.30.0.0/16"]))
 
     subs = SubscriptionStore()
     subs.save(Subscription(
@@ -172,6 +181,11 @@ def render(out_dir: Path) -> None:
         win.status_card.set("throughput", "↓ 42 Mbit/s")
         win.status_card.set("used", "2.1 GB")
         win.status_card.set_timer("42:10")
+        win.resize(WINDOW[0], ROUTES_HEIGHT)
+        win._show_page(mw.PAGE_ROUTES)
+        app.processEvents()
+        _save(win, out_dir / "routes.png")
+        win.resize(*WINDOW)
         win._show_page(mw.PAGE_SERVERS)
         _save(win, out_dir / "servers.png")
 

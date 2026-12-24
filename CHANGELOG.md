@@ -3,6 +3,11 @@
 ## v0.17.0
 
 ### Added
+- **Other VPNs beside your main server: WireGuard and OpenVPN.** Add a `.conf` or `.ovpn` file and choose which ranges go through it, for example the office network, while everything else keeps using your V2Ray server. It never takes over the internet or another network's routes: a range that is already yours, or already used by another VPN, is shown to you instead of being taken silently. The kill switch, the firewall and AI lock keep working around it.
+- **Routes page.** One map of where your traffic goes: the main tunnel, each VPN, what goes direct, what is blocked, local proxies and the hotspot. Click a line to change it. Changes wait for "Reconnect" and never drop your connection by themselves.
+- **Network details.** Which network cards and routes this computer has and who owns each one, so you can see what sushTun changes and what it leaves alone. It only reads.
+- **More from the right-click menu.** Give a server its own local proxy port, send chosen sites through it, or add it to a chain, all at the same time as the main tunnel. The new "Used for" column shows what each server is doing.
+- **Hotspot protection** (Linux). Block ranges, ports or sites for the devices on your hotspot only.
 - **The connection heals itself** (Security page, on by default). While connected, sushTun checks every 20 seconds that real traffic comes back through the tunnel. If Xray dies, or three checks in a row fail, it rebuilds the connection to the same server and keeps trying until it works or you press Disconnect.
 - **Switch to another server when this one is dead** (off by default). After repeated failures it moves to the fastest other server you have tested. Your exit country may change, so you have to turn it on yourself.
 - **IPv6 is blocked while connected** (on by default). The tunnel carries IPv4 only, so on a network with IPv6 your real address could be seen. Turn it off on the Security page if you need IPv6 on your own network.
@@ -24,12 +29,20 @@
 
 ### Notes
 - Checked in an isolated Linux network with a real tunnel: during repeated reconnects, with the kill switch or with the firewall on, not one request left with the real address. The IPv6 block and reconnecting a proxy chain were checked the same way.
-- **Not tested on a real Windows machine:** the new Xray core and the reconnect with the kill switch held. The Windows builds are made and the automated tests pass.
+- WireGuard and OpenVPN beside the main server were checked the same way against real servers: a killed OpenVPN comes back by itself, and when Xray dies or the app is killed nothing leaves with the real address and nothing is left behind.
+- OpenVPN itself is not bundled. On Linux the `openvpn` package is used, on Windows OpenVPN's own installer, on macOS only the MacPorts build.
+- **Not tested on a real Windows machine:** the new Xray core, the reconnect with the kill switch held, and WireGuard or OpenVPN beside the main server. The Windows builds are made and the automated tests pass.
+- Hotspot protection was checked with real nftables rules, not with a real Wi-Fi hotspot. On macOS the extra VPNs were only tested automatically. MASQUE was not tested against a real server.
 - On macOS the reconnect with the kill switch held was only tested automatically, not on a live connection. IPv6-only servers were not tested on a real network, and the IPv6 block was not tested live on Windows or macOS.
 
 <!-- fa -->
 
 ### چی اضافه شده
+- **VPNهای دیگه کنار سرور اصلی: WireGuard و OpenVPN.** فایل `.conf` یا `.ovpn` رو اضافه می‌کنی و می‌گی کدوم رنج‌ها ازش رد بشن، مثلاً شبکه‌ی شرکت؛ بقیه‌ی اینترنت همون‌طور از سرور V2Ray خودت می‌ره. هیچ‌وقت کل اینترنت یا مسیر شبکه‌های دیگه رو نمی‌گیره: اگه رنجی مال شبکه‌ی خودت باشه یا یه VPN دیگه داشته باشدش، بی‌صدا برش نمی‌داره و بهت نشون می‌ده. kill switch و فایروال و قفل AI هم کنارش کار می‌کنن.
+- **صفحه‌ی مسیرها.** یه نقشه از این‌که ترافیکت کجا می‌ره: تونل اصلی، هر VPN، چیزایی که مستقیم می‌رن، چیزایی که بسته‌ان، پراکسی‌ها و هات‌اسپات. روی هر خط بزنی می‌تونی عوضش کنی. تغییرها منتظر «اتصال دوباره» می‌مونن و خودشون اتصالت رو قطع نمی‌کنن.
+- **جزئیات شبکه.** کارت‌های شبکه و مسیرهای این کامپیوتر و این‌که هر کدوم مال کدوم برنامه‌ست؛ یعنی می‌بینی sushTun به چی دست می‌زنه و به چی نه. این صفحه فقط می‌خونه.
+- **راست‌کلیک روی سرور کامل‌تر شده.** می‌تونی به یه سرور پورت پراکسی خودش رو بدی، چند تا سایت رو ازش رد کنی یا بذاریش توی زنجیره، همه هم‌زمان با تونل اصلی. ستون جدید «کاربرد» نشون می‌ده هر سرور داره چی کار می‌کنه.
+- **محافظت هات‌اسپات** (لینوکس). برای دستگاه‌هایی که به هات‌اسپاتت وصلن رنج، پورت یا سایت رو ببند.
 - **اتصال خودش رو ترمیم می‌کنه** (صفحه‌ی Security، پیش‌فرض روشن). وقتی وصلی، هر ۲۰ ثانیه چک می‌کنه که واقعاً از تونل جواب برمی‌گرده یا نه. اگه Xray از کار بیفته یا سه بار پشت سر هم جواب نیاد، دوباره به همون سرور وصل می‌شه و اون‌قدر ادامه می‌ده تا درست بشه یا خودت Disconnect بزنی.
 - **رفتن به سرور دیگه وقتی این یکی جواب نمی‌ده** (پیش‌فرض خاموش). بعد از چند بار شکست، می‌ره روی سریع‌ترین سروری که قبلاً تست کردی. چون ممکنه کشور خروجیت عوض بشه، باید خودت روشنش کنی.
 - **IPv6 موقع اتصال بسته می‌شه** (پیش‌فرض روشن). تونل فقط از IPv4 پشتیبانی می‌کنه، پس روی شبکه‌ای که IPv6 داره ممکن بود آدرس واقعیت دیده بشه. اگه توی شبکه‌ی خودت IPv6 لازم داری، از صفحه‌ی Security خاموشش کن.
@@ -51,7 +64,10 @@
 
 ### نکته‌ها
 - با یه تونل واقعی توی شبکه‌ی ایزوله‌ی لینوکس تست شد: توی چند بار اتصال دوباره، چه با kill switch و چه با فایروال، حتی یه درخواست هم با IP واقعی بیرون نرفت. بسته شدن IPv6 و اتصال دوباره‌ی زنجیره‌ی سرورها هم همون‌جا چک شد.
-- **روی ویندوز واقعی تست نشده:** هسته‌ی جدید Xray و بسته موندن kill switch موقع اتصال دوباره. نسخه‌ی ویندوز ساخته می‌شه و تست‌های خودکار سبزن.
+- WireGuard و OpenVPN کنار سرور اصلی هم با سرور واقعی همون‌جا تست شدن: OpenVPN اگه بسته بشه خودش برمی‌گرده، و اگه Xray یا خود برنامه از کار بیفته چیزی با IP واقعی بیرون نمی‌ره و چیزی هم جا نمی‌مونه.
+- خود OpenVPN همراه برنامه نیست. روی لینوکس از بسته‌ی `openvpn` استفاده می‌شه، روی ویندوز از نصب‌کننده‌ی خود OpenVPN و روی مک فقط از نسخه‌ی MacPorts.
+- **روی ویندوز واقعی تست نشده:** هسته‌ی جدید Xray، بسته موندن kill switch موقع اتصال دوباره، و WireGuard یا OpenVPN کنار سرور اصلی. نسخه‌ی ویندوز ساخته می‌شه و تست‌های خودکار سبزن.
+- محافظت هات‌اسپات با قانون‌های واقعی nftables چک شده، نه با یه هات‌اسپات Wi-Fi واقعی. روی مک، VPNهای کنار سرور اصلی فقط با تست خودکار چک شدن. MASQUE هم با سرور واقعی تست نشده.
 - روی مک، بسته موندن kill switch موقع اتصال دوباره فقط با تست خودکار چک شده، نه روی اتصال زنده. سرورهایی که فقط IPv6 دارن روی شبکه‌ی واقعی تست نشدن، و بسته شدن IPv6 هم روی ویندوز و مک زنده تست نشده.
 
 ## v0.16.1

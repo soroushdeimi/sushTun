@@ -70,6 +70,22 @@ def _stop_leaked_log_tailers():
 
 
 @pytest.fixture(autouse=True)
+def _collect_garbage_on_the_main_thread():
+    # The app does the same (ui/gui_gc.py): a collection that starts on a
+    # worker thread can destroy a leftover dialog there and hang the suite.
+    import gc
+
+    gc.disable()
+    yield
+    try:
+        from xrayui.ui.gui_gc import collect_due
+    except ImportError:
+        gc.enable()
+        return
+    collect_due()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_health_probes(monkeypatch, request):
     # The health tick probes the internet every 20 s. Offscreen tests build
     # windows whose timers outlive them, and a real probe there would reach

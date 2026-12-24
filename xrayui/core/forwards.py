@@ -101,6 +101,12 @@ def taken_ports(core_cfg: dict | None, exits_cfg: dict | None) -> set[int]:
     return taken
 
 
+def own_ports(ports) -> set[int]:
+    """Ports a local proxy already holds. The collision check runs both ways:
+    a forward may not take one, and a local proxy may not take a forward's."""
+    return {port for port in ports or []}
+
+
 def prepare(forwards_cfg, core_cfg: dict | None,
             exits_cfg: dict | None) -> tuple[list[Forward], list[str]]:
     """The forwards to render, and one warning per forward that was dropped."""

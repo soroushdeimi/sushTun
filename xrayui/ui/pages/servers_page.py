@@ -37,6 +37,8 @@ class ServersPage(QWidget):
     disconnectRequested = Signal()
     restoreNetworkRequested = Signal()
     reconnectRequested = Signal()
+    connectServerRequested = Signal(str)
+    dialogDone = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -44,8 +46,12 @@ class ServersPage(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(10)
 
+        # The card lives here but is placed nowhere: the window puts it at the
+        # top of whichever page shows it, Routes and Servers alike.
         self.header = ConnectionHeader()
-        outer.addWidget(self.header)
+        self.header_slot = QVBoxLayout()
+        self.header_slot.setContentsMargins(0, 0, 0, 0)
+        outer.addLayout(self.header_slot)
 
         self.core = _ServerTableCore()
         # The page's own toolbar: Import opens the file dialog (hence the
@@ -110,6 +116,8 @@ class ServersPage(QWidget):
             self.header.disconnectRequested: self.disconnectRequested,
             self.header.restoreNetworkRequested: self.restoreNetworkRequested,
             self.header.reconnectRequested: self.reconnectRequested,
+            self.core.connectServerRequested: self.connectServerRequested,
+            self.core.dialogDone: self.dialogDone,
         }
         for source, target in self._fwd.items():
             source.connect(target)
@@ -126,6 +134,18 @@ class ServersPage(QWidget):
 
     def set_sub_names(self, names: dict) -> None:
         self.core.set_sub_names(names)
+
+    def set_uses(self, uses: dict) -> None:
+        self.core.set_uses(uses)
+
+    @property
+    def dialog_data(self):
+        """What the "Use at the same time" dialogs read; the window fills it in."""
+        return self.core.dialog_data
+
+    @dialog_data.setter
+    def dialog_data(self, getter) -> None:
+        self.core.dialog_data = getter
 
     def update_result(self, uid: str, delay_ms, error, skipped=False) -> None:
         self.core.update_result(uid, delay_ms, error, skipped)

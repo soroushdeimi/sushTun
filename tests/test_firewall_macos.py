@@ -353,3 +353,15 @@ def test_install_capture_tun_peer_none_rolls_back(fake):
     assert fake.anchor == ""
     assert mac.load_state() is None
 
+
+# -- the lanes' traffic needs no new rule -------------------------------------
+def test_the_lanes_own_traffic_is_allowed_already_by_xrays_own_group():
+    # A lane's range is reached by a socket Xray opens itself, so the packets
+    # leaving it carry Xray's group id: the gid pass covers that traffic and
+    # no rule for the range is needed.
+    text = mac.build_ruleset("utun233", ["203.0.113.20"], allow_lan=True)
+    lines = text.splitlines()
+    allow = "pass out quick proto { tcp udp } from any to any group 33445"
+    assert allow in lines
+    assert lines.index(allow) < lines.index("block out quick")
+    assert not any("10.77.0.0/16" in line for line in lines)

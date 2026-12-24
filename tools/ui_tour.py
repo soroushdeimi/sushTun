@@ -109,7 +109,7 @@ def install_stubs() -> None:
     from PySide6.QtWidgets import QMessageBox
 
     from xrayui.core import connection as connection_mod
-    from xrayui.core import hotspot, metrics, network, xraycheck
+    from xrayui.core import hotspot, metrics, netview, network, xraycheck
     from xrayui.core.xray import is_xray_running as _unused  # noqa: F401
     from xrayui.ui import main_window as mw
 
@@ -170,6 +170,9 @@ def install_stubs() -> None:
     mw.Connection = FakeConnection
     mw.is_xray_running = lambda: False
     network.detect_interface = lambda: None
+    # This computer's own cards and routes must never end up in a picture.
+    netview.snapshot = lambda *a, **k: netview.Snapshot(
+        ifaces=[], routes=[], default_iface="", warnings=[], errors=[])
     hotspot.supported = lambda: False
     xraycheck.check_config = lambda *a, **k: None
     xraycheck.check_rules = lambda *a, **k: None

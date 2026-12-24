@@ -19,6 +19,14 @@ from xrayui.core import alerts as alerts_mod
 from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
 from xrayui.core.subscription import Subscription, Usage
+from xrayui.ui import route_map
+from xrayui.ui import routes_panel as routes_panel_mod
+from xrayui.ui import routes_state as routes_state_mod
+
+_KIND_WORDS = routes_panel_mod._KIND_WORDS
+_PAGE_NAMES = routes_panel_mod._PAGE_NAMES
+_ANOTHER_PROGRAM = routes_panel_mod._ANOTHER_PROGRAM
+_SWATCH_WORDS = routes_panel_mod._SWATCH_WORDS
 
 UI_DIR = Path(__file__).resolve().parent.parent / "xrayui" / "ui"
 
@@ -166,9 +174,51 @@ def _security_alert_template_keys() -> set[str]:
 # tr() calls -- the AST scan can't see these column headers used either.
 _COLUMN_HEADER_KEYS = {"Delay", "Transport", "Subscription", "Type", "Match"}
 
+# network_page._columns(), _kind_word() and route_cell() likewise index a list
+# or a dict dynamically (tr(self._columns[section][1]), tr(kind),
+# tr(_OWNER_LABELS.get(...))), so the AST scan can't see those either. They are
+# derived from the page's own fixed lists.
+_NETWORK_DYNAMIC_KEYS = {"Destination", "Goes through", "Owner", "Metric",
+                         "wifi", "ethernet", "vpn", "virtual", "loopback",
+                         "other", "System", "VPN", "sushTun"}
+
+# _HotspotPage._LISTS names its three lists there and translates the label at
+# the call, so the AST scan cannot see the literal (same as a column header).
+_LIST_LABEL_KEYS = {"Blocked ranges (one per line)", "Blocked ports (one per line)",
+                    "Blocked sites (one per line)"}
+
+# route_map.STATE_WORDS maps a line's state to a tr() literal through a dict
+# (tr(STATE_WORDS.get(line.state, ...))), so the AST scan can't see those two
+# used either; the other four are literals somewhere else already.
+_ROUTE_STATE_KEYS = {"Connecting", "Retrying"}
+
+# route_map.IMPORTS holds each first run button's own label as data and
+# translates it with tr(label), so the AST scan cannot see those three used
+# either. They are taken from the module's own list, not written out here.
+_IMPORT_LABEL_KEYS = frozenset(label for _key, _colour, label
+                               in route_map.IMPORTS)
+
+# routes_state._KNOWN_NAMES maps a geosite/geosite name to the word shown for
+# it, and _name_of() calls tr(_KNOWN_NAMES.get(...)) on the resolved word --
+# not on a literal, so the AST scan can never see those keys used. The values
+# are read straight off the code, not hand-copied.
+_ROUTES_KNOWN_NAME_KEYS = set(routes_state_mod._KNOWN_NAMES.values())
+
+# routes_panel builds its own labels from a dict value (`_KIND_WORDS`,
+# `_PAGE_NAMES`) or from one constant (`_ANOTHER_PROGRAM`), so the AST scan
+# never sees those keys either. They are read straight off the module.
+_ROUTES_PANEL_KEYS = ({*_KIND_WORDS.values(), *_PAGE_NAMES.values(),
+                       _ANOTHER_PROGRAM,
+                       *(word for _n, _hex, word in _SWATCH_WORDS)})
+
+# routes_state.lane_note() translates a value of LANE_NOTES, not a literal.
+_LANE_NOTE_KEYS = set(routes_state_mod.LANE_NOTES.values())
+
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
-                | _COLUMN_HEADER_KEYS)
+                | _COLUMN_HEADER_KEYS | _NETWORK_DYNAMIC_KEYS
+                 | _LIST_LABEL_KEYS | _ROUTE_STATE_KEYS | _IMPORT_LABEL_KEYS
+                 | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():

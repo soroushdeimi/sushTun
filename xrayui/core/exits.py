@@ -132,7 +132,7 @@ def apply(cfg: dict, exits: list[Exit], exits_cfg: dict, core_cfg: dict | None,
         else:
             tag = outbound_tag(e.profile)
             if tag not in built:
-                cfg["outbounds"].append(_exit_outbound(e.profile, tag, core_cfg))
+                cfg["outbounds"].append(exit_outbound(e.profile, tag, core_cfg))
                 built.add(tag)
         rules.append({"type": "field", "inboundTag": [INBOUND_TAG], "user": [e.user],
                       "outboundTag": tag})
@@ -141,7 +141,7 @@ def apply(cfg: dict, exits: list[Exit], exits_cfg: dict, core_cfg: dict | None,
     return rules
 
 
-def _exit_outbound(profile: Profile, tag: str, core_cfg: dict | None) -> dict:
+def exit_outbound(profile: Profile, tag: str, core_cfg: dict | None) -> dict:
     # Built under the "proxy" tag first, in a config of its own, so every
     # core option (fingerprint, fragment, mux, TCP tuning, UDP noise) applies
     # exactly as it does to the main server, with no change to coreopts.

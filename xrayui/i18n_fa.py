@@ -36,6 +36,16 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Edit rule": "ویرایش قانون",
     "Remarks": "توضیحات",
     "Proxy": "پروکسی",
+    "Used for": "کاربرد",
+    "Main tunnel": "تونل اصلی",
+    "Port {port}": "پورت {port}",
+    "1 site": "۱ سایت",
+    "{count} sites": "{count} سایت",
+    "What this server does right now: the main tunnel, a local proxy "
+    "port, or the sites you send through it.":
+        "این سرور الان چه کاری می‌کنه: تونل اصلی، پورت پراکسی، یا سایت‌هایی که ازش رد می‌کنی.",
+    "The colour is the one its line has on the Routes page.":
+        "رنگش همون رنگ خطش توی صفحهٔ مسیرهاست.",
     "Direct": "مستقیم",
     "Block": "مسدود",
     "Action": "عملکرد",
@@ -2211,4 +2221,461 @@ TRANSLATIONS_FA: dict[str, str] = {
         "چطور کار می‌کند: وقتی تونل قطع است، نام‌هایشان در فایل hosts سیستم به هیچ‌جا اشاره نمی‌کند و آدرس‌های IP شناخته‌شده‌شان در فایروال سیستم روی همهٔ رابط‌ها به‌جز تونل مسدود می‌شود. آدرس‌ها فقط از تونل یاد گرفته می‌شوند، پس بعد از روشن کردن این گزینه یک بار وصل شوید.",
     "Limits: a brand-new address may not be known yet. Gemini shares its addresses with Google, so it is blocked by name only, and a browser that uses its own secure DNS can get around that. Turn this off here before you remove sushTun.":
         "محدودیت‌ها: ممکن است یک آدرس کاملاً جدید هنوز شناخته نشده باشد. Gemini آدرس‌هایش را با Google شریک است، پس فقط با نام مسدود می‌شود و مرورگری که DNS امن خودش را استفاده می‌کند می‌تواند از آن بگذرد. قبل از حذف sushTun این گزینه را همین‌جا خاموش کنید.",
+
+    # -- Network page ------------------------------------------------------
+    "Connections": "اتصال‌ها",
+    "Connections:": "اتصال‌ها:",
+    "Who carries what": "هر مقصد از کجا رد می‌شود",
+    "Who carries what:": "هر مقصد از کجا رد می‌شود:",
+    "Destination": "مقصد",
+    "Goes through": "از راه",
+    "Owner": "مال",
+    "Metric": "متریک",
+    "System": "سیستم",
+    "VPN": "VPN",
+    "Show all": "نمایش همه",
+    "Show details": "نمایش جزئیات",
+    "Copy report": "کپی گزارش",
+    "Copy address": "کپی آدرس",
+    "Copy row": "کپی ردیف",
+    "Include my addresses": "آدرس‌های من هم باشد",
+    "Up": "روشن",
+    "Down": "خاموش",
+    "MTU {n}": "MTU {n}",
+    "Loading the network…": "در حال بارگذاری شبکه…",
+    "Could not read the network.": "شبکه را نتوانستم بخوانم.",
+    "You are offline.": "آفلاین هستی.",
+    "Internet is blocked until the tunnel is back.":
+        "اینترنت تا وصل شدن دوباره‌ی تونل بسته است.",
+    "No route carries the traffic yet.": "هنوز راهی به اینترنت نیست.",
+    "No interfaces found.": "رابطی پیدا نشد.",
+    "and {n} more": "و {n} مورد دیگر",
+    "Traffic leaves through {owner}, over {kind}.":
+        "ترافیکت از {owner} رد می‌شود ({kind}).",
+    "Traffic leaves through sushTun, over {uplink}.":
+        "ترافیکت از sushTun رد می‌شود، روی {uplink}.",
+    "your network": "شبکه‌ات",
+    "{prefix} is already the default on {iface}.":
+        "{prefix} از قبل پیش‌فرض روی {iface} است.",
+    "{prefix} overlaps another VPN's route on {iface}.":
+        "یک VPN دیگر ({iface}) هم رنج {prefix} را می‌خواهد.",
+    "{prefix} overlaps your local network on {iface}.":
+        "{prefix} با شبکهٔ محلی‌ات روی {iface} هم‌پوشانی دارد.",
+    "Shows only the routes whose destination, interface or owner contains what you type.":
+        "فقط مسیرهایی را نشان می‌دهد که مقصد، رابط یا مالکشان چیزی دارد که تایپ می‌کنی.",
+    "Type \"192.168\" to see only the local-network routes.":
+        "«192.168» را تایپ کن تا فقط مسیرهای شبکهٔ محلی را ببینی.",
+    "Adds the technical columns (metric and gateway) to the route table.":
+        "ستون‌های فنی (متریک و دروازه) را به جدول مسیرها اضافه می‌کند.",
+    "Need the exact numbers? Show details.":
+        "به عدد دقیق نیاز داری؟ جزئیات را نشان بده.",
+    "Puts a text report of the whole network on your clipboard.":
+        "یک گزارش متنی از کل شبکه روی کلیپ‌بوردت می‌گذارد.",
+    "Paste it into a message when someone asks how your network looks.":
+        "وقتی کسی می‌پرسد شبکه‌ات چطور است، آن را در یک پیام جای‌گذاری کن.",
+    "Reads the network again, right now.":
+        "همین حالا شبکه را دوباره می‌خواند.",
+    "Changed something outside the app? Refresh to see it.":
+        "چیزی بیرون برنامه عوض کردی؟ برای دیدنش بازخوانی کن.",
+    "Shows the loopback and idle virtual interfaces too.":
+        "رابط‌های loopback و مجازیِ بی‌کار را هم نشان می‌دهد.",
+    "Curious about every interface? Show all.":
+        "کنجکاوی همهٔ رابط‌ها را ببینی؟ همه را نشان بده.",
+    "Puts your own IP addresses in the copied report. Off, they are replaced with x.x.x.x so the report stays shareable.":
+        "آدرس‌های IP خودت را در گزارشِ کپی‌شده می‌گذارد. وقتی خاموش است با x.x.x.x جایگزین می‌شوند تا گزارش قابل اشتراک بماند.",
+    "Sharing the report with a friend? Leave this off.":
+        "می‌خواهی گزارش را برای دوستی بفرستی؟ این را خاموش بگذار.",
+    "Puts this route's destination on your clipboard.":
+        "مقصد این مسیر را روی کلیپ‌بوردت می‌گذارد.",
+    "Paste it into a ping to test just this network.":
+        "آن را در یک ping جای‌گذاری کن تا فقط همین شبکه را امتحان کنی.",
+    "Puts the whole row (destination, interface, owner) on your clipboard.":
+        "کل ردیف (مقصد، رابط، مالک) را روی کلیپ‌بوردت می‌گذارد.",
+    "Handy for a message about one route.":
+        "برای یک پیام دربارهٔ یک مسیر مناسب است.",
+    "Which interface carries your traffic, and which route owns each destination.":
+        "کدام رابط ترافیکت را می‌برد و کدام مسیر هر مقصد را مالک است.",
+    "Wondering whether a site goes through the tunnel? Look here.":
+        "می‌خواهی بدانی یک سایت از تونل رد می‌شود یا نه؟ اینجا را ببین.",
+    "wifi": "وای‌فای",
+    "ethernet": "اترنت",
+    "vpn": "VPN",
+    "virtual": "مجازی",
+    "loopback": "لوپ‌بک",
+    "other": "سایر",
+    # -- ui/route_map.py --------------------------------------------------
+    # "Hotspot", "Up", "Off", "Failed" and "Blocked" already exist above;
+    # only the two the accessible name adds are new here.
+    "This computer": "این کامپیوتر",
+    "Paste a link": "لینک رو بچسبون",
+    "Scan a QR code": "کد QR رو اسکن کن",
+    "Open a file (.conf, .ovpn)": "فایل رو باز کن \u2066.conf / .ovpn\u2069",
+    "Connecting": "در حال اتصال",
+    "Retrying": "تلاش دوباره",
+    "Hotspot station": "ایستگاه هات‌اسپات",
+
+    # -- server right-click menu: use a server at the same time -----------
+    "Connect to this server": "اتصال به این سرور",
+    "Makes this the active server and connects in one click, so everything on this "
+    "computer uses it.":
+        "این سرور را فعال می‌کند و در یک کلیک وصل می‌شود؛ بعد از آن هر برنامه‌ای روی "
+        "این کامپیوتر از همین سرور استفاده می‌کند.",
+    "Found a quick one? Right-click it and connect.":
+        "سرور سریع‌تری پیدا کردی؟ روی آن راست‌کلیک کن و وصل شو.",
+    "Use at the same time": "استفادهٔ هم‌زمان",
+    "Ways to use this server besides the main connection: a port of its own, some "
+    "sites of their own, or a chain.":
+        "راه‌های استفاده از این سرور غیر از اتصال اصلی: یک پورت جدا برای خودش، چند "
+        "سایت جدا، یا یک زنجیره.",
+    "One app on its own port while the rest stays on the tunnel.":
+        "یک برنامه روی پورت خودش، در حالی که بقیه روی تونل می‌مانند.",
+    "Local proxy on a port…": "پروکسی محلی روی یک پورت…",
+    "A port of its own on 127.0.0.1, speaking SOCKS5 and HTTP, that always leaves "
+    "through this server.":
+        "یک پورت جدا روی 127.0.0.1 که هم SOCKS5 و هم HTTP می‌فهمد و همیشه از همین "
+        "سرور بیرون می‌رود.",
+    "Give your download manager a port and keep the rest.":
+        "به دانلودمنیجرت یک پورت بده و بقیه را نگه دار.",
+    "Send sites through this server…": "فرستادن سایت‌ها از این سرور…",
+    "Lists the sites that always leave through this server; every other site is "
+    "untouched.":
+        "سایت‌هایی که همیشه از همین سرور بیرون می‌روند را فهرست می‌کند؛ بقیهٔ سایت‌ها "
+        "دست‌نخورده می‌مانند.",
+    "The sites that only open from this country.":
+        "سایت‌هایی که فقط از این کشور باز می‌شوند.",
+    "Add to chain…": "افزودن به زنجیره…",
+    "Adds this server as the last hop of a chain, or starts a new chain with it.":
+        "این سرور را به‌عنوان آخرین حلقهٔ یک زنجیره اضافه می‌کند، یا با آن زنجیرهٔ "
+        "تازه‌ای می‌سازد.",
+    "A relay inside the country, then this server abroad.":
+        "اول یک رله داخل کشور، بعد این سرور خارج از کشور.",
+    "Local proxy: {url}": "پروکسی محلی: {url}",
+    "Local proxy — {name}": "پروکسی محلی — {name}",
+    "Apps on this computer use it as socks5://127.0.0.1:{port}, or as an HTTP proxy "
+    "on the same port. No password: only this computer can reach it.":
+        "برنامه‌های این کامپیوتر با socks5://127.0.0.1:{port} یا به‌عنوان پروکسی HTTP "
+        "روی همان پورت از آن استفاده می‌کنند. بدون رمز: فقط همین کامپیوتر می‌تواند "
+        "به آن برسد.",
+    "A port of its own for this server, so one app can use it while everything else "
+    "keeps the main connection.":
+        "یک پورت جدا برای این سرور، تا یک برنامه از آن استفاده کند در حالی که همه "
+        "چیز دیگر اتصال اصلی را نگه می‌دارند.",
+    "Point your download manager at it and the rest stays on the tunnel.":
+        "دانلودمنیجرت را به آن وصل کن و بقیه روی تونل می‌مانند.",
+    "The local port this server listens on, on 127.0.0.1 only. The first free one "
+    "from 10820 is offered.":
+        "پورت محلی‌ای که این سرور روی آن گوش می‌دهد، فقط روی 127.0.0.1. اولین پورت "
+        "آزاد از 10820 پیشنهاد می‌شود.",
+    "Leave the offered number unless another program has it.":
+        "همان عدد پیشنهادی را بگذار، مگر برنامهٔ دیگری آن را گرفته باشد.",
+    "Puts both addresses on your clipboard: socks5://127.0.0.1:PORT and "
+    "http://127.0.0.1:PORT.":
+        "هر دو نشانی را روی کلیپ‌بورد می‌گذارد: socks5://127.0.0.1:PORT و "
+        "http://127.0.0.1:PORT.",
+    "Paste it into an app that asks for a proxy.":
+        "آن را در برنامه‌ای که پروکسی می‌خواهد پیست کن.",
+    "Drops this port; the server stays in your list.":
+        "این پورت را برمی‌دارد؛ سرور در فهرستت می‌ماند.",
+    "Retire a port you no longer point an app at.":
+        "پورتی را که دیگر به آن چیزی وصل نیست کنار بگذار.",
+    "Port {port} is already in use.": "پورت {port} از قبل استفاده می‌شود.",
+    "Send sites through {name}": "فرستادن سایت‌ها از {name}",
+    "Send sites through": "فرستادن سایت‌ها",
+    "Write at least one site.": "حداقل یک سایت بنویس.",
+    "One site per line. A pasted link keeps its address; every other site is "
+    "untouched.":
+        "هر خط یک سایت. اگه لینک پیست کنی، فقط آدرس سایت نگه داشته می‌شود؛ بقیهٔ "
+        "سایت‌ها دست‌نخورده می‌مانند.",
+    "The sites listed here always leave through this server; every other site stays "
+    "as your routing decides.":
+        "سایت‌هایی که اینجا فهرست می‌شوند همیشه از همین سرور بیرون می‌روند؛ بقیهٔ "
+        "سایت‌ها طبق مسیریابی خودت می‌مانند.",
+    "Add the sites that only open from this country.":
+        "سایت‌هایی که فقط از این کشور باز می‌شوند را اضافه کن.",
+    "The sites that leave through this server, one per line. Paste links or plain "
+    "addresses; both work.":
+        "سایت‌هایی که از همین سرور بیرون می‌روند، هر خط یکی. لینک یا نشانی ساده "
+        "پیست کن؛ هر دو کار می‌کنند.",
+    "Paste a whole list from a note and trim it here.":
+        "یک فهرست کامل را از یادداشت پیست کن و همین‌جا کوتاه کن.",
+    "A site belongs to one server only, so any one another server already has is "
+    "named here and offered to move.":
+        "هر سایت فقط به یک سرور تعلق دارد، پس هر کدام را که سرور دیگری دارد همین‌جا "
+        "نام برده می‌شود و پیشنهاد می‌شود منتقل شود.",
+    "Two servers both claim a site? Move it to the one you want.":
+        "دو سرور یک سایت را با هم ادعا می‌کنند؟ آن را به همان سروری که می‌خواهی منتقل کن.",
+    "{site} already goes through {owner}. Saving moves it here.":
+        "{site} از قبل از {owner} رد می‌شود. با ذخیره، به اینجا منتقل می‌شود.",
+    "Add to a chain": "افزودن به زنجیره",
+    "New chain with this server": "زنجیرهٔ تازه با این سرور",
+    "The chain to add this server to as the last hop, or a new chain that starts with "
+    "it.":
+        "زنجیره‌ای که این سرور به‌عنوان آخرین حلقهٔ آن اضافه شود، یا زنجیرهٔ تازه‌ای "
+        "که با آن شروع می‌شود.",
+    "A relay inside the country first, then this server abroad.":
+        "اول یک رله داخل کشور، بعد این سرور خارج از کشور.",
+    "What stops this chain from working, if anything.":
+        "چه چیزی مانع کار این زنجیره می‌شود، اگر چیزی باشد.",
+    "A hop with no address? It is named here.":
+        "یک حلقه بی‌نشانی؟ همین‌جا نام برده می‌شود.",
+    "This server's extras changed": "تنظیمات این سرور عوض شد",
+    "Local proxy: port {port} is already used by a local proxy port.":
+        "پروکسی محلی: پورت {port} یک پورت پروکسی محلی دیگر است.",
+    # -- Hotspot: protection ------------------------------------------------
+    "Windows shares the hotspot itself, and it is not known whether its firewall "
+    "can see that traffic, so the protection is Linux only.":
+        "خودِ ویندوز هات‌اسپات را به اشتراک می‌گذارد و معلوم نیست فایروالش آن ترافیک را "
+        "ببیند، پس محافظت فقط برای لینوکس است.",
+    "Protection": "محافظت",
+    "What the devices on the hotspot may reach: ranges, ports, sites and single "
+    "devices, for those devices only.":
+        "دستگاه‌های روی هات‌اسپات به چه چیزهایی می‌رسند: رنج‌ها، پورت‌ها، سایت‌ها و "
+        "تک‌تک دستگاه‌ها، فقط برای همان دستگاه‌ها.",
+    "Protect what they reach": "محافظت از چیزی که به آن می‌رسند",
+    "Blocks the ranges, ports, sites and devices you list below for everything "
+    "joined to the hotspot. This computer and its own connections are never affected.":
+        "رنج‌ها، پورت‌ها، سایت‌ها و دستگاه‌هایی را که پایین‌تر فهرست می‌کنی برای همه‌ی "
+        "دستگاه‌های متصل به هات‌اسپات مسدود می‌کند. این کامپیوتر و اتصال‌های خودش هیچ‌وقت "
+        "تحت تأثیر قرار نمی‌گیرند.",
+    "Keep guests on the tunnel without letting them into your LAN.":
+        "مهمان‌ها را روی تونل نگه دار، بدون این‌که آن‌ها را به شبکه‌ی خودت راه بدهی.",
+    "Keep guests out of my home network": "مهمان‌ها از شبکه‌ی خانه‌ام بیرون بمانند",
+    "The private addresses, this computer's own network and everything else on it.":
+        "آدرس‌های خصوصی، شبکه‌ی خودِ این کامپیوتر و هر چیز دیگری روی آن.",
+    "Drops everything a guest sends to a private address: the home network, this "
+    "computer's own services and the printers on it. The internet still goes through "
+    "the tunnel.":
+        "هر چیزی را که مهمان به یک آدرس خصوصی می‌فرستد رد می‌کند: شبکه‌ی خانه، سرویس‌های "
+        "خودِ این کامپیوتر و پرینترهای روی آن. اینترنت همان‌طور از تونل رد می‌شود.",
+    "Turn this on for a guest who should not see your NAS.":
+        "برای مهمانی که نباید NAS خودت را ببیند این را روشن کن.",
+    "Blocked ranges (one per line)": "رنج‌های مسدود (هر خط یکی)",
+    "Address ranges no device on the hotspot may reach. A home router's own "
+    "network, a printer's, a NAS: one range per line.":
+        "رنج‌های آدرسی که هیچ دستگاهی روی هات‌اسپات نباید به آن‌ها برسد. شبکه‌ی خودِ "
+        "روتر خانه، پرینتر، NAS: هر خط یک رنج.",
+    "192.168.1.0/24 keeps the guests out of your home network.":
+        "«192.168.1.0/24» مهمان‌ها را از شبکه‌ی خانه‌ات بیرون نگه می‌دارد.",
+    "Blocked ports (one per line)": "پورت‌های مسدود (هر خط یکی)",
+    "Ports no device on the hotspot may reach, whatever the address. One per line: "
+    "a single port (25) or a range (6881-6889), and /tcp or /udp when only one of "
+    "them is meant.":
+        "پورت‌هایی که هیچ دستگاهی روی هات‌اسپات نباید به آن‌ها برسد، هر آدرسی که باشند. "
+        "هر خط یکی: یک پورت تنها (25) یا یک رنج (6881-6889)، و /tcp یا /udp وقتی فقط "
+        "یکی از آن‌ها مقصود است.",
+    "6881-6889/udp stops the torrent traffic.": "«6881-6889/udp» ترافیک تورنت را می‌بندد.",
+    "Blocked sites (one per line)": "سایت‌های مسدود (هر خط یکی)",
+    "Site names no device on the hotspot may reach, one per line: the site and "
+    "its subdomains. A device that looks names up over DNS through HTTPS (DoH) "
+    "still gets around it.":
+        "نام سایت‌هایی که هیچ دستگاهی روی هات‌اسپات نباید به آن‌ها برسد، هر خط یکی: "
+        "آن سایت و زیردامنه‌هایش. دستگاهی که نام‌ها را با DNS روی HTTPS (DoH) "
+        "جست‌وجو کند هنوز از این رد می‌شود.",
+    "example.com blocks that site for every guest.":
+        "«example.com» آن سایت را برای همه‌ی مهمان‌ها مسدود می‌کند.",
+    "Joined devices": "دستگاه‌های متصل",
+    "Read from the hotspot's own lease file.": "از فایل lease خودِ هات‌اسپات خوانده می‌شود.",
+    "Reads the devices joined to the hotspot right now, so one of them can be "
+    "blocked on its own.":
+        "دستگاه‌هایی که همین حالا به هات‌اسپات وصل‌اند را می‌خواند، تا بتوانی یکی از آن‌ها "
+        "را جداگانه مسدود کنی.",
+    "A friend's phone is here? Block it before it roams off.":
+        "گوشی دوستت این‌جاست؟ قبل از این‌که برود مسدودش کن.",
+    "Blocks or unblocks this device on the hotspot, whatever the lists say. A "
+    "phone uses a random address for each network and can change it, so this is "
+    "a convenience, not security: changing the hotspot password is the sure way.":
+        "این دستگاه را روی هات‌اسپات مسدود یا باز می‌کند، صرف‌نظر از فهرست‌ها. "
+        "گوشی برای هر شبکه یک آدرس تصادفی استفاده می‌کند و می‌تواند عوضش کند، "
+        "پس این یک راحتی است نه امنیت: عوض کردن رمز هات‌اسپات راه مطمئن‌تر است.",
+    "Someone left? Block their phone.": "کسی رفت؟ گوشی‌اش را مسدود کن.",
+    "Unblock": "باز کردن مسدودیت",
+    "Nothing is blocked yet. Add a range, a port, a site or a device below.":
+        "هنوز چیزی مسدود نشده. یک رنج، پورت، سایت یا دستگاه پایین‌تر اضافه کن.",
+    "The hotspot will restart to apply the new sites.":
+        "هات‌اسپات برای اعمال سایت‌های جدید دوباره راه می‌افتد.",
+    "The hotspot protection could not be changed; the old rules are still on. "
+    "{why}":
+        "محافظت هات‌اسپات عوض نشد؛ قانون‌های قبلی هنوز سر جایشان‌اند. {why}",
+    "The hotspot could not start again. {why}":
+        "هات‌اسپات دوباره راه نیفتاد. {why}",
+    "{name} · {ip}": "{name} · {ip}",
+    "{line} is {why}": "{line} این است که {why}",
+    "Hotspot protection: {why}": "محافظت هات‌اسپات: {why}",
+
+    # -- routes_state.py / lane_dialog.py: the Routes page ------------------
+    "OpenVPN": "OpenVPN",
+    "WireGuard": "WireGuard",
+    "Main server": "سرور اصلی",
+    "Dropped": "قطع شد",
+    "Your own IP": "با IP خودت",
+    "Nowhere": "هیچ‌جا",
+    "Connecting…": "در حال اتصال…",
+    "All other traffic": "بقیهٔ اینترنت",
+    "Your local network": "شبکهٔ محلی",
+    "Iranian sites": "سایت‌های ایرانی",
+    "Iranian addresses": "آدرس‌های ایرانی",
+    "Russian sites": "سایت‌های روسی",
+    "Russian addresses": "آدرس‌های روسی",
+    "Chinese sites": "سایت‌های چینی",
+    "Chinese addresses": "آدرس‌های چینی",
+    "Ads and trackers": "تبلیغات و ردیاب‌ها",
+    "{shown} and {more} more": "{shown} و {more} مورد دیگه",
+    "{n} devices": "{n} دستگاه",
+    "That file is too big to read ({mb} MB).":
+        "این فایل خیلی بزرگه و خونده نمی‌شه ({mb} مگابایت).",
+    "This is not a .conf with an [Interface] or a .ovpn.":
+        "این فایل نه .conf وایرگارده (با بخش [Interface]) نه .ovpn.",
+    "Add a tunnel": "افزودن تونل",
+    "Choose file…": "انتخاب فایل…",
+    "Reads a WireGuard .conf or an OpenVPN .ovpn. The file is read once; only what "
+    "the lane needs is kept.":
+        "یه .conf وایرگارد یا .ovpn می‌خونه. فایل فقط یه بار خونده می‌شه و فقط چیزی "
+        "که تونل لازم داره نگه داشته می‌شه.",
+    "Your provider sent you a file? Choose it here.":
+        "برات فایل فرستادن؟ همین‌جا انتخابش کن.",
+    "The name this tunnel gets on the Routes page and in the list.":
+        "اسمی که این تونل توی صفحهٔ مسیرها و فهرست داره.",
+    'Call it "Office" so you know which one it is.':
+        "مثلاً بذار «شرکت» که بدونی کدومه.",
+    "The address the tunnel dials. Read from the file when it names one; type it "
+    "when it does not.":
+        "آدرسی که تونل بهش وصل می‌شه. اگه توی فایل باشه خودش خونده می‌شه، وگرنه خودت "
+        "بنویس.",
+    "The address your provider's file has.": "همون آدرسی که توی فایلته.",
+    "Ranges that go through this tunnel": "رنج‌هایی که از این تونل رد می‌شن",
+    "Only these ranges use the tunnel. Everything else keeps the main connection, "
+    "so a full-tunnel file carries just what you tick.":
+        "فقط همین رنج‌ها از این تونل می‌رن و بقیه روی اتصال اصلی می‌مونه. پس حتی "
+        "فایلی که کل اینترنت رو می‌خواد هم فقط چیزی که تیک بزنی رو می‌بره.",
+    "Tick the networks you want on the other side.":
+        "شبکه‌هایی که اون طرف لازم داری رو تیک بزن.",
+    "This file names no range. Type one below.":
+        "توی این فایل رنجی نیست. پایین یکی بنویس.",
+    "Editing {name}": "ویرایش {name}",
+    "No file chosen yet.": "هنوز فایلی انتخاب نشده.",
+    "The file has no [Peer] section.": "این فایل بخش [Peer] نداره.",
+    "The user name the server checks.": "نام کاربری‌ای که سرور چک می‌کنه.",
+    "The one your provider gave you.": "همونی که بهت دادن.",
+    "The password the server checks. It is stored on this computer and never "
+    "shown again.":
+        "رمزی که سرور چک می‌کنه. روی همین کامپیوتر ذخیره می‌شه و دیگه نشون داده "
+        "نمی‌شه.",
+    "Leave it empty if your provider's file carries no password.":
+        "اگه این تونل رمز نداره خالی بذارش.",
+    "Login": "ورود",
+    "{key} — {why}": "{key} — {why}",
+    "This file would carry everything. Only the ranges you tick go through it.":
+        "این فایل می‌خواد کل اینترنت رو ببره. فقط رنج‌هایی که تیک بزنی ازش رد می‌شن.",
+    "Choose a .conf with an [Interface] or a .ovpn.":
+        "یه .conf با بخش [Interface] یا یه .ovpn انتخاب کن.",
+    "Tick at least one range, or add one.":
+        "حداقل یه رنج رو تیک بزن یا یکی اضافه کن.",
+    "This tunnel needs a user name and a password.":
+        "این تونل نام کاربری و رمز می‌خواد.",
+    "{text} is not a range like 10.20.0.0/16.": "«{text}» رنج نیست؛ باید شبیه 10.20.0.0/16 باشه.",
+    "Missing file: {name}": "این فایل پیدا نشد: {name}",
+
+    # -- pages/routes_page.py and the sidebar's Routes item -----------------
+    "Routes": "مسیرها",
+    "Network details": "جزئیات شبکه",
+    "Close the line's details": "بستن جزئیات این مسیر",
+    "Closes this panel and puts the focus back on the line.":
+        "این پنل رو می‌بنده و برمی‌گردی روی همون خط.",
+    "Changed your mind? Close it and the map is yours again.":
+        "پشیمون شدی؟ ببندش و برگرد به نقشه.",
+    "Every line that leaves this computer: your tunnels, the main server, what "
+    "goes direct and what is blocked.":
+        "همهٔ مسیرهایی که از این کامپیوتر بیرون می‌ره: تونل‌هات، سرور اصلی، چیزایی "
+        "که مستقیم می‌رن و چیزایی که بسته‌ان.",
+    "Want to know where your traffic goes? Look here first.":
+        "می‌خوای بدونی ترافیکت از کجا می‌ره؟ اول این‌جا رو ببین.",
+
+    # -- ui/routes_panel.py: the line's detail panel ------------------------
+    "This tunnel is on": "این تونل روشنه",
+    "Turns this tunnel's ranges on or off.":
+        "رنج‌های این تونل رو روشن یا خاموش می‌کنه.",
+    "Off keeps the ranges on the map and carries nothing.":
+        "وقتی خاموشه رنج‌هاش روی نقشه می‌مونن ولی چیزی ازش رد نمی‌شه.",
+    "No range yet.": "هنوز رنجی نداره.",
+    "Another program made this route.": "این مسیر رو یه برنامهٔ دیگه ساخته.",
+    "A range, like 10.20.0.0/16": "یه رنج، مثل 10.20.0.0/16",
+    "One range that goes through this tunnel. Press Enter or Add.":
+        "یه رنج که از این تونل رد بشه. Enter یا «افزودن» رو بزن.",
+    "10.20.0.0/16 sends everything on it through the tunnel.":
+        "با 10.20.0.0/16 هر چی توی این رنجه از تونل می‌ره.",
+    "Remove {range}": "حذف {range}",
+    "Removes this range from the tunnel.": "این رنج رو از تونل برمی‌داره.",
+    "The range goes back to the main server.":
+        "این رنج برمی‌گرده روی سرور اصلی.",
+    "This tunnel already has {range}.": "این تونل {range} رو از قبل داره.",
+    "Line colour": "رنگ خط",
+    "Purple": "بنفش",
+    "Pink": "صورتی",
+    "Indigo": "نیلی",
+    "Orange": "نارنجی",
+
+    # -- ui/pages/routes_page.py and lane_dialog.py: adding a tunnel --------
+    "Adds a line to the map: paste a share link, read a QR picture, or open a "
+    "WireGuard .conf or an OpenVPN .ovpn.":
+        "یه خط به نقشه اضافه می‌کنه: لینک بچسبون، عکس کد QR بده، یا فایل .conf "
+        "وایرگارد و .ovpn باز کن.",
+    "Your provider sent you a file or a link? Add it here.":
+        "فایل یا لینک برات فرستادن؟ همین‌جا اضافه‌ش کن.",
+    "WireGuard or OpenVPN file": "فایل WireGuard یا OpenVPN",
+    "Opens a WireGuard .conf or an OpenVPN .ovpn, reads it once and asks for "
+    "the ranges that go through it.":
+        "یه .conf وایرگارد یا .ovpn باز می‌کنه، یه بار می‌خونه و می‌پرسه کدوم رنج‌ها "
+        "ازش رد بشن.",
+    "Your provider sent you a file? This is the one.":
+        "برات فایل فرستادن؟ همین گزینه‌ست.",
+    "Reads a share link -- vless://, wireguard:// and the rest -- and adds the "
+    "servers it names.":
+        "یه لینک اشتراک (vless://، wireguard:// و بقیه) رو می‌خونه و سرورهاش رو "
+        "اضافه می‌کنه.",
+    "A friend sent you a link in a message? Paste it.":
+        "یکی برات لینک فرستاده؟ بچسبونش.",
+    "Reads a link out of a picture of a QR code.":
+        "لینک رو از روی عکس کد QR می‌خونه.",
+    "Use as main server": "استفاده به‌عنوان سرور اصلی",
+    "Replaces the main server: the Servers list gets this one, and everything "
+    "that is not routed elsewhere uses it.":
+        "می‌ره توی فهرست سرورها و سرور اصلی می‌شه؛ هر چی مسیر جدا نداشته باشه از این "
+        "رد می‌شه.",
+    "Your provider's file is the server you want everywhere?":
+        "می‌خوای همهٔ اینترنتت از همین بره؟",
+    "Use beside the main server": "استفاده کنار سرور اصلی",
+    "Keeps the main server and adds this tunnel beside it: it carries only the "
+    "ranges you tick.":
+        "سرور اصلی سر جاش می‌مونه و این تونل کنارش اضافه می‌شه؛ فقط رنج‌هایی که تیک "
+        "بزنی ازش رد می‌شن.",
+    "A second tunnel for one network, next to the main one.":
+        "یه تونل دوم برای یه شبکهٔ خاص، کنار تونل اصلی.",
+
+    # -- pages/routes_page.py: the quiet "Reconnect to apply" bar -----------
+    "Reconnect to apply": "برای اعمال شدن، دوباره وصل شو",
+    "Reconnect": "اتصال دوباره",
+    "Changed a tunnel while connected? Press this and it applies in a few "
+    "seconds.":
+        "وسط اتصال تونلی رو عوض کردی؟ این رو بزن تا چند ثانیه‌ای اعمال بشه.",
+
+    # -- pages/network_page.py: the way back to Routes ----------------------
+    "Back to Routes": "بازگشت به مسیرها",
+    "Goes back to the Routes page.": "برمی‌گردی به صفحهٔ مسیرها.",
+    "Seen enough? Back to your lines.":
+        "دیدی؟ برگرد سر مسیرهات.",
+
+    # -- routes_state.py: why a tunnel carries nothing ----------------------
+    "The server refused the username or the password.":
+        "سرور نام کاربری یا رمز رو قبول نکرد.",
+    "No secure connection to the server yet. Trying again.":
+        "هنوز اتصال امن با سرور برقرار نشده؛ دوباره دارم امتحان می‌کنم.",
+    "OpenVPN is not installed.": "OpenVPN نصب نیست.",
+    "The server sent its ranges. Reconnect to use them.":
+        "سرور رنج‌هاش رو فرستاد؛ دوباره وصل شو تا ازشون استفاده بشه.",
+    "The server sent no ranges. Add the ones you need.":
+        "سرور هیچ رنجی نفرستاد؛ رنج‌هایی که لازم داری رو خودت اضافه کن.",
+    "The server does not answer. Trying again.":
+        "سرور جواب نمی‌ده؛ دوباره دارم امتحان می‌کنم.",
+    "It did not start. The Activity page says why.":
+        "این تونل شروع نشد؛ دلیلش توی صفحهٔ فعالیته.",
 }

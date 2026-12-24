@@ -166,3 +166,25 @@ def test_install_unsupported_when_no_tools(monkeypatch, tmp_path):
     _record(monkeypatch, tmp_path, has_nft=False, has_ipt=False)
     with pytest.raises(FirewallError, match="neither nft nor iptables"):
         lin.install("xray0", ["1.2.3.4"], allow_lan=True)
+
+
+# -- the lanes' traffic needs no new rule -------------------------------------
+def test_the_lanes_own_traffic_is_allowed_already_by_xrays_own_group(monkeypatch, tmp_path):
+    # A lane's range is reached by a socket Xray opens itself, so the packets
+    # leaving it carry Xray's group id: the gid allow covers that traffic and
+    # no rule for the range is needed.
+    _record(monkeypatch, tmp_path, has_nft=False, has_ipt=True)
+    rules = lin._ipt_rules("xray0", ["203.0.113.20"], allow_lan=True, v6=False)
+    owner = ["iptables", "-A", "SUSHTUN", "-m", "owner", "--gid-owner", "33445",
+             "-j", "ACCEPT"]
+    assert owner in rules
+    assert rules.index(owner) < rules.index(rules[-1])
+    assert rules[-1] == ["iptables", "-A", "SUSHTUN", "-j", "DROP"]
+    assert not any("--d 10.77.0.0/16" in rule for rule in rules)
+
+
+def test_the_nft_script_lets_the_lanes_own_traffic_through_too():
+    script = lin.build_nft("xray0", ["203.0.113.20"], allow_lan=True)
+    assert "meta skgid 33445 accept" in script
+    assert script.index("meta skgid 33445 accept") < script.rindex("drop")
+    assert "10.77.0.0/16" not in script

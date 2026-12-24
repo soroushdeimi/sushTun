@@ -9,6 +9,7 @@ from .. import i18n, paths
 from ..core import settings as app_settings
 from ..core import updates as updates_mod
 from . import single_instance, theme
+from .gui_gc import GuiCollector
 from .icon import app_icon
 from .main_window import MainWindow
 
@@ -81,6 +82,7 @@ def run(argv: list[str], elevated: bool = True, autostart: bool = False) -> int:
     # once the process that was running it has gone -- which is now.
     updates_mod.clean_previous()
     app = Application(argv)
+    GuiCollector(app)
     if sys.platform == "darwin" and elevated:
         from . import clipboard_bridge
         from .clipboard_bridge import SessionClipboard

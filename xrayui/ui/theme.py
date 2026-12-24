@@ -113,6 +113,8 @@ QPushButton#Danger {{
 }}
 QPushButton#Danger:hover {{ background: #ff5e55; }}
 QPushButton#Danger:pressed {{ background: #e0352b; }}
+QPushButton#DangerQuiet {{ background: transparent; border: 1px solid #48484c; color: {ERR}; }}
+QPushButton#DangerQuiet:hover {{ background: rgba(255,69,58,0.14); }}
 QPushButton#Danger:disabled {{ background: #4a2624; color: #a07a77; }}
 
 /* Same look as QPushButton, so a QToolButton (e.g. a split button with a
@@ -229,6 +231,11 @@ QToolButton#IconButton:pressed {{
 }}
 QToolButton#IconButton:disabled {{ background: transparent; }}
 QToolButton#IconButton::menu-indicator {{ image: none; width: 0px; }}
+/* The Routes page's two small actions, at the trailing end of its row. */
+QPushButton#SmallAction, QToolButton#SmallAction {{
+    font-size: 12px; padding: 0 12px; min-height: 0;
+}}
+QToolButton#SmallAction::menu-indicator {{ image: none; width: 0px; }}
 QPushButton#HeaderAction {{
     background: #3a3a3d; border: 1px solid #48484c; color: {TEXT};
     font-weight: 600; padding: 9px 18px; border-radius: 8px;

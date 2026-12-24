@@ -103,6 +103,12 @@ DEFAULTS: dict = {
         # hotspot. Set only when the user edits the page; cleared once applied,
         # so Windows' own settings stay the truth otherwise.
         "apply_on_windows": False,
+        # What the devices on the hotspot may reach (core/hotspot_guard.py).
+        # Off by default: an untouched install installs no rules at all.
+        # `ranges` and `ports` are lines ("192.0.2.0/24", "25", "6881-6889",
+        # "443/udp"), `domains` are site names, `devices` are {"mac", "name"}.
+        "guard": {"enabled": False, "block_lan": True, "ranges": [], "ports": [],
+                  "domains": [], "devices": []},
     },
     "alerts": {
         "data_percent": 10,
@@ -165,6 +171,12 @@ DEFAULTS: dict = {
     # Port forwards (core/forwards.py): a list of {"port", "target": "host:port",
     # "via": "proxy"|"direct", "network"}. Empty: nothing is rendered for it.
     "forwards": [],
+    # Local proxy ports (core/localproxies.py): a list of {"port",
+    # "profile_uid", "enabled"}. Empty: nothing is rendered for it.
+    "local_proxies": [],
+    # Site routes (core/siteroutes.py): a list of {"profile_uid", "domains": [],
+    # "enabled"}. Empty: nothing is rendered for it.
+    "site_routes": [],
     # Serverless entry (core/serverless.py). Off: nothing is rendered for it.
     "serverless": {"enabled": False, "skip_only_warning": False},
     # Kill switch: when on, a connect also installs blackhole routes that are

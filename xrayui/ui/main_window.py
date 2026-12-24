@@ -6,6 +6,7 @@ import secrets
 import sys
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
@@ -35,8 +36,11 @@ from ..core import (
     chains,
     health,
     hotspot,
+    localproxies,
+    netview,
     network,
     serverless,
+    siteroutes,
     speedtest,
 )
 from ..core import autostart as autostart_mod
@@ -48,10 +52,13 @@ from ..core import subscription as sub_mod
 from ..core.alerts import human_bytes
 from ..core.connection import Connection, _resolve
 from ..core.health import Policy
+from ..core.lanes import machine as machine_mod
+from ..core.lanes import ovpnrun
+from ..core.lanes import store as lane_store_mod
 from ..core.profiles import Profile, ProfileStore
 from ..core.xray import is_xray_running
 from ..i18n import ltr, tr
-from . import clipboard_bridge
+from . import clipboard_bridge, routes_state, server_actions
 from .dns_dialog import DnsDialog
 from .flags import flag_pixmap
 from .help import set_help
@@ -102,7 +109,21 @@ PAGE_SUBS = 1
 PAGE_ROUTING = 2
 PAGE_DNS = 3
 PAGE_ACTIVITY = 4
-PAGE_CHAINS = 5
+PAGE_NETWORK = 5
+PAGE_CHAINS = 6
+PAGE_ROUTES = 7
+
+# The page each sidebar item opens, in the order sidebar.py builds them:
+# Routes first, then the pages in their own order. Only Routes is not its own
+# index, which is why the two lists exist apart. Network is not an item: it is
+# a page of its own, opened by the Routes page's "Network details" button and
+# left again by that page's back button.
+_ITEM_PAGES = (PAGE_ROUTES, PAGE_SERVERS, PAGE_SUBS, PAGE_ROUTING, PAGE_DNS,
+               PAGE_ACTIVITY, PAGE_CHAINS)
+
+# The page a detail-panel button names, by that name. The panel reports the
+# name, never the number: it does not know the stack.
+_PAGE_NAMES = {"servers": PAGE_SERVERS, "routing": PAGE_ROUTING}
 
 _MIN_W, _MIN_H = 820, 560
 
@@ -300,6 +321,21 @@ class _Toolbar(QWidget):
 
 # ── main window ──────────────────────────────────────────────────────────
 
+def _saved_forwards(cfgs: dict) -> list[int]:
+    """The ports the saved port forwards hold, for a local proxy's collision
+    check. A hand-edited file can hold anything; only an int is a port."""
+    return [item["port"] for item in cfgs.get("forwards") or []
+            if isinstance(item, dict) and isinstance(item.get("port"), int)
+            and not isinstance(item.get("port"), bool)]
+
+
+def _saved_proxy_ports(cfgs: dict) -> set[int]:
+    """The ports the saved local proxies hold, whatever server they belong to."""
+    return {item["port"] for item in cfgs.get("local_proxies") or []
+            if isinstance(item, dict) and isinstance(item.get("port"), int)
+            and not isinstance(item.get("port"), bool)}
+
+
 def _import_key(p: Profile) -> tuple:
     """Identity for import duplicate detection: same protocol, address, port
     and credential -- the same key _remove_duplicates uses for the stored
@@ -358,18 +394,33 @@ class MainWindow(QMainWindow):
         self._hidden_to_tray = False
         self._update_release = None
         self._told_about_tray = False
+        # Set by _open_start_page() once the stores are read: the page the
+        # window opens on. PAGE_SERVERS is only the placeholder it replaces.
         self._current_page = PAGE_SERVERS
         self.tour: SpotlightTour | None = None
 
         # stores / core
         self.store = ProfileStore()
         self.subs = sub_mod.SubscriptionStore()
+        # The saved WireGuard/OpenVPN tunnels: one file under the data dir.
+        self.lane_store = lane_store_mod.LaneStore()
+        # This machine's LAN subnets, other VPNs' routes and the routes of
+        # the network itself: read off the UI thread when the Routes page
+        # opens, then kept for the page's own redraws.
+        self._machine = machine_mod.MachineInput()
+        self._routes_snapshot = None
         self.results = speedtest.ResultStore()
         self.chain_store = chains.ChainStore()
         self.chain_results = chain_test.ResultStore()
         self._chain_cancel = None
         self._connected_chain = None
         self._reconnect_to_active = False
+        # What the RUNNING tunnel carries, as the last connect or reconnect
+        # left it: a snapshot of the saved lanes (uid, switch, ranges). The
+        # quiet bar on the Routes page is shown while the store no longer
+        # matches it. None until something connects.
+        self._running_lanes = None
+        self._routes_drawn: tuple = ()  # what the map last drew, see _routes_live()
         # Self-healing (core/health.py): the incident's decision state, what
         # the tunnel is built from, and the retry bookkeeping.
         #   _live_target   what the tunnel is built from now, or is being
@@ -622,7 +673,11 @@ class MainWindow(QMainWindow):
         lights = (self.titlebar.lights
                   if self._frameless and self.titlebar is not None
                   else None)
-        self.sidebar = Sidebar(traffic_lights=lights)
+        # The page each sidebar item opens, in the order the items are built.
+        # Routes is the first item and the last page of the stack, so these
+        # numbers are not the item indices; the sidebar keeps this list and
+        # emits the page, never the index.
+        self.sidebar = Sidebar(traffic_lights=lights, pages=_ITEM_PAGES)
         self.sidebar.pageSelected.connect(self._show_page)
         self.sidebar.set_subscription_list(self.sidebar_subs)
         self.sidebar_subs.activated.connect(lambda _uid: self._show_page(PAGE_SUBS))
@@ -672,7 +727,33 @@ class MainWindow(QMainWindow):
             copy.deepcopy(self.settings["routing"]))
         self._dns_page.applied.connect(self._on_dns_applied)
 
+        from .pages.network_page import NetworkPage
+        self.network_page = NetworkPage(run_async=self._run_async)
+        # The page is not a sidebar item, so its own back button is the way
+        # home: the Routes page it came from.
+        self.network_page.backRequested.connect(
+            lambda: self._show_page(PAGE_ROUTES))
         from .pages.chains_page import ChainsPage
+        from .pages.routes_page import RoutesPage
+        self.routes_page = RoutesPage()
+        self.routes_page.networkDetailsRequested.connect(
+            lambda: self._show_page(PAGE_NETWORK))
+        # The panel's own reports, by the line's key.
+        self.routes_page.lineSelected.connect(self._select_line)
+        self.routes_page.laneRecordsRequested.connect(
+            lambda: self.routes_page.panel.set_lane_records(
+                self.lane_store.list()))
+        self.routes_page.panel.enabledChanged.connect(self._set_lane_enabled)
+        self.routes_page.panel.rangeAdded.connect(self._save_lane_wants)
+        self.routes_page.panel.rangeRemoved.connect(self._save_lane_wants)
+        self.routes_page.panel.colorChanged.connect(self._save_lane_color)
+        self.routes_page.panel.deleteRequested.connect(self._delete_lane)
+        self.routes_page.panel.openPageRequested.connect(self._open_line_page)
+        # The three ways a line gets added, and the page's own drop target.
+        self.routes_page.importRequested.connect(self._add_line)
+        self.routes_page.droppedFile.connect(self._add_line_file)
+        # The quiet bar's button: the one existing reconnect, and nothing else.
+        self.routes_page.reconnectRequested.connect(self._reconnect_now)
         self.chains_page = ChainsPage()
         self.chains_page.addRequested.connect(lambda: self._edit_chain())
         self.chains_page.editRequested.connect(self._edit_chain)
@@ -691,14 +772,20 @@ class MainWindow(QMainWindow):
         servers_page.layout().setContentsMargins(16, 12, 16, 12)
         # The real pages, by index; the stack may hold a scroll area instead.
         self._page_widgets = [servers_page, self.subs_panel,
-                              self._routing_page, self._dns_page, activity, self.chains_page]
+                              self._routing_page, self._dns_page, activity,
+                              self.network_page, self.chains_page,
+                              self.routes_page]
         self._stack.addWidget(servers_page)                        # 0
         self._stack.addWidget(self._scrolled(self.subs_panel))     # 1
         self._stack.addWidget(self._scrolled(self._routing_page))  # 2
         self._stack.addWidget(self._scrolled(self._dns_page))      # 3
         self._stack.addWidget(activity)                            # 4
+        self._stack.addWidget(self._scrolled(self.network_page))   # 5
 
         self._stack.addWidget(self.chains_page)
+        # 7: added at the end, so no existing page number moved.
+        self.routes_page.layout().setContentsMargins(16, 12, 16, 12)
+        self._stack.addWidget(self.routes_page)
 
         # --- assemble central body ----------------------------------------
         content = QWidget()
@@ -754,9 +841,13 @@ class MainWindow(QMainWindow):
             QShortcut(QKeySequence("Ctrl+Q"), self, activated=self._quit)
             QShortcut(QKeySequence("Ctrl+,"), self, activated=self._open_settings)
         QShortcut(QKeySequence.Paste, self, activated=self._paste_import)
-        for _seq, idx in enumerate("12345"):
+        # A shortcut's number is the sidebar item's index, exactly like a
+        # click on that item: Ctrl+1 is Routes, Ctrl+2 Servers, and so on.
+        # `_ITEM_PAGES` is the one place that turns an item into its page.
+        for _seq, idx in enumerate("12345678"):
             QShortcut(QKeySequence(f"Ctrl+{idx}"), self,
-                      activated=lambda _i=_seq: self._show_page(_i))
+                      activated=lambda _i=_seq: self._show_page(
+                          self.sidebar.page_of_item(_i)))
 
         # --- signal wiring -----------------------------------------------
         self.profiles.importRequested.connect(self._import)
@@ -773,6 +864,9 @@ class MainWindow(QMainWindow):
         self.profiles.useFastestRequested.connect(self._use_fastest)
         self.profiles.removeFailedRequested.connect(self._remove_failed)
         self.profiles.removeDuplicatesRequested.connect(self._remove_duplicates)
+        self.servers_page.connectServerRequested.connect(self._connect_server)
+        self.servers_page.dialogDone.connect(self._server_dialog_done)
+        self.servers_page.dialog_data = self._server_dialog_data
         self.subs_panel.addRequested.connect(self._add_sub)
         self.subs_panel.refreshRequested.connect(self._refresh_sub)
         self.subs_panel.deleteRequested.connect(self._delete_sub)
@@ -793,7 +887,36 @@ class MainWindow(QMainWindow):
         self.status_card.restoreNetworkRequested.connect(self._cleanup)
         self.status_card.reconnectRequested.connect(self._reconnect_now)
 
+        self._open_start_page()
+
+    def _start_page(self) -> int:
+        """The page this machine has a reason to open on: Routes when a lane
+        is saved, and Routes also when there is no server at all, since there
+        would be nothing to pick there. Otherwise Servers."""
+        if self.lane_store.list() or not self.store.list():
+            return PAGE_ROUTES
+        return PAGE_SERVERS
+
+    def _place_connection_card(self, index: int) -> None:
+        """Put the one connection card at the top of *index* when that page
+        shows it; on any other page it stays where it was. Adding a widget to
+        a layout reparents it, so there is one card in the window, not two."""
+        if index in (PAGE_SERVERS, PAGE_ROUTES):
+            self._page_widgets[index].header_slot.insertWidget(0, self.status_card)
+
+    def _open_start_page(self) -> None:
+        """Put that page on the stack and tick its sidebar item.
+
+        Not through `_show_page()`: that method is a no-op for the page a
+        window already sits on, and its dirty-page guard has nothing to guard
+        on the first page."""
+        self._current_page = self._start_page()
+        self._place_connection_card(self._current_page)
+        self._stack.setCurrentIndex(self._current_page)
+        self.sidebar.set_current_page(self._current_page)
         self._update_page_ui(self._current_page)
+        if self._current_page == PAGE_ROUTES:
+            self._refresh_routes()
 
     # ── tray ──────────────────────────────────────────────────────────────
 
@@ -1385,6 +1508,233 @@ class MainWindow(QMainWindow):
         self._reload_chains()
         self._after_connect()
 
+    # ── the Routes page's state ───────────────────────────────────────────
+
+    def _routes_facts(self) -> routes_state.Facts:
+        """What the Routes map draws, from what the window already knows.
+
+        Every field comes from the app's own records: the connection's state,
+        the lane store, the saved local proxies and site routes, the routing
+        settings and this machine's network. Nothing is invented here."""
+        # Exactly what the status card shows: the tunnel that is carrying
+        # traffic while it is up, else the selected server.
+        profile = self._connected_profile() or self._active_profile()
+        ping = None
+        if profile is not None:
+            delay = (self.results.load().get(profile.uid) or {}).get("delay_ms")
+            if isinstance(delay, (int, float)) and not isinstance(delay, bool):
+                ping = float(delay)
+        lanes = tuple(self.lane_store.list())
+        said = {rec.uid: ovpnrun.status(rec.uid) for rec in lanes
+                if rec.kind == "openvpn"}
+        return routes_state.Facts(
+            connected=self.conn.is_connected(),
+            connecting=self._busy,
+            dropped=(self.conn.is_connected() and self.conn.killswitch_active
+                     and not self._xray_running),
+            profile=profile,
+            ping_ms=ping,
+            country=(self.profiles.model.country_of(profile.uid)
+                     if profile is not None else ""),
+            lanes=lanes,
+            lane_states={uid: status.state for uid, status in said.items()},
+            lane_reasons={uid: status.reason for uid, status in said.items()},
+            running_lanes=self._running_lanes,
+            proxy_items=tuple(self.settings.get("local_proxies") or []),
+            site_items=tuple(self.settings.get("site_routes") or []),
+            get_profile=self.store.get,
+            routing=copy.deepcopy(self.settings.get("routing") or {}),
+            lan_subnets=tuple(self._machine.lan_subnets),
+            foreign_routes=tuple(self._machine.foreign_routes),
+            server_ips=tuple(rec.server_ip for rec in lanes if rec.server_ip),
+            hotspot_on=bool((self.settings.get("gateway") or {}).get("enabled")),
+        )
+
+    def _refresh_routes(self) -> None:
+        """Read this machine's network off the UI thread, then draw the map.
+
+        Both reads run commands (netview shells out), so they go to a worker;
+        `build()` and `set_state()` stay on the UI thread, in the callback.
+        A failed read leaves the last machine and snapshot standing: a line
+        drawn from stale facts beats a line that vanishes."""
+        def work():
+            return machine_mod.lanes_input(), netview.snapshot()
+
+        def done(result=None, error=None):
+            if result is not None:
+                self._machine, self._routes_snapshot = result
+                self._draw_routes()
+
+        # What the app knows already is drawn now: the read takes a second or
+        # two on a slow machine, and the map must not stay empty or old.
+        self._draw_routes()
+        self._run_async(work, done)
+
+    def _draw_routes(self) -> None:
+        facts = self._routes_facts()
+        self.routes_page.set_state(
+            routes_state.build(facts, self._routes_snapshot))
+        self._sync_reconnect_bar(facts)
+        self._routes_drawn = self._routes_live()
+        # The open lane learned its ranges meanwhile: the panel shows them.
+        panel = self.routes_page.panel
+        old = panel.record
+        new = next((rec for rec in facts.lanes if old is not None
+                    and rec.uid == old.uid), None)
+        if new is not None and new.learned != old.learned \
+                and not panel.isHidden() and panel.key == "lane:" + new.uid:
+            self.routes_page.select(panel.key, new)
+
+    def _routes_live(self) -> tuple:
+        """What can change on the map by itself, without a click."""
+        return (self.conn.is_connected(), self._busy, self._xray_running,
+                ovpnrun.statuses())
+
+    def _follow_lanes(self) -> None:
+        """Redraw the open map when a tunnel came up, dropped or was refused."""
+        if self._current_page == PAGE_ROUTES and self._routes_live() != self._routes_drawn:
+            self._draw_routes()
+
+    def _sync_reconnect_bar(self, facts: routes_state.Facts) -> None:
+        """The quiet bar on the Routes page: up while the saved lanes are not
+        what the running tunnel carries, and gone after a connect, a
+        disconnect or a reconnect that made them match. It never reconnects
+        by itself -- only its own button does."""
+        self.routes_page.show_reconnect_bar(routes_state.lanes_differ(facts))
+
+    def _remember_running_lanes(self) -> None:
+        """Snapshot the saved lanes for the quiet bar, after a connect, a
+        reconnect or a disconnect has landed: while nothing is connected there
+        is nothing to be behind, so the reference is dropped."""
+        if self.conn.is_connected():
+            self._running_lanes = routes_state.running_lanes_of(
+                self.lane_store.list())
+        else:
+            self._running_lanes = None
+
+    def _line_record(self, key: str):
+        """The saved lane behind a `lane:<uid>` line, else None. The page does
+        not read the store: the window hands the record over."""
+        if not key.startswith("lane:"):
+            return None
+        return self.lane_store.get(key[len("lane:"):])
+
+    def _select_line(self, key: str) -> None:
+        """A line was clicked on the map: open its details. The page hands
+        the panel every saved lane through `laneRecordsRequested`, after the
+        body is built."""
+        self.routes_page.select(key, self._line_record(key))
+
+    def _set_lane_enabled(self, key: str, enabled: bool) -> None:
+        """The panel's switch: save the lane's new state, then redraw."""
+        record = self._line_record(key)
+        if record is None:
+            return
+        record.enabled = enabled
+        self.lane_store.save(record)
+        self._refresh_routes()
+
+    def _save_lane_wants(self, key: str, _text: str) -> None:
+        """The panel's range field or a range's remove button: save the lane's
+        ranges, then redraw. The panel already put the change on the record
+        it holds; this saves that same record by uid."""
+        record = self.routes_page.panel.record
+        if record is None or "lane:" + record.uid != key:
+            record = self._line_record(key)
+        if record is None:
+            return
+        self.lane_store.save(record)
+        self._refresh_routes()
+
+    def _save_lane_color(self, key: str, _color: str) -> None:
+        """The panel's colour swatch: save the lane's colour, then redraw."""
+        record = self._line_record(key)
+        if record is None:
+            return
+        record.color = _color
+        self.lane_store.save(record)
+        self._refresh_routes()
+
+    def _delete_lane(self, key: str) -> None:
+        """The panel's Delete: ask once, then save and redraw."""
+        record = self._line_record(key)
+        if record is None:
+            return
+        if QMessageBox.question(
+            self, tr("Delete"),
+            tr("Delete '{name}'?", name=record.name or record.uid)) \
+                != QMessageBox.Yes:
+            return
+        self.lane_store.delete(record.uid)
+        self._refresh_routes()
+
+    def _open_line_page(self, page: str) -> None:
+        """The panel's button to a page that owns the line."""
+        self._show_page(_PAGE_NAMES[page])
+
+    # ── adding a tunnel ───────────────────────────────────────────────────
+
+    def _add_line(self, kind: str) -> None:
+        """The Routes page's "+" menu. "file" opens the tunnel dialog; "link"
+        and "qr" are the existing Import dialog, whose own tabs already do
+        both (its Link tab parses share text, its QR tab reads a picture)."""
+        if kind == "file":
+            self._add_tunnel(None)
+            return
+        self._import()
+
+    def _add_line_file(self, path: str) -> None:
+        """A file dropped on the page: the tunnel dialog when it is one of
+        ours, and the existing Import otherwise."""
+        from .lane_dialog import is_tunnel_file
+
+        if is_tunnel_file(Path(path)):
+            self._add_tunnel(Path(path))
+            return
+        self._import()
+
+    def _add_tunnel(self, path: Path | None) -> None:
+        """The tunnel dialog: one file, read once, then the record.
+
+        `path` is what the user dropped or picked already -- a `.conf` with an
+        [Interface] or a `.ovpn`. Without one the dialog's own Choose button
+        asks for it. The dialog reads the file itself, off the UI thread; this
+        only opens it and takes what it saved."""
+        from .lane_dialog import LaneDialog
+
+        dlg = LaneDialog(parent=self)
+        if path is not None:
+            dlg.open_file(path)
+        accepted = bool(dlg.exec())
+        record = dlg.result_record
+        dlg.deleteLater()  # exec() leaves it parked under the window
+        if not accepted or record is None:
+            return
+        if dlg.as_main_server:
+            self._tunnel_as_main(record)
+            return
+        self.lane_store.save(record)
+        self._refresh_routes()
+        # The new line is the one on screen, with its details open.
+        self.routes_page.select("lane:" + record.uid,
+                                self.lane_store.get(record.uid))
+
+    def _tunnel_as_main(self, record) -> None:
+        """"Use as main server": the existing Import path for a WireGuard
+        .conf. The record's own .conf text becomes a Profile, so the Servers
+        list gets it exactly as an import did."""
+        from ..core import importer
+
+        text = str(record.profile.get("conf", "")) if isinstance(record.profile, dict) else ""
+        profile = importer.parse_wg_conf(text)
+        profile.name = record.name or profile.name
+        self.store.save(profile)
+        if not self.store.active_uid():
+            self.store.set_active(profile.uid)
+        self._reload_profiles()
+        self.step_label.setText(tr("Imported {n} server(s).", n=1))
+        self._refresh_routes()
+
     # ── page switching ────────────────────────────────────────────────────
 
     def _show_page(self, index: int) -> None:
@@ -1398,9 +1748,16 @@ class MainWindow(QMainWindow):
             self.sidebar.set_current_page(self._current_page)
             return
         self._current_page = index
+        self._place_connection_card(index)
         self._stack.setCurrentIndex(index)
         self.sidebar.set_current_page(index)
         self._update_page_ui(index)
+        if index == PAGE_NETWORK:
+            # The page puts its own read on the worker thread (open()); the
+            # window only supplies the runner. Never polled in the background.
+            self.network_page.open()
+        if index == PAGE_ROUTES:
+            self._refresh_routes()
 
     def _update_page_ui(self, index: int) -> None:
         titles = {
@@ -1409,7 +1766,9 @@ class MainWindow(QMainWindow):
             PAGE_ROUTING: tr("Routing"),
             PAGE_DNS: tr("DNS"),
             PAGE_ACTIVITY: tr("Activity"),
+            PAGE_NETWORK: tr("Network"),
             PAGE_CHAINS: tr("Chains"),
+            PAGE_ROUTES: tr("Routes"),
         }
         self.toolbar.title.setText(titles.get(index, ""))
         self.toolbar.filter_edit.setVisible(index == PAGE_SERVERS)
@@ -1469,6 +1828,7 @@ class MainWindow(QMainWindow):
         self.profiles.set_sub_names(
             {s.uid: s.name for s in self.subs.list()})
         self.profiles.set_profiles(profiles, self.store.active_uid())
+        self._reload_badges()
         self._rebuild_servers_tray_menu()
         self._reload_chains(profiles)
 
@@ -2183,6 +2543,102 @@ class MainWindow(QMainWindow):
             self._reload_chains()
             self._rebuild_servers_tray_menu()
 
+    # ── the server row's right-click menu ─────────────────────────────────
+
+    def _connect_server(self, uid: str) -> None:
+        """Make a server active and connect in one click, through exactly the
+        code path the Connect button uses."""
+        profile = self.store.get(uid)
+        if profile is None:
+            return
+        self.store.set_active(uid)
+        self.profiles.set_active(uid)
+        self._rebuild_servers_tray_menu()
+        self._connect()
+
+    def _server_dialog_data(self, uid: str) -> dict:
+        """What the "Use at the same time" dialogs read for *uid*: the ports
+        already taken, this server's own item, and whose each site already is."""
+        cfgs = self.settings
+        routes, _warnings = siteroutes.prepare(cfgs.get("site_routes"),
+                                               self.store.get)
+        own = [item for item in cfgs.get("local_proxies") or []
+               if isinstance(item, dict) and item.get("profile_uid") == uid]
+        # The ports of every server, this server's own included: the dialog
+        # takes this one back out, so it may keep what it already has.
+        return {
+            "ports": localproxies.taken_ports(cfgs.get("core"), cfgs.get("exits"),
+                                              _saved_forwards(cfgs))
+            | _saved_proxy_ports(cfgs),
+            "existing": own[0] if own else None,
+            "routes": routes,
+            # A site held by a deleted server is free to take: it has no
+            # profile for the dialog to name, so it does not count as owned.
+            "owners": {d: route.profile for route in routes
+                       if route.profile is not None for d in route.domains},
+            "chains": self.chain_store.list(),
+            "profiles": self.store.list(),
+        }
+
+    def _server_dialog_done(self, payload) -> None:
+        """Save what one of the "Use at the same time" dialogs produced.
+
+        Every change is a settings change, so a live connection is offered the
+        same reconnect prompt any Settings edit gets.
+        """
+        dlg, outcome = payload
+        cfgs = self.settings
+        if isinstance(dlg, server_actions.LocalProxyDialog):
+            # One item per server: saving replaces it, "Remove" drops it.
+            items = [item for item in cfgs.get("local_proxies") or []
+                     if isinstance(item, dict) and item.get("profile_uid")
+                     != dlg.profile.uid]
+            if "port" in outcome:
+                items.append(outcome)
+            cfgs["local_proxies"] = items
+        elif isinstance(dlg, server_actions.SiteRoutesDialog):
+            saved = [item for item in cfgs.get("site_routes") or []
+                     if isinstance(item, dict)]
+            # A site belongs to one server only: it leaves the one that had it.
+            moved = set(outcome["domains"])
+            items = []
+            for item in saved:
+                if item.get("profile_uid") == dlg.profile.uid:
+                    continue  # this dialog replaces that server's own item
+                domains = [d for d in item.get("domains") or [] if d not in moved]
+                if domains:
+                    items.append({**item, "domains": domains})
+            # An empty list on a server that has sites removes its item.
+            if outcome["domains"]:
+                items.append(outcome)
+            cfgs["site_routes"] = items
+        elif isinstance(dlg, server_actions.ChainDialog):
+            uid, profile_uid = outcome
+            chain = self.chain_store.get(uid) if uid else None
+            hops = list(chain.hops) if chain else []
+            hops.append(profile_uid)
+            if chain is None:
+                # A new chain keeps its own id, like the editor's: an empty
+                # uid would replace the whole file on the next save.
+                saved = chains.Chain(name=dlg.profile.name or tr("New chain"),
+                                     hops=hops)
+            else:
+                saved = chains.Chain(uid=chain.uid, name=chain.name, hops=hops)
+            self.chain_store.save(saved)
+            self.chain_results.prune(saved.uid)
+            self._reload_chains()
+            self._rebuild_servers_tray_menu()
+            return  # a chain is not a setting: nothing to reconnect for
+        app_settings.save(cfgs)
+        self._reload_badges()
+        self._needs_reconnect(tr("This server's extras changed"))
+
+    def _reload_badges(self) -> None:
+        """The "Used for" column, from the saved local proxies and sites."""
+        self.profiles.set_uses(routes_state.server_uses(
+            self.settings.get("local_proxies") or [],
+            self.settings.get("site_routes") or []))
+
     def _connect_chain(self, plan):
         if self._busy:
             return
@@ -2292,6 +2748,13 @@ class MainWindow(QMainWindow):
     def _on_conn_done(self, result=None, error: str | None = None) -> None:
         self._reconnect_to_active = False
         self._set_busy(False)
+        # Whatever the tunnel now carries is the reference the quiet bar
+        # compares the store with. Read after the run, so it is the tunnel
+        # that actually came up -- and cleared when nothing did.
+        self._remember_running_lanes()
+        # The bar reads it, so redraw the page: a reconnect that made the
+        # store and the tunnel agree again takes the bar away with it.
+        self._refresh_routes()
         if error:
             # The detail is a raw core exception string: keep it verbatim but
             # give it a translated prefix and an LTR isolate, so it doesn't
@@ -2563,6 +3026,9 @@ class MainWindow(QMainWindow):
         check_security = getattr(self, "_check_security_alerts", None)
         if callable(check_security):
             check_security()
+        follow_lanes = getattr(self, "_follow_lanes", None)
+        if callable(follow_lanes):
+            follow_lanes()
         if (connected and not self._sampling
                 and st.tun_index is not None):
             self._sample_live(st.tun_index)

@@ -55,7 +55,7 @@ def test_model_rows_and_columns(qapp):
                         "b": {"delay_ms": None, "error": "unreachable"}})
 
     assert model.rowCount() == 2
-    assert model.columnCount() == len(["", "Name", "Type", "Transport", "Subscription", "Delay"])
+    assert model.columnCount() == len(["", "Name", "Used for", "Type", "Transport", "Subscription", "Delay"])
 
     idx = model.index
     assert model.data(idx(0, 0), Qt.DisplayRole) == "●"  # A is active

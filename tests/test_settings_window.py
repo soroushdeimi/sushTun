@@ -689,7 +689,8 @@ def test_hotspot_page_keeps_the_on_off_keys_and_saves_the_options(qapp, defaults
     assert win.values()["gateway"] == {
         "enabled": True, "start_hotspot": False, "ssid": "Home AP", "password": "joinme123",
         "security": "wpa3", "band": "a", "hidden": True, "isolation": True,
-        "apply_on_windows": False}
+        "apply_on_windows": False,
+        "guard": app_settings.DEFAULTS["gateway"]["guard"]}
 
 
 def test_hotspot_page_new_makes_a_valid_password(qapp, defaults, monkeypatch):
