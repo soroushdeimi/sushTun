@@ -2696,9 +2696,18 @@ TRANSLATIONS_FA: dict[str, str] = {
 
     # -- core/apps.py: why an app cannot be recognised ----------------------
     "Safari's traffic comes from a system process other apps share.":
-        "ترافیک Safari از فرایندی می‌آد که بقیهٔ برنامه‌ها هم ازش استفاده می‌کنن.",
-    "A {kind} app starts through a wrapper, so the program that makes the "
+        "ترافیک Safari از فرایندی می‌آد که بقیهٔ برنامه‌ها هم ازشون استفاده می‌کنن.",
+    "This web app's traffic comes from Chrome.":
+        "ترافیک این وب‌اپ از Chrome می‌آد.",
+    "A Flatpak app starts through a wrapper, so the program that makes the "
     "connection cannot be named.":
-        "برنامهٔ {kind} از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
+        "برنامهٔ Flatpak از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
         "کدوم برنامه اتصال رو برقرار می‌کنه.",
+    "A Snap app starts through a wrapper, so the program that makes the "
+    "connection cannot be named.":
+        "برنامهٔ Snap از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
+        "کدوم برنامه اتصال رو برقرار می‌کنه.",
+    "This app starts through a script, so its traffic cannot be told apart.":
+        "این برنامه با یک اسکریپت شروع می‌شه، برای همین نمی‌شه ترافیکش رو "
+        "جدا شناخت.",
 }

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from xrayui import i18n_fa
 from xrayui.core import alerts as alerts_mod
+from xrayui.core import apps as apps_mod
 from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
 from xrayui.core import sitepresets as sitepresets_mod
@@ -219,6 +220,11 @@ _LANE_NOTE_KEYS = set(routes_state_mod.LANE_NOTES.values())
 # tr(preset.name), a value off core/sitepresets.py, so the AST scan cannot see
 # those five keys used either. They are read straight off the module.
 _SITEPRESET_NAME_KEYS = {preset.name for preset in sitepresets_mod.PRESETS}
+# core/apps.py stores each "why this app cannot be recognised" sentence in a
+# NOTE_ constant and the UI translates it with tr(app.note), so the AST scan
+# never sees the literal. The values are read straight off the module.
+_APP_NOTE_KEYS = {value for name, value in vars(apps_mod).items()
+                  if name.startswith("NOTE_") and isinstance(value, str)}
 
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
@@ -226,6 +232,7 @@ _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                  | _LIST_LABEL_KEYS | _ROUTE_STATE_KEYS | _IMPORT_LABEL_KEYS
                  | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS
                  | _SITEPRESET_NAME_KEYS)
+                 | _APP_NOTE_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():
@@ -260,6 +267,7 @@ def test_dynamic_key_allowlists_are_still_accurate():
                        ("autostart reasons", _AUTOSTART_REASON_KEYS),
                        ("on_step strings", _ON_STEP_KEYS),
                        ("alert templates", _alert_template_keys()),
+                       ("app notes", _APP_NOTE_KEYS),
                        ("security alert templates", _security_alert_template_keys())):
         missing = keys - set(i18n_fa.TRANSLATIONS_FA)
         assert not missing, f"{name}: missing fa entries for {missing}"

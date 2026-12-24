@@ -7,6 +7,14 @@ but not ending in one matches an absolute path, and one ending in a slash
 matches a folder and every program under it
 (https://xtls.github.io/en/config/routing.html).
 
+Every matcher here is a path or a folder of a path, compared by Xray with
+string equality (a path) or a prefix (a folder ending in "/") -- see
+app/router/condition.go's ProcessNameMatcher -- so an app whose traffic
+comes from somewhere else gets a note and no matcher rather than one that
+never matches.
+
+English only: the UI translates a note with i18n.tr() like any other string.
+
 Read-only: nothing here is written, started or connected. The UI and the
 routing part come later.
 """
@@ -21,7 +29,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..i18n import tr
 from . import proc
 
 IS_MAC = sys.platform == "darwin"
@@ -34,15 +41,27 @@ _OWN_EXES = ("sushtun", "xray", "tun2socks")
 # Read-only command timeouts (seconds). The same bound core/netview.py uses.
 _TIMEOUT_S = 10.0
 
-# Safari's bundle identifier: its own process lives under the system's WebKit,
-# not under its bundle, so a matcher on the bundle folder cannot recognise it.
+# Two bundle ids whose traffic does not come from their own folder: Safari's
+# process lives under the system's WebKit, and a Chrome web app's under Chrome.
 _SAFARI_ID = "com.apple.Safari"
+_CHROME_WEB_APP_ID = "com.google.Chrome.app."
 
-# The two plain sentences for an app whose matcher cannot tell it apart from
-# something else. The second's {kind} is "Flatpak" or "Snap".
+# The one plain sentence per app that cannot be recognised. Fixed sentences,
+# no parameters, so the UI translates each with one i18n.tr() call.
 NOTE_SHARED_PROCESS = "Safari's traffic comes from a system process other apps share."
-NOTE_WRAPPED = ("A {kind} app starts through a wrapper, so the program that "
+NOTE_CHROME_WEB_APP = "This web app's traffic comes from Chrome."
+NOTE_FLATPAK = ("A Flatpak app starts through a wrapper, so the program that "
                 "makes the connection cannot be named.")
+NOTE_SNAP = ("A Snap app starts through a wrapper, so the program that makes "
+             "the connection cannot be named.")
+NOTE_SCRIPT = ("This app starts through a script, so its traffic cannot be "
+               "told apart.")
+
+# The folders a program is shared from on Linux, so its own path says nothing
+# about which app it belongs to.
+_SHARED_DIRS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin",
+                          "/usr/local/bin", "/usr/games", "/usr/local/games",
+                          "/usr/lib", "/usr/lib64", "/opt"})
 
 
 @dataclass(frozen=True)
@@ -116,18 +135,32 @@ def _macos_roots() -> list[Path]:
     return [Path(root) for root in _MAC_ROOTS] + [_user_home() / "Applications"]
 
 
-def _running_basenames() -> set[str]:
-    """The executable name of every running process, read from ps."""
+def _running_paths() -> set[str]:
+    """The full path of every running program, read from ps.
+
+    The full path, not the program's name: two unrelated apps can ship a
+    program called "Electron", and only the path says which is which.
+    """
     try:
         done = proc.run(["ps", "-axo", "pid=,comm="], timeout=_TIMEOUT_S)
     except (subprocess.TimeoutExpired, OSError):
         return set()
     if done.returncode != 0:
         return set()
-    return {os.path.basename(parts[1])
+    return {parts[1].strip()
             for parts in (line.strip().split(None, 1)
                           for line in done.stdout.splitlines())
-            if len(parts) == 2 and parts[1]}
+            if len(parts) == 2 and parts[1].strip()}
+
+
+def _runs_under(matcher: str, running: set[str]) -> bool:
+    """True when a running program is this matcher: the same path, or inside
+    the folder a matcher ending in "/" names."""
+    if not matcher:
+        return False
+    if matcher.endswith("/"):
+        return any(path.startswith(matcher) for path in running)
+    return matcher in running
 
 
 def _bundles(root: Path) -> list[Path]:
@@ -161,6 +194,15 @@ def _macos_icon(bundle: Path, data: dict) -> str:
     return str(path) if path.is_file() else ""
 
 
+def _macos_note(identifier: str) -> str:
+    """Why a bundle's own folder cannot recognise it, or "" when it can."""
+    if identifier == _SAFARI_ID:
+        return NOTE_SHARED_PROCESS
+    if identifier.startswith(_CHROME_WEB_APP_ID):
+        return NOTE_CHROME_WEB_APP
+    return ""
+
+
 def _macos_app(bundle: Path, running: set[str]) -> App | None:
     """One bundle, or None when it is broken or is one of our own programs."""
     plist = bundle / "Contents" / "Info.plist"
@@ -176,11 +218,14 @@ def _macos_app(bundle: Path, running: set[str]) -> App | None:
     if exe.casefold() in _OWN_EXES:
         return None
     path = bundle.resolve()  # the matcher must name the real folder, symlinks included
-    note = tr(NOTE_SHARED_PROCESS) if str(
-        data.get("CFBundleIdentifier") or "") == _SAFARI_ID else ""
-    return App(key=str(path), name=name, matchers=(f"{path}/",),
-               icon=_macos_icon(bundle, data), running=exe in running,
-               note=note)
+    matcher = f"{path}/"
+    note = _macos_note(str(data.get("CFBundleIdentifier") or ""))
+    # No matcher for an app whose traffic comes from somewhere else: one that
+    # never matches would read as "this app is protected".
+    return App(key=str(path), name=name,
+               matchers=() if note else (matcher,),
+               icon=_macos_icon(bundle, data),
+               running=_runs_under(matcher, running), note=note)
 
 
 def _macos_apps(roots: list[Path], running: set[str]) -> list[App]:
@@ -216,7 +261,8 @@ foreach ($root in $roots) {
 $start = @($links | ForEach-Object {
   $link = $shell.CreateShortcut($_.FullName)
   if (-not $link.TargetPath) { continue }
-  @{ Name = $_.BaseName; Target = $link.TargetPath; Icon = $link.IconLocation }
+  @{ Name = $_.BaseName; Target = $link.TargetPath
+     Arguments = $link.Arguments; Icon = $link.IconLocation }
 })
 $running = @(Get-Process | Where-Object { $_.Path } |
   ForEach-Object { @{ Name = $_.ProcessName; Path = $_.Path } })
@@ -251,36 +297,101 @@ def _windows_skipped(path: str, name: str) -> bool:
     return "uninstall" in name.casefold() or "uninstall" in parts[-1:]
 
 
+def _process_start(target: str, arguments: str) -> str:
+    """The folder a launcher-style shortcut really runs the app from.
+
+    Discord, Slack and others point at "...\\Discord\\Update.exe" with
+    "--processStart Discord.exe": the program the user means lives in
+    "...\\Discord\\app-1.2.3\\", so the launcher's own folder is what names
+    the app -- and every program under it is that same app.
+    """
+    if not arguments or "--processstart" not in arguments.casefold():
+        return ""
+    folder = _windows_path(target).rsplit("/", 1)[0]
+    return f"{folder}/" if folder else ""
+
+
 def _windows_apps_from(data: dict) -> list[App]:
     """The recorded JSON of one PowerShell call -> one App per program.
 
     A Start Menu shortcut wins over the running-process entry for the same
-    program: it carries the name and the icon the user knows it by.
+    program: it carries the name and the icon the user knows it by. A
+    launcher-style shortcut is read as the folder it runs the app from. The
+    path is then put in the disk's own case, because Xray compares it
+    case-sensitively.
     """
-    apps: dict[str, App] = {}
-    running_paths = {_windows_path(str(item.get("Path") or "")).casefold()
+    running_paths = {_windows_path(str(item.get("Path") or ""))
                      for item in _as_list(data.get("running"))
                      if isinstance(item, dict) and item.get("Path")}
-    for source in ("start", "running"):
-        for item in _as_list(data.get(source)):
-            if not isinstance(item, dict):
-                continue
-            path = str(item.get("Target") or item.get("Path") or "").strip()
-            if not path:
-                continue
-            key = _windows_path(path).casefold()
-            if key in apps:
-                continue  # a second shortcut or window of a program listed
-            name = str(item.get("Name") or "").strip()
-            if _windows_skipped(_windows_path(path), name):
-                continue
-            apps[key] = App(
-                key=_windows_path(path), name=name or Path(key).stem,
-                matchers=(_windows_path(path),),
-                icon=_windows_icon(str(item.get("Icon") or ""))
-                if source == "start" else "",
-                running=key in running_paths or source == "running")
+    # A running program's own path is the one Xray sees, so it is looked up by
+    # the case-folded path and wins over the shortcut's spelling.
+    running_by_path = {path.casefold(): path for path in running_paths}
+    shortcuts: list[tuple[str, str, str, str, str]] = []  # path, name, icon, key, folder
+    for item in _as_list(data.get("start")):
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("Target") or "").strip()
+        if not path:
+            continue
+        name = str(item.get("Name") or "").strip()
+        folder = _process_start(path, str(item.get("Arguments") or ""))
+        if folder:
+            path = folder
+            name = name or Path(folder.rstrip("/")).name
+        shortcuts.append((path, name, str(item.get("Icon") or ""),
+                          _windows_path(path).casefold(), folder))
+    apps: dict[str, App] = {}
+    covered: set[str] = set()  # every path already spoken for, by path or by folder
+    for path, name, icon, key, folder in shortcuts:
+        if not key or key in apps or key in covered:
+            continue  # a second shortcut of a program already listed
+        if _windows_skipped(path, name):
+            continue
+        # A running program of the same path, or inside a launcher's folder,
+        # is that app and not a second one.
+        inside = running_by_path.get(key, "")
+        if not inside and folder:
+            inside = next((other for other in running_paths
+                           if other.casefold().startswith(folder.casefold())), "")
+        matcher = inside or path
+        apps[key] = App(
+            key=_disk_case(matcher) or matcher,
+            name=name or Path(key.rstrip("/")).stem,
+            matchers=(_windows_path(matcher),), icon=_windows_icon(icon),
+            running=bool(inside))
+        covered.add(matcher.casefold())
+    for item in _as_list(data.get("running")):
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("Path") or "").strip()
+        if not path:
+            continue
+        folded = _windows_path(path).casefold()
+        if folded in apps or folded in covered:
+            continue  # already listed through its shortcut
+        name = str(item.get("Name") or "").strip()
+        if _windows_skipped(path, name):
+            continue
+        apps[folded] = App(key=_disk_case(path) or path,
+                           name=name or Path(folded).stem,
+                           matchers=(_windows_path(path),), icon="", running=True)
     return _sort(list(apps.values()))
+
+
+def _disk_case(matcher: str) -> str:
+    """The matcher spelled as the disk spells it.
+
+    A shortcut may say c:\\program files\\... while Xray sees
+    C:\\Program Files\\..., and a matcher is compared case-sensitively, so
+    the resolved real path -- which carries the disk's own case -- wins.
+    Resolved only on Windows, where the case is the problem.
+    """
+    if not IS_WIN:
+        return ""
+    try:
+        return str(Path(matcher).resolve())
+    except OSError:
+        return ""
 
 
 def parse_windows(text: str) -> list[App]:
@@ -338,16 +449,41 @@ def parse_desktop(text: str) -> dict[str, str]:
     return out
 
 
-def _exec_program(exec_line: str) -> str:
-    """The program an Exec line starts: no field codes, no arguments, and a
-    quoted path with spaces kept whole."""
+def _exec_words(exec_line: str) -> list[str]:
+    """The words of an Exec line: quoted paths kept whole, field codes and
+    arguments left out."""
+    words: list[str] = []
     text = (exec_line or "").strip()
-    if text.startswith('"'):
-        rest = text[1:]
-        end = rest.find('"')
-        return rest[:end] if end >= 0 else rest
-    parts = text.split(None, 1)
-    return parts[0] if parts else ""
+    while text:
+        if text[0] == '"':
+            end = text.find('"', 1)
+            if end < 0:
+                words.append(text[1:])
+                break
+            words.append(text[1:end])
+            text = text[end + 1:].strip()
+            continue
+        word, _, text = text.partition(" ")
+        if not word.startswith("%"):
+            words.append(word)
+        text = text.strip()
+    return words
+
+
+def _exec_program(exec_line: str) -> str:
+    """The first word of an Exec line that is the program itself.
+
+    `env BAMF_DESKTOP_FILE_HINT=... /snap/bin/firefox %u` starts
+    /snap/bin/firefox, and `flatpak run org.example.App` starts flatpak's
+    wrapper -- both are read here.
+    """
+    for word in _exec_words(exec_line):
+        if word.casefold() == "env":
+            continue  # only the environment of the program after it
+        if "=" in word and not word.startswith("/"):
+            continue  # an environment variable set for that program
+        return word
+    return ""
 
 
 def _store_kind(program: str) -> str:
@@ -356,11 +492,10 @@ def _store_kind(program: str) -> str:
     Their .desktop files name the wrapper, and the wrapper is not the program
     that opens the connection.
     """
-    if program.casefold() == "flatpak":
+    name = Path(program).name.casefold()
+    if name == "flatpak" or program.startswith("/var/lib/flatpak/"):
         return "Flatpak"
-    if program.startswith("/var/lib/flatpak/"):
-        return "Flatpak"
-    if program.startswith("/snap/"):
+    if name == "snap" or program.startswith("/snap/"):
         return "Snap"
     return ""
 
@@ -378,6 +513,39 @@ def _resolve_exec(program: str) -> Path | None:
         return path.resolve() if path.exists() else None
     found = shutil.which(program)
     return Path(found).resolve() if found else None
+
+
+def _starts_with_shebang(path: Path) -> bool:
+    """True when the file opens with "#!", so it is a script, not a program."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(2) == b"#!"
+    except OSError:
+        return False
+
+
+def _own_folder(path: Path) -> str:
+    """The app's own folder, or "" when the program sits in a folder every
+    program shares (/usr/bin, /bin, ...) and its path says nothing about it.
+
+    A program's own folder names the app whatever the file is -- a script, a
+    helper or the program itself -- because Xray matches a folder ending in
+    "/" against every process under it.
+    """
+    folder = str(path.parent)
+    return "" if folder in _SHARED_DIRS else f"{folder}/"
+
+
+def _linux_matchers(path: Path) -> tuple[tuple[str, ...], str]:
+    """(matchers, note) for one resolved program path."""
+    folder = _own_folder(path)
+    if folder:
+        return (folder,), ""
+    if _starts_with_shebang(path):
+        # google-chrome-stable and many others are shell scripts that start
+        # another program, so this path never matches.
+        return (), NOTE_SCRIPT
+    return (str(path),), ""
 
 
 def _linux_icon(data: dict) -> str:
@@ -415,15 +583,17 @@ def _linux_app(entry: Path, running: set[str]) -> App | None:
         # A note instead of a guess: no path here surely names the program.
         return App(key=str(entry), name=_linux_name(data, entry), matchers=(),
                    icon=_linux_icon(data), running=False,
-                   note=tr(NOTE_WRAPPED, kind=kind))
+                   note=NOTE_FLATPAK if kind == "Flatpak" else NOTE_SNAP)
     path = _resolve_exec(program)
     if path is None:
         return None  # a broken entry is skipped, never the whole list
     if path.name.casefold() in _OWN_EXES:
         return None
-    return App(key=str(path), name=_linux_name(data, entry),
-               matchers=(str(path),), icon=_linux_icon(data),
-               running=str(path) in running)
+    matchers, note = _linux_matchers(path)
+    return App(key=str(path), name=_linux_name(data, entry), matchers=matchers,
+               icon=_linux_icon(data),
+               running=any(_runs_under(m, running) for m in matchers),
+               note=note)
 
 
 def _linux_apps(dirs: list[Path], running: set[str]) -> list[App]:
@@ -473,7 +643,7 @@ def list_apps() -> list[App]:
         if IS_WIN:
             return parse_windows(_read_windows_json())
         if IS_MAC:
-            return _macos_apps(_macos_roots(), _running_basenames())
+            return _macos_apps(_macos_roots(), _running_paths())
         return _linux_apps(_linux_dirs(), _running_exe_paths())
     except Exception:  # the list is a convenience; a surprise must not empty it
         return []

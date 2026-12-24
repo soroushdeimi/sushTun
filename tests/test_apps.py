@@ -96,12 +96,13 @@ def test_macos_finds_apps_with_name_icon_and_folder_matcher(tmp_path):
     root = tmp_path / "Applications"
     _bundle(root, "Chrome", display="Google Chrome", exe="Google Chrome",
             icon="app")
-    found = apps._macos_apps([root], running={"Google Chrome"})
+    bundle = root / "Chrome.app"
+    found = apps._macos_apps([root], running={f"{bundle.resolve()}/Contents/MacOS/Google Chrome"})
     assert len(found) == 1
     app = found[0]
     assert app.name == "Google Chrome"
-    assert app.matchers == (f"{root / 'Chrome.app'}/",)
-    assert app.icon == str(root / "Chrome.app" / "Contents" / "Resources" / "app.icns")
+    assert app.matchers == (f"{bundle.resolve()}/",)
+    assert app.icon == str(bundle / "Contents" / "Resources" / "app.icns")
     assert app.running is True
     assert app.note == ""
 
@@ -141,27 +142,33 @@ def test_macos_skips_a_broken_bundle_and_its_own_programs(tmp_path):
     assert [a.name for a in found] == ["Good"]
 
 
-def test_macos_safari_says_why_its_folder_cannot_recognise_it(tmp_path):
+def test_macos_an_unrecognisable_bundle_gets_a_note_and_no_matcher(tmp_path):
     root = tmp_path / "Applications"
     _bundle(root, "Safari", display="Safari", exe="Safari",
             identifier=apps._SAFARI_ID)
-    app = apps._macos_apps([root], running=set())[0]
-    assert app.note == apps.tr(apps.NOTE_SHARED_PROCESS)
-    assert app.matchers  # the folder is still named; only the note says why
+    _bundle(root, "Site", display="My Site", exe="My Site",
+            identifier=apps._CHROME_WEB_APP_ID + "abc123")
+    found = {a.name: a for a in apps._macos_apps([root], running=set())}
+    assert found["Safari"].matchers == ()
+    assert found["Safari"].note == apps.NOTE_SHARED_PROCESS
+    assert found["My Site"].matchers == ()
+    assert found["My Site"].note == apps.NOTE_CHROME_WEB_APP
 
 
-def test_macos_running_apps_are_matched_by_their_program_name(monkeypatch, tmp_path):
-    # ps prints "pid <path to the program>"; only the last part is the name
-    # an app's CFBundleExecutable holds.
+def test_macos_running_is_the_whole_path_not_the_program_name(monkeypatch, tmp_path):
+    # Two bundles can ship a program of the same name; only the path says
+    # which one is running.
     root = tmp_path / "Applications"
-    _bundle(root, "Chrome", display="Google Chrome", exe="Google Chrome")
+    _bundle(root, "One", display="One", exe="Electron")
+    _bundle(root, "Two", display="Two", exe="Electron")
     monkeypatch.setattr(apps.proc, "run", lambda args, **_kw: types.SimpleNamespace(
         returncode=0,
-        stdout="  123 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
-               "  456 /sbin/launchd\n",
+        stdout="  123 " + str((root / "Two.app").resolve())
+               + "/Contents/MacOS/Electron\n  456 /sbin/launchd\n",
         stderr=""))
-    found = apps._macos_apps([root], running=apps._running_basenames())
-    assert [a.running for a in found] == [True]
+    found = {a.name: a for a in apps._macos_apps([root], running=apps._running_paths())}
+    assert found["One"].running is False
+    assert found["Two"].running is True
 
 
 def test_macos_a_failing_ps_leaves_running_false(monkeypatch):
@@ -169,13 +176,13 @@ def test_macos_a_failing_ps_leaves_running_false(monkeypatch):
         return types.SimpleNamespace(returncode=1, stdout="", stderr="boom")
 
     monkeypatch.setattr(apps.proc, "run", fail)
-    assert apps._running_basenames() == set()
+    assert apps._running_paths() == set()
 
     def timeout(args, **_kw):
         raise subprocess.TimeoutExpired(args, 10)
 
     monkeypatch.setattr(apps.proc, "run", timeout)
-    assert apps._running_basenames() == set()
+    assert apps._running_paths() == set()
 
 
 def test_macos_a_missing_folder_is_skipped_not_fatal(tmp_path):
@@ -210,14 +217,16 @@ _WIN_BLOB = json.dumps({
 
 def test_windows_reads_shortcuts_and_running_processes():
     found = apps.parse_windows(_WIN_BLOB)
-    assert [a.name for a in found] == ["Code", "Google Chrome", "Edge"]
-    chrome = found[1]
+    by_name = {a.name: a for a in found}
+    assert set(by_name) == {"Code", "Google Chrome", "Edge"}
+    chrome = by_name["Google Chrome"]
+    # Forward slashes, the form the docs ask for.
     assert chrome.matchers == (
-        "C:/Program Files/Google/Chrome/Application/chrome.exe",)  # forward slashes
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",)
     assert chrome.icon == r"C:\Program Files\Google\Chrome\Application\chrome.exe"
     assert chrome.running is True
-    assert found[0].running is True  # a running program with no shortcut
-    assert found[2].running is False
+    assert by_name["Code"].running is True  # a running program with no shortcut
+    assert by_name["Edge"].running is False
 
 
 def test_windows_skips_uninstallers_and_the_windows_folder():
@@ -227,6 +236,74 @@ def test_windows_skips_uninstallers_and_the_windows_folder():
     assert "Notepad" not in names  # C:\Windows\System32
     # One entry for a program two shortcuts point at.
     assert sum(1 for a in found if a.name == "Google Chrome") == 1
+
+
+def test_windows_takes_the_path_of_the_running_process(monkeypatch):
+    # A shortcut may say c:\tools\tool.exe while Xray sees
+    # C:\Tools\Tool.exe: the running process's path is the one on the disk.
+    blob = json.dumps({
+        "start": [{"Name": "Tool", "Target": r"c:\tools\tool.exe", "Icon": ""}],
+        "running": [{"Name": "Tool", "Path": r"C:\Tools\Tool.exe"}],
+    })
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    found = apps.parse_windows(blob)
+    assert found[0].matchers == ("C:/Tools/Tool.exe",)  # the disk's own spelling
+    assert found[0].running is True
+
+
+def test_windows_the_disk_case_comes_from_the_resolved_path(monkeypatch, tmp_path):
+    # Path.resolve() gives the disk's own case on Windows, which is what a
+    # case-sensitive matcher needs; the shortcut's own text has none.
+    real = tmp_path / "Tools" / "Tool.exe"
+    real.parent.mkdir()
+    real.write_bytes(b"MZ")
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    assert apps._disk_case(str(real)) == str(real)
+    monkeypatch.setattr(apps, "IS_WIN", False)
+    assert apps._disk_case(str(real)) == ""  # only resolved on Windows
+
+
+def test_windows_reads_a_launcher_shortcut_as_the_folder_it_runs(monkeypatch):
+    # Discord and Slack point at Update.exe --processStart Discord.exe; the
+    # app lives in a versioned folder under it, and a running program there
+    # is the same app, not a second entry.
+    blob = json.dumps({
+        "start": [{"Name": "Discord",
+                   "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
+                   "Arguments": "--processStart Discord.exe", "Icon": ""}],
+    })
+    monkeypatch.setattr(apps, "IS_WIN", False)  # the fake paths resolve nowhere
+    found = apps.parse_windows(blob)
+    assert len(found) == 1
+    app = found[0]
+    assert app.name == "Discord"
+    assert app.matchers == ("C:/Users/ada/AppData/Local/Discord/",)
+    assert app.running is False
+
+
+def test_windows_a_running_program_under_the_folder_is_that_app(monkeypatch):
+    blob = json.dumps({
+        "start": [{"Name": "Discord",
+                   "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
+                   "Arguments": "--processStart Discord.exe", "Icon": ""}],
+        "running": [{"Name": "Discord",
+                     "Path": r"C:\Users\ada\AppData\Local\Discord\app-1.2.3\Discord.exe"}],
+    })
+    monkeypatch.setattr(apps, "IS_WIN", False)
+    found = apps.parse_windows(blob)
+    assert len(found) == 1  # the running program is not a second entry
+    assert found[0].running is True
+    assert found[0].matchers == (
+        "C:/Users/ada/AppData/Local/Discord/app-1.2.3/Discord.exe",)
+
+
+def test_windows_a_shortcut_with_other_arguments_is_left_alone():
+    # --processStart names the program a launcher runs; another flag does not.
+    assert apps._process_start(r"C:\Tools\tool.exe", "--verbose") == ""
+    blob = json.dumps({"start": [
+        {"Name": "Plain", "Target": r"C:\Tools\tool.exe",
+         "Arguments": "--verbose", "Icon": ""}]})
+    assert apps.parse_windows(blob)[0].matchers == ("C:/Tools/tool.exe",)
 
 
 def test_windows_accepts_a_one_item_object_instead_of_a_list():
@@ -276,21 +353,25 @@ def test_exec_program_drops_arguments_and_keeps_a_quoted_path():
     assert apps._exec_program("") == ""
 
 
-def test_linux_entries_become_apps_with_a_real_path(tmp_path, monkeypatch):
+def test_linux_entries_become_apps_with_their_own_folder(tmp_path, monkeypatch):
+    # A program outside the shared folders is named by its own folder, so a
+    # helper it starts is recognised too.
     xdg = tmp_path / "applications"
     xdg.mkdir()
-    program = tmp_path / "tool"
-    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    folder = tmp_path / "myapp"
+    folder.mkdir()
+    program = folder / "tool"
+    program.write_bytes(b"\x7fELF")
     program.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     (xdg / "tool.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=Real Tool\nExec=tool --x\n"
         f"Icon={program}\n", encoding="utf-8")
-    found = apps._linux_apps([xdg], running={str(program.resolve())})
+    found = apps._linux_apps([xdg], running={str(program)})
     assert len(found) == 1
     app = found[0]
     assert app.name == "Real Tool"
-    assert app.matchers == (str(program.resolve()),)
+    assert app.matchers == (f"{folder.resolve()}/",)
     assert app.icon == str(program)
     assert app.running is True
     assert app.note == ""
@@ -316,36 +397,94 @@ def test_linux_skips_hidden_and_broken_entries(tmp_path, monkeypatch):
     assert apps._linux_apps([xdg], running=set()) == []
 
 
-def test_linux_a_wrapped_app_gets_a_note_instead_of_a_guess(tmp_path):
-    xdg = tmp_path / "applications"
-    xdg.mkdir()
-    (xdg / "flatpak.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Flatpak App\n"
-        "Exec=flatpak run org.example.App\n", encoding="utf-8")
-    (xdg / "snap.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Snap App\n"
-        "Exec=/snap/bin/hello\n", encoding="utf-8")
-    found = apps._linux_apps([xdg], running=set())
-    by_name = {a.name: a for a in found}
-    assert by_name["Flatpak App"].matchers == ()
-    assert "Flatpak" in by_name["Flatpak App"].note
-    assert by_name["Snap App"].matchers == ()
-    assert "Snap" in by_name["Snap App"].note
-
-
 def test_linux_two_entries_of_one_program_are_listed_once(tmp_path, monkeypatch):
     xdg = tmp_path / "applications"
     xdg.mkdir()
-    program = tmp_path / "tool"
-    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    folder = tmp_path / "myapp"
+    folder.mkdir()
+    program = folder / "tool"
+    program.write_bytes(b"\x7fELF")
     program.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     (xdg / "a.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=A\nExec=tool\n", encoding="utf-8")
     (xdg / "b.desktop").write_text(
         f"[Desktop Entry]\nType=Application\nName=B\nExec={program}\n",
         encoding="utf-8")
     assert [a.name for a in apps._linux_apps([xdg], running=set())] == ["A"]
+
+
+def test_linux_a_shared_program_is_named_by_its_path(tmp_path, monkeypatch):
+    # /usr/bin/tool is a real program in a folder every program shares: its
+    # own path is the only thing that names it.
+    xdg = tmp_path / "applications"
+    xdg.mkdir()
+    shared = tmp_path / "usr" / "bin"
+    shared.mkdir(parents=True)
+    tool = shared / "tool"
+    tool.write_bytes(b"\x7fELF")
+    tool.chmod(0o755)
+    monkeypatch.setattr(apps, "_SHARED_DIRS", {str(tool.parent)})
+    (xdg / "tool.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Shared\nExec={tool}\n",
+        encoding="utf-8")
+    found = apps._linux_apps([xdg], running=set())
+    assert [a.matchers for a in found] == [(str(tool.resolve()),)]
+    assert found[0].note == ""
+
+
+def test_linux_a_script_in_a_shared_folder_gets_a_note(tmp_path, monkeypatch):
+    # google-chrome-stable and many others are shell scripts that start
+    # another program, so their own path never matches.
+    xdg = tmp_path / "applications"
+    xdg.mkdir()
+    shared = tmp_path / "usr" / "bin"
+    shared.mkdir(parents=True)
+    script = shared / "google-chrome-stable"
+    script.write_text("#!/bin/sh\nexec /opt/google/chrome/chrome \"$@\"\n",
+                      encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setattr(apps, "_SHARED_DIRS", {str(script.parent)})
+    (xdg / "chrome.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName=Chrome\n"
+        f"Exec={script} %U\n", encoding="utf-8")
+    found = apps._linux_apps([xdg], running=set())
+    assert len(found) == 1
+    assert found[0].matchers == ()
+    assert found[0].note == apps.NOTE_SCRIPT
+
+
+def test_linux_env_and_field_codes_are_stepped_over(tmp_path):
+    # "env BAMF_DESKTOP_FILE_HINT=... /snap/bin/firefox %u" starts firefox,
+    # not env; and flatpak run <id> is a wrapper either way.
+    assert apps._exec_program("env BAMF_DESKTOP_FILE_HINT=/x /snap/bin/firefox %u") \
+        == "/snap/bin/firefox"
+    assert apps._exec_program("firefox %u") == "firefox"
+    assert apps._exec_program('"/opt/My Apps/tool" --flag') == "/opt/My Apps/tool"
+    assert apps._exec_program("flatpak run org.example.App") == "flatpak"
+    assert apps._exec_program("") == ""
+    assert apps._store_kind("/usr/bin/flatpak") == "Flatpak"
+    assert apps._store_kind("flatpak") == "Flatpak"
+    assert apps._store_kind("/var/lib/flatpak/exports/bin/x") == "Flatpak"
+    assert apps._store_kind("/snap/bin/firefox") == "Snap"
+    assert apps._store_kind("snap") == "Snap"
+    assert apps._store_kind("/usr/bin/firefox") == ""
+
+
+def test_linux_a_wrapper_gets_its_own_note(tmp_path):
+    xdg = tmp_path / "applications"
+    xdg.mkdir()
+    (xdg / "flatpak.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Flatpak App\n"
+        "Exec=/usr/bin/flatpak run org.example.App\n", encoding="utf-8")
+    (xdg / "env.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=Env Snap\n"
+        "Exec=env BAMF_DESKTOP_FILE_HINT=/x /snap/bin/firefox %u\n",
+        encoding="utf-8")
+    by_name = {a.name: a for a in apps._linux_apps([xdg], running=set())}
+    assert by_name["Flatpak App"].note == apps.NOTE_FLATPAK
+    assert by_name["Env Snap"].note == apps.NOTE_SNAP
+    assert by_name["Flatpak App"].matchers == ()
 
 
 def test_linux_a_missing_folder_is_skipped_not_fatal(tmp_path):
