@@ -402,7 +402,7 @@ def test_saving_keeps_an_items_groups_and_its_target(win):
 
 
 def test_removing_one_site_of_a_server_with_groups_keeps_one_item(win):
-    """FIX 2.1: a server with two sites and a group. Removing one site from
+    """A server with two sites and a group. Removing one site from
     its dialog leaves ONE item for that server with exactly the other site
     and the group -- not the old item plus a new one, which would give the
     map two lines with the same key."""
@@ -423,7 +423,7 @@ def test_removing_one_site_of_a_server_with_groups_keeps_one_item(win):
 
 
 def test_an_empty_list_on_a_server_with_groups_keeps_the_item(win):
-    """FIX 2.1: the same server, emptied. The item stays with its groups;
+    """The same server, emptied. The item stays with its groups;
     it would go only when it had none."""
     win.settings["site_routes"] = [
         {"profile_uid": "de1", "domains": ["domain:a.example"],
@@ -439,7 +439,7 @@ def test_an_empty_list_on_a_server_with_groups_keeps_the_item(win):
 
 
 def test_an_empty_list_on_a_server_with_no_groups_removes_the_item(win):
-    """FIX 2.1, the other half: no groups, so the emptied item goes."""
+    """No groups, so the emptied item goes."""
     win.settings["site_routes"] = [
         {"profile_uid": "de1", "domains": ["domain:a.example"],
          "enabled": True}]
@@ -468,7 +468,7 @@ def test_a_server_with_only_groups_is_not_a_deleted_server(win):
 
 
 def test_the_dialog_data_names_no_groups_hosts_as_typed_sites(win):
-    """FIX 2.3: the "owners" map is for the dialog's clash check -- hand-
+    """The "owners" map is for the dialog's clash check -- hand-
     typed sites only. A group's hosts are not typed sites, and a direct or
     block route has no profile to name, so neither may break it."""
     win.settings["site_routes"] = [

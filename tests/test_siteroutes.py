@@ -390,7 +390,7 @@ def _rules(out):
 
 
 def test_moving_the_last_site_away_keeps_the_item_s_groups():
-    """FIX 1: an item with one hand-typed site and one group. Moving the
+    """An item with one hand-typed site and one group. Moving the
     site away leaves the group where it was: only an item with neither
     domains nor groups is dropped."""
     items = [{"profile_uid": "de1", "domains": ["a.example"],
@@ -421,7 +421,7 @@ def test_release_of_the_last_site_keeps_the_item_s_groups():
 
 
 def test_a_direct_target_renders_direct_and_a_block_target_renders_block():
-    """FIX 2: both need no server, and neither may turn into "block"."""
+    """Both need no server, and neither may turn into "block"."""
     out, _prepared, logged = _render(items=[
         {"domains": ["a.example"], "target": "direct", "enabled": True},
         {"presets": ["ai"], "target": "block", "enabled": True},
@@ -438,7 +438,7 @@ def test_a_direct_target_renders_direct_and_a_block_target_renders_block():
 
 
 def test_typed_sites_render_before_every_group_and_github_last():
-    """FIX 3: over all items together -- every hand-typed rule first, then
+    """Over all items together -- every hand-typed rule first, then
     every group rule, the github group after all the others. One route must
     never mix typed sites and groups in one rule."""
     out, _prepared, logged = _render(items=[
@@ -471,7 +471,7 @@ def test_typed_sites_render_before_every_group_and_github_last():
 
 
 def test_one_item_with_both_sites_and_groups_renders_two_rules():
-    """FIX 3, the case the order above cannot show: one item with a
+    """One item with a
     hand-typed site AND a group. Two rules, the typed one first."""
     routes, _w = _prepare([
         {"profile_uid": "de1", "domains": ["typed.example"],
@@ -485,7 +485,7 @@ def test_one_item_with_both_sites_and_groups_renders_two_rules():
 
 
 def test_github_goes_last_even_when_its_item_comes_first():
-    """FIX 3 across items: item 1 holds github and item 2 holds ai. On the
+    """Item 1 holds github and item 2 holds ai. On the
     rendered rules the github rule still comes after the ai one, because the
     AI group holds some GitHub Copilot hosts."""
     out, _prepared, logged = _render(items=[
@@ -507,7 +507,7 @@ def test_github_goes_last_even_when_its_item_comes_first():
 
 
 def test_a_group_in_two_items_warns_once_and_keeps_it_whole_the_first_time():
-    """FIX 4: the first enabled item keeps the group's domains and ips; the
+    """The first enabled item keeps the group's domains and ips; the
     second loses it with one warning naming the group."""
     _out, _prepared, warnings = _render(items=[
         {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
@@ -537,7 +537,7 @@ def test_the_second_item_of_a_duplicated_group_keeps_its_own_sites():
 
 
 def test_hosts_two_groups_share_stay_in_both_without_a_warning():
-    """FIX 5: the AI and the GitHub groups share a few Copilot hosts. That
+    """The AI and the GitHub groups share a few Copilot hosts. That
     is normal: no warning, and nothing is removed from either group."""
     _out, _prepared, warnings = _render(items=[
         {"profile_uid": "de1", "presets": ["ai", "github"], "enabled": True},
@@ -552,7 +552,7 @@ def test_hosts_two_groups_share_stay_in_both_without_a_warning():
 
 
 def test_the_direct_and_block_warnings_name_the_lines_not_an_empty_server():
-    """FIX 6: no "already goes through ." with an empty name."""
+    """No "already goes through ." with an empty name."""
     _out, warnings = _prepare([
         {"domains": ["a.example"], "target": "direct", "enabled": True},
         {"domains": ["a.example"], "target": "block", "enabled": True},

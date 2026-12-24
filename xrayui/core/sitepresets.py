@@ -11,8 +11,7 @@ from dataclasses import dataclass
 
 from . import sitepresets_data
 
-# The order the groups are offered in, AI first: it is the group the task
-# names first, and the UI's job later.
+# The order the groups are offered in.
 _ORDER = ("ai", "youtube", "instagram", "telegram", "github")
 
 

@@ -1,11 +1,4 @@
-"""The built site-group data: counts, forms, and the coverage the task names.
-
-The numbers come from scripts/build_site_presets.py run over
-.worker/dlc/data (github.com/v2fly/domain-list-community, MIT, the commit in
-.worker/dlc/SHA) and .worker/ai-extra.txt -- the same rules and the same
-counts as the manager's prototype .worker/flat.py, checked against it here
-rather than hard-coded twice.
-"""
+"""The built site-group data: its counts, its forms and the hosts it covers."""
 from __future__ import annotations
 
 import re
@@ -21,18 +14,18 @@ sys.path.insert(0, str(ROOT))
 from scripts import build_site_presets  # noqa: E402
 from xrayui.core import sitepresets_data  # noqa: E402
 
-# The counts the prototype reports for the same data folder and commit.
+# Counted at the commit named in the data file.
 EXPECTED = {"youtube": 178, "instagram": 72, "telegram": 21, "github": 60,
             "ai": 482}
 
 
-def test_every_group_has_the_prototypes_count():
+def test_every_group_has_its_count():
     for name, count in EXPECTED.items():
         assert len(sitepresets_data.DOMAINS[name]) == count, name
 
 
 def test_telegram_has_the_fourteen_cidr_txt_ranges():
-    # https://core.telegram.org/resources/cidr.txt, as the task names them.
+    # https://core.telegram.org/resources/cidr.txt
     assert sitepresets_data.IPS["telegram"] == build_site_presets.TELEGRAM_IPS
     assert len(sitepresets_data.IPS["telegram"]) == 14
 
@@ -50,23 +43,35 @@ def test_every_matcher_is_a_sorted_xray_matcher(name):
             assert re.match(r"^[a-z0-9][a-z0-9.-]*$", rest), matcher
 
 
-def test_the_counts_are_the_ones_the_script_reports():
-    """Rebuild into a temp file from the real data folder and read the
-    counts back: the shipped data file must equal what the script makes."""
-    out = ROOT / ".worker" / "tmp-sitepresets-check.py"
-    try:
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "build_site_presets.py"),
-             str(ROOT / ".worker" / "dlc" / "data"),
-             str(ROOT / ".worker" / "dlc" / "SHA"), "-o", str(out)],
-            capture_output=True, text=True, timeout=60)
-        assert result.returncode == 0, result.stderr
-        assert "178 matchers" in result.stdout and "482 matchers" in result.stdout
-        assert out.read_text(encoding="utf-8") == \
-            (ROOT / "xrayui" / "core" / "sitepresets_data.py").read_text(
-                encoding="utf-8")
-    finally:
-        out.unlink(missing_ok=True)
+def test_the_script_builds_the_groups_from_a_checkout(tmp_path):
+    """A small made-up checkout: includes are followed, comments and
+    attributes dropped, and a host its parent covers is not repeated."""
+    data = tmp_path / "data"
+    data.mkdir()
+    lists = {name: "some.example\n" for sources in build_site_presets.SOURCES.values()
+             for name in sources}
+    lists["youtube"] = ("include:extra\nvideo.example @ads # a comment\n"
+                        "cdn.video.example\nfull:one.example\n")
+    lists["extra"] = "full:www.video.example\nother.example\n"
+    for name, text in lists.items():
+        (data / name).write_text(text, encoding="utf-8")
+    (tmp_path / "SHA").write_text("abc123\n", encoding="utf-8")
+    (tmp_path / "LICENSE").write_text("MIT\n\nCopyright (c) Someone\n",
+                                      encoding="utf-8")
+    out = tmp_path / "out.py"
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "build_site_presets.py"),
+         str(data), str(tmp_path / "SHA"), "-o", str(out)],
+        capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    built: dict = {}
+    exec(out.read_text(encoding="utf-8"), built)
+    assert built["DOMAINS"]["youtube"] == (
+        "domain:other.example", "domain:video.example", "full:one.example")
+    assert "domain:suno.com" in built["DOMAINS"]["ai"]
+    assert built["IPS"]["telegram"] == build_site_presets.TELEGRAM_IPS
+    assert "abc123" in built["__doc__"]
+    assert "Copyright (c) Someone" in built["__doc__"]
 
 
 @pytest.mark.parametrize("host", ["chatgpt.com", "claude.ai",

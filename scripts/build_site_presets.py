@@ -45,8 +45,7 @@ NOT_AI = {"envato", "liveperson"}
 # them, so the later ones never re-render a name an earlier rule already owns.
 SHARED = {"browser-intake-datadoghq.com"}  # openai/anthropic telemetry, kept by ai
 
-# Our own AI sites, on top of the community lists (.worker/ai-extra.txt is
-# the same list, kept there for the prototype).
+# Our own AI sites, on top of the community lists.
 EXTRA = [
     "suno.com", "suno.ai", "runwayml.com", "character.ai", "replicate.com",
     "replicate.delivery", "stability.ai", "leonardo.ai", "lovable.dev",
