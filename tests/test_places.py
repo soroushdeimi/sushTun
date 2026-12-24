@@ -609,3 +609,27 @@ def test_a_real_mac_has_a_gateway_mac_and_a_fingerprint():
         assert places.fingerprint(net)
         # And the same network always gives the same fingerprint.
         assert places.fingerprint(places.current()) == places.fingerprint(net)
+
+
+# -- the settings shape -------------------------------------------------------
+def test_places_are_in_the_defaults_and_an_untouched_install_is_unchanged():
+    from xrayui.core import settings
+
+    assert settings.DEFAULTS["places"] == []
+    assert settings.DEFAULTS["places_enabled"] is False
+    # Both survive a load of a file that holds nothing else.
+    loaded = settings._merge_and_clean({"language": "fa"})
+    assert loaded["places"] == [] and loaded["places_enabled"] is False
+
+
+def test_a_saved_places_list_is_kept_whole_by_the_loader():
+    from xrayui.core import settings
+
+    saved = {"places": [{"id": "1", "name": "Home", "kind": "home",
+                         "networks": ["fp"], "profile_uid": "",
+                         "auto_connect": True, "killswitch": False,
+                         "firewall": False}],
+             "places_enabled": True}
+    loaded = settings._merge_and_clean(saved)
+    assert loaded["places"] == saved["places"]      # a list, replaced wholesale
+    assert loaded["places_enabled"] is True
