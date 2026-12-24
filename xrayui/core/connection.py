@@ -20,6 +20,7 @@ from . import (
     coreopts,
     firewall,
     hotspot,
+    hotspot_guard,
     network,
     render,
     routing,
@@ -27,9 +28,20 @@ from . import (
 )
 from . import exits as exits_mod
 from . import forwards as forwards_mod
+from . import (
+    localproxies as localproxies_mod,
+)
 from . import settings as app_settings
+from . import (
+    siteroutes as siteroutes_mod,
+)
 from . import tun2socks as t2s
 from . import xray as xray_mod
+from .lanes import assemble as assemble_mod
+from .lanes import machine as machine_mod
+from .lanes import ovpnrun
+from .lanes import runner as runner_mod
+from .lanes import store as store_mod
 from .profiles import Profile, ProfileStore
 from .state import MAX_DNS_ATTEMPTS, State
 
@@ -98,13 +110,40 @@ def _wait_port(host: str, port: int, timeout: float = 15.0,
     return False
 
 
-def _hotspot_credentials() -> tuple[str, str]:
-    """The Linux hotspot's name and password; the password is made once and
-    kept, so phones that joined before rejoin without asking."""
-    settings = app_settings.load()
-    gw = settings["gateway"]
+def _lane_server_ips(lane) -> list[str]:
+    """Every address a lane dials straight out the physical NIC: the endpoints
+    of a WireGuard lane (one per peer, as a mapping), the remotes of an
+    OpenVPN lane (a list, with no repeats)."""
+    endpoints = getattr(lane, "endpoints", None)
+    if endpoints is not None:
+        return [str(address) for address in endpoints.values()]
+    return list(getattr(lane, "server_ips", None) or [])
+
+
+def _extra_profiles(proxies, routes) -> list[Profile]:
+    """Every server a local proxy or a site route belongs to, once each. They
+    dial out the physical NIC exactly like the multi-exit servers, so the
+    firewall and the AI lock must be told about them too.
+
+    A route whose server was deleted has no profile at all: its sites go
+    nowhere, so there is nothing to allow.
+    """
+    out: list[Profile] = []
+    for group in (proxies, routes):
+        for item in group or []:
+            if item.profile is not None and item.profile not in out:
+                out.append(item.profile)
+    return out
+
+
+def _hotspot_credentials(gw: dict) -> tuple[str, str]:
+    """The Linux hotspot's name and password, from the settings that were
+    collected; the password is made once and kept, so phones that joined before
+    rejoin without asking."""
     if len(gw.get("password") or "") < 8:  # WPA2 needs 8-63 characters
         gw["password"] = secrets.token_urlsafe(9)  # 12 characters
+        settings = app_settings.load()
+        settings["gateway"] = {**settings.get("gateway", {}), **gw}
         app_settings.save(settings)
     return gw.get("ssid") or "sushTun", gw["password"]
 
@@ -138,6 +177,31 @@ def _bootstrap_dns(alias: str, state) -> list[str] | None:
     return found or None
 
 
+def _entry_of(profile: Profile | chains.ResolvedChain) -> Profile | None:
+    """The profile a connection is for: a chain's entry, or the profile."""
+    if isinstance(profile, Profile):
+        return profile
+    return getattr(profile, "entry", None)
+
+
+def _machine_server_ips(cfgs: dict, server_profile: Profile | None) -> list[str]:
+    """The addresses that stay on the physical uplink: the main server and
+    every exit server, resolved, so the plan keeps them out of a lane."""
+    ips: list[str] = []
+    for profile in (server_profile,):
+        if profile is not None and getattr(profile, "address", ""):
+            ips.append(_resolve(profile.address))
+    for item in (cfgs.get("exits") or {}).get("items") or []:
+        uid = item.get("profile_uid") if isinstance(item, dict) else None
+        profile = ProfileStore().get(uid) if uid else None
+        if profile is not None and profile.address:
+            try:
+                ips.append(_resolve(profile.address))
+            except OSError:
+                continue  # a name the plan cannot resolve is not a lane's problem
+    return ips
+
+
 _VIRTUAL_PREFIXES = ("utun", "tun", "tap", "ppp", "ipsec", "wg", "tailscale", "xray",
                      "docker", "veth", "br-", "bridge", "vbox", "vmnet", "awdl",
                      "llw", "lo", "gif", "stf", "anpi")
@@ -165,6 +229,40 @@ def _remove_routes(server_ip: str, guarded: bool) -> None:
         network.remove_routes(server_ip)
 
 
+# -- the hotspot's own network (Linux) ---------------------------------------
+# NetworkManager's "shared" mode picks the hotspot's subnet itself and hands it
+# out through dnsmasq, so neither is known here: both are read from the running
+# machine when the protection is installed, and the reads are best effort.
+_ROUTES_ON = ["ip", "-j", "-4", "route", "show", "dev"]
+
+
+def _subnets_on(dev: str) -> list[str]:
+    """The subnets the kernel routes over `dev`, best effort (no answer: [])."""
+    try:
+        routes = json.loads(hotspot.proc.run([*_ROUTES_ON, dev]).stdout or "[]")
+    except (ValueError, OSError, TypeError):
+        return []
+    if not isinstance(routes, list):
+        return []
+    return [str(r["dst"]) for r in routes if isinstance(r, dict) and r.get("dst")]
+
+
+def _ap_subnet(ap_iface: str) -> str:
+    """The hotspot's own subnet, so its own devices are not blocked by it."""
+    found = _subnets_on(ap_iface)
+    return found[0] if found else ""
+
+
+def _home_subnets() -> list[str]:
+    """The networks this computer is on: what a guest must be kept out of. The
+    uplink's own is first, so the host's services are covered too."""
+    try:
+        uplink = network.detect_interface()
+    except OSError:
+        return []
+    return _subnets_on(uplink.alias) if uplink else []
+
+
 class Connection:
     def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
         self._log = on_step or (lambda _m: None)
@@ -173,6 +271,9 @@ class Connection:
         self.tun2socks = t2s.Tun2socks()
         self._owned = False  # did this process establish the active connection?
         self._gateway_on = False
+        # The interface the hotspot runs on, while it runs: a change made in
+        # Settings is applied to it without restarting the hotspot.
+        self._ap_iface = ""
         self._dns_warned = False
         # Set once the network really moved to another physical adapter; the
         # window answers by reconnecting (see repair_route_if_needed).
@@ -192,6 +293,11 @@ class Connection:
         # Last address each host resolved to. While the guard is held nothing
         # can be looked up any more, so the answer is remembered.
         self._resolved: dict[str, str] = {}
+        # The runner of the OpenVPN lanes of the live connection, and the
+        # gateway its routes were pinned to: a replug() has to know where to
+        # put them back. None when there are no lanes.
+        self._lanes_runner: runner_mod.LaneRunner | None = None
+        self._lanes_gateway = ""
         atexit.register(self._atexit)
 
     def is_connected(self) -> bool:
@@ -231,6 +337,10 @@ class Connection:
         # connection survives the refusal; a guard already held stays held.
         if not serverless.is_only(entry) and _is_ipv6(entry.address):
             self._refuse_ipv6_server()
+        # The lanes end before anything is torn down: their routes are pinned to
+        # the gateway this reconnect replaces, and an openvpn must not outlive
+        # the tunnel it was started for.
+        self._stop_lanes()
         self._guard_held = True
         if self.state.is_connected():
             self._restore(guarded=True)
@@ -360,6 +470,9 @@ class Connection:
         # Lock the AI domains again before anything else is torn down; it
         # never raises.
         ai_lock.tunnel_down()
+        # The lanes go first of the teardown: an openvpn still running would
+        # outlive the tunnel it was started for.
+        self._stop_lanes()
         # Each step runs even when the one before raised: a hung bridge must
         # not leave xray running with the server route still pinned.
         for step in (self.tun2socks.stop, self.xray.stop,
@@ -411,24 +524,50 @@ class Connection:
             self._log(f"WARNING: {warning}")
         return exits
 
-    def _retry_without_extras(self, build, exits, forwards, server_ip: str) -> None:
-        """Start again without the multi-exit port and the port forwards when
-        one of their ports turned out to be taken.
+    def _local_proxies(self, cfgs: dict, forwards: list | None = None,
+                       ) -> list[localproxies_mod.LocalProxy]:
+        """Each bad or busy local proxy is dropped on its own, with a warning.
+
+        Every port the config already speaks for is passed -- sushTun's own, the
+        multi-exit port and the forwards that were really kept: Xray opening two
+        inbounds on one 127.0.0.1 port lets the system share connections
+        between them, so the same port would answer through two servers.
+        """
+        taken = localproxies_mod.taken_ports(
+            cfgs.get("core"), cfgs.get("exits"), [f.port for f in forwards or []])
+        proxies, warnings = localproxies_mod.prepare(
+            cfgs.get("local_proxies"), ProfileStore().get, taken)
+        for warning in warnings:
+            self._log(f"WARNING: {warning}")
+        return proxies
+
+    def _site_routes(self, cfgs: dict) -> list[siteroutes_mod.SiteRoute]:
+        routes, warnings = siteroutes_mod.prepare(cfgs.get("site_routes"),
+                                                  ProfileStore().get)
+        for warning in warnings:
+            self._log(f"WARNING: {warning}")
+        return routes
+
+    def _retry_without_extras(self, build, exits, forwards, server_ip: str,
+                              proxies=(), routes=()) -> None:
+        """Start again without the multi-exit port, the port forwards and the
+        local proxies when one of their ports turned out to be taken.
 
         Their ports are checked before connecting, but another program can take
         one in between, and Xray then refuses to start -- which would take the
-        whole tunnel down for an optional feature.
+        whole tunnel down for an optional feature. The site routes need no port
+        of their own, so they survive the retry.
         """
-        if not exits and not forwards:
+        if not exits and not forwards and not proxies:
             return
         deadline = time.time() + 1.5
         while time.time() < deadline:
             if not self.xray.is_running():
                 if "address already in use" not in _last_log_line().lower():
                     return  # a different startup failure: leave it to the caller
-                self._log("WARNING: a port of the multi-exit port or of a port forward is "
-                          "in use; starting without them.")
-                self._start_xray(build([], []), server_ip)
+                self._log("WARNING: a port of the multi-exit port, of a port forward "
+                          "or of a local proxy is in use; starting without them.")
+                self._start_xray(build([], [], (), routes), server_ip)
                 return
             time.sleep(0.1)
 
@@ -440,37 +579,71 @@ class Connection:
             self._log(f"WARNING: {warning}")
         return forwards
 
+    def _lanes(self, cfgs: dict, server_profile: Profile | None = None
+               ) -> assemble_mod.Assembled:
+        """The assembled lanes of both kinds to render, and one warning per
+        dropped one, from one planner call for every lane.
+
+        Same rule as the exits and the forwards: an optional feature must
+        never keep the main connection from starting, so nothing here raises.
+        """
+        try:
+            records = store_mod.LaneStore().list()
+            if not records:
+                return assemble_mod.Assembled()
+            machine = machine_mod.lanes_input()
+            assembled = assemble_mod.assemble(
+                records, machine,
+                _machine_server_ips(cfgs, server_profile))
+        except Exception as exc:  # an optional feature must never break connect
+            self._log(f"WARNING: the lanes could not be prepared: {exc}")
+            return assemble_mod.Assembled()
+        for warning in assembled.warnings:
+            self._log(f"WARNING: {warning}")
+        return assembled
+
     def _tun_alias(self) -> str:
         # The device the tunnel routes through: Xray's own TUN on Linux/Windows,
         # the fixed utun on macOS (native or tun2socks bridge both use it).
         return t2s.DEVICE if IS_MAC else network.TUN_NAME
 
-    def _firewall_server_ips(self, server_ip: str, exits, dns_cfg) -> list[str]:
+    def _firewall_server_ips(self, server_ip: str, exits, dns_cfg,
+                             others=(), lanes: list | None = None) -> list[str]:
         # Every IP Xray dials directly out the physical NIC (not through the
-        # tunnel): the proxy server, each multi-exit server, and the DNS
-        # resolvers (the dns-out outbound is bound to the uplink). The firewall
-        # must allow all of them or it would break the connection itself.
+        # tunnel): the proxy server, each multi-exit server, each server a
+        # local proxy or a site route belongs to, every server address of
+        # every lane of both kinds, and the DNS resolvers (the dns-out
+        # outbound is bound to the uplink). The firewall must allow all of them
+        # or it would break the connection itself.
         ips = [server_ip] if server_ip else []
-        for e in exits or []:
-            if not e.profile.address:
+        profiles = [e.profile for e in exits or []] + list(others)
+        for profile in profiles:
+            if not profile.address:
                 continue
             try:
-                ips.append(_resolve(e.profile.address))
+                ips.append(_resolve(profile.address))
             except OSError as exc:
                 # A name the firewall cannot resolve is dropped silently, so
                 # it is resolved here and reported when it fails.
-                self._log(f"WARNING: could not resolve {e.profile.address}: {exc}")
+                self._log(f"WARNING: could not resolve {profile.address}: {exc}")
+        for lane in lanes or []:
+            for address in _lane_server_ips(lane):
+                if address and address not in ips:
+                    ips.append(address)
         ips += firewall.resolver_ips(dns_cfg)
         return ips
 
-    def _ai_lock_up(self, tun: str, server_ip: str, exits, dns_cfg) -> None:
+    def _ai_lock_up(self, tun: str, server_ip: str, exits, dns_cfg,
+                    others=(), lanes: list | None = None) -> None:
         """Release the AI lock now that the tunnel routes are live. A no-op
         when the lock is off, and it never raises: an optional feature must
         not break the main connection."""
-        ai_lock.tunnel_up(tun, self._firewall_server_ips(server_ip, exits, dns_cfg))
+        ai_lock.tunnel_up(tun, self._firewall_server_ips(
+            server_ip, exits, dns_cfg, others, lanes))
 
     def _install_firewall(self, server_ip: str, exits, dns_cfg,
-                          iface_alias: str | None = None) -> None:
+                          iface_alias: str | None = None, others=(),
+                          lanes: list | None = None) -> None:
         """Turn the OS firewall on once the tunnel is up. Never fails the
         connect: a failure logs a WARNING and continues unprotected."""
         cfg = app_settings.load().get("firewall") or {}
@@ -485,7 +658,7 @@ class Connection:
         try:
             firewall.install(
                 self._tun_alias(),
-                self._firewall_server_ips(server_ip, exits, dns_cfg),
+                self._firewall_server_ips(server_ip, exits, dns_cfg, others, lanes),
                 cfg.get("allow_lan", True),
                 lockdown=lockdown,
                 capture_iface=iface_alias if capture else None,
@@ -522,11 +695,20 @@ class Connection:
         rules = routing.build_rules(cfgs["routing"])
         exits = self._exits(cfgs)
         forwards = self._forwards(cfgs)
+        proxies = self._local_proxies(cfgs, forwards)
+        routes = self._site_routes(cfgs)
+        # Every address an extra server dials out the NIC with, so the firewall
+        # and the AI lock allow them exactly like the exits' are.
+        others = _extra_profiles(proxies, routes)
+        assembled = self._lanes(cfgs, _entry_of(profile))
+        # Both kinds go to the render: the firewall and the AI lock take
+        # the addresses of the lanes too.
+        lanes = [*assembled.wg, *assembled.ovpn]
         dns_cfg = cfgs.get("dns") or {}
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
 
-        def build(exits, forwards):
+        def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
                                 domain_strategy=routing.domain_strategy_for(cfgs["routing"]),
                                 stats=True, log_level=cfgs.get("log_level"),
@@ -536,17 +718,21 @@ class Connection:
                                 forwards=forwards, system_dns=system_dns,
                                 serverless_cfg=cfgs.get("serverless"),
                                 serverless_bootstrap=bootstrap,
-                                strict_cfg=cfgs.get("strict"))
+                                strict_cfg=cfgs.get("strict"),
+                                local_proxies=proxies, site_routes=routes,
+                                lanes=lanes)
 
-        cfg = build(exits, forwards)
+        cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(cfgs.get("core") or {}, iface)
 
         self._log("Starting Xray...")
         _remove_routes(server_ip, self._guard_held)
         if self._guard_held:
             # The allow-list still names the old server; the firewall must
-            # name the new one before Xray dials it.
-            self._install_firewall(server_ip, exits, dns_cfg)
+            # name the new one before Xray dials it. The lanes are on it too:
+            # a guarded reconnect keeps the lockdown, so a lane whose endpoint
+            # is missing from the list would be dead from here on.
+            self._install_firewall(server_ip, exits, dns_cfg, others=others, lanes=lanes)
         # Pin the server route first: Xray dials the moment it starts, and
         # until this exists that dial races the default route out of the box.
         # An IPv6 server needs none: the tunnel only takes IPv4 routes.
@@ -556,7 +742,8 @@ class Connection:
         except (OSError, RuntimeError) as exc:
             self._fail_connect(server_ip, f"Could not pin the server route: {exc}")
         self._start_xray(cfg, server_ip)
-        self._retry_without_extras(build, exits, forwards, server_ip)
+        self._retry_without_extras(build, exits, forwards, server_ip,
+                                   proxies, routes)
 
         self._log("Waiting for TUN adapter...")
         tun = network.wait_for_tun(alive=self.xray.is_running)
@@ -585,7 +772,7 @@ class Connection:
         # traffic; it must happen before the kill switch (which blocks
         # everything off the tunnel). The backend pins rules to the adapter
         # by name, not by the index wait_for_tun returned.
-        self._ai_lock_up(network.TUN_NAME, server_ip, exits, dns_cfg)
+        self._ai_lock_up(network.TUN_NAME, server_ip, exits, dns_cfg, others, lanes)
         # After the tunnel routes are in: the blackholes only win once those
         # are gone, so they must exist by the time the connection is live.
         self._install_killswitch()
@@ -593,7 +780,7 @@ class Connection:
         # Lock the OS down now that the tunnel routes are up: from here on,
         # anything that is not on the tunnel, to a server, to DNS, or loopback
         # is dropped by the OS itself.
-        self._install_firewall(server_ip, exits, dns_cfg)
+        self._install_firewall(server_ip, exits, dns_cfg, others=others, lanes=lanes)
 
         # Persist backup + a boot restore task BEFORE hijacking DNS. Static
         # 127.0.0.1 survives a power-off; the task puts the adapter back.
@@ -619,6 +806,118 @@ class Connection:
         self._owned = True
         self._setup_gateway()
         self._log("Connected.")
+        self._start_lanes(assembled, server_ip, iface.gateway)
+
+    # -- the OpenVPN lanes ---------------------------------------------------
+    def _start_lanes(self, assembled: assemble_mod.Assembled, server_ip: str,
+                     gateway: str) -> None:
+        """Hand the OpenVPN lanes to a runner, right after "Connected.".
+
+        Nothing here can fail the connect: a runner that raises leaves the
+        connection up and says one line. No lanes means no runner at all.
+        """
+        if not assembled.ovpn:
+            return
+        try:
+            self._lanes_gateway = gateway
+            self._lanes_runner = runner_mod.LaneRunner(
+                assembled.ovpn,
+                # The runner pins a server address by its address alone, so the
+                # gateway is read here at the moment of the call: a roam leaves
+                # a lane's route on the new one. `replace_host_route`, because
+                # after a crash the old route is still in the table and a plain
+                # add would fail on it.
+                self._pin_lane_route,
+                self._drop_lane_route,
+                self._log,
+                self._save_learned,
+                # Only the main server has a host route: an exit is bound by
+                # socket, not by a route, and its address may be a name.
+                already_pinned=[server_ip] if server_ip else [],
+                # A stopped lane is out of the registry, so `status(uid)` says
+                # it is gone instead of answering for a process that is not
+                # there.
+                forget=ovpnrun.forget)
+            self._lanes_runner.start()
+        except Exception as exc:  # an optional feature never breaks the connect
+            self._log(f"WARNING: the lanes could not be started: {exc}")
+            self._lanes_runner = None
+
+    def _pin_lane_route(self, address: str) -> None:
+        """One lane's server address, pinned to the gateway of this connect.
+        An IPv6 address gets none, the way the main server's does not: the
+        tunnel is IPv4-only. The address goes on the record as well, because a
+        crash leaves the route in the table and nothing else names it."""
+        if _is_ipv6(address):
+            return
+        network.replace_host_route(address, self._lanes_gateway)
+        self._remember_lane_route(address)
+
+    def _drop_lane_route(self, address: str) -> None:
+        """One lane's host route out, and nothing else of the route table."""
+        network.remove_host_route(address)
+        self._forget_lane_route(address)
+
+    def _remember_lane_route(self, address: str) -> None:
+        addresses = [item for item in self.state.lane_routes()
+                     if item != address]
+        addresses.append(address)
+        self.state.set_lane_routes(addresses)
+
+    def _forget_lane_route(self, address: str) -> None:
+        self.state.set_lane_routes([item for item in self.state.lane_routes()
+                                    if item != address])
+
+    def _sweep_leftover_lanes(self) -> None:
+        """End the openvpn processes of a run that never disconnected, and take
+        out their host routes: only the state file names those, so this comes
+        before it is cleared."""
+        try:
+            ovpnrun.stop_leftovers()
+        except Exception as exc:
+            self._log(f"WARNING: the leftover lanes could not be stopped: {exc}")
+        self._sweep_lane_routes()
+
+    def _sweep_lane_routes(self) -> None:
+        """The lanes' host routes a crash left in the table."""
+        for address in self.state.lane_routes():
+            try:
+                network.remove_host_route(address)
+            except Exception as exc:
+                self._log(f"WARNING: the leftover route to {address} stayed: "
+                          f"{exc}")
+        self.state.set_lane_routes([])
+
+    def _stop_lanes(self) -> None:
+        """End the lanes and take their routes out. First in every teardown, so
+        no openvpn outlives the tunnel it was started for. Never raises."""
+        running, self._lanes_runner = self._lanes_runner, None
+        self._lanes_gateway = ""
+        if running is None:
+            return
+        try:
+            running.stop()
+        except Exception as exc:
+            self._log(f"WARNING: the lanes could not be stopped: {exc}")
+
+    def _save_learned(self, uid: str, ranges: list[str]) -> None:
+        """What a lane learned, written through the store: the next connect
+        plans with it. A record deleted meanwhile is not a problem."""
+        store = store_mod.LaneStore()
+        record = store.get(uid)
+        if record is None:
+            return
+        record.learned = list(ranges)
+        store.save(record)
+
+    def _replug_lanes(self) -> None:
+        """The uplink changed: re-pin the lanes' routes and restart them."""
+        if self._lanes_runner is None:
+            return
+        try:
+            self._lanes_runner.replug()
+        except Exception as exc:
+            self._log(f"WARNING: the lanes could not be restarted: {exc}")
 
     def _install_killswitch(self) -> None:
         """Install the kill switch blackholes when the setting is on.
@@ -693,17 +992,113 @@ class Connection:
         if IS_WIN:
             self._start_windows_hotspot(cfg)
         else:
-            ssid, password = _hotspot_credentials()
-            gw = app_settings.load()["gateway"]
-            self._log("Starting Wi-Fi hotspot...")
+            ssid, password = _hotspot_credentials(cfg)
+            self._start_linux_hotspot(cfg)
+            self._log(f'Hotspot "{ssid}" is on ({self._ap_iface}); '
+                      f"password: {password}")
+        self._gateway_on = True
+        self.state.set_gateway(True)
+        self._log("Gateway mode on — hotspot clients now use the tunnel.")
+
+    def _start_linux_hotspot(self, gw: dict) -> str:
+        """Rules first, then the access point, then the rules again for the
+        interface and subnet it really got. Any failure leaves no hotspot."""
+        guard_cfg = gw.get("guard") or {}
+        # The rules and dnsmasq's site file go in BEFORE the access point
+        # starts: there is then no unprotected moment, and the interface name
+        # may match a device that is not up yet.
+        self._install_guard(guard_cfg, hotspot.planned_iface() or hotspot.AP_IFACE)
+        ssid, password = _hotspot_credentials(gw)
+        self._log("Starting Wi-Fi hotspot...")
+        try:
             ap = hotspot.start_linux(ssid, password, security=str(gw.get("security")),
                                      band_choice=str(gw.get("band")),
                                      hidden=gw.get("hidden") is True,
                                      isolation=gw.get("isolation") is True)
-            self._log(f'Hotspot "{ssid}" is on ({ap}); password: {password}')
-        self._gateway_on = True
-        self.state.set_gateway(True)
-        self._log("Gateway mode on — hotspot clients now use the tunnel.")
+        except Exception:
+            self._drop_guard()  # no hotspot, so nothing to protect
+            raise
+        self._install_guard(guard_cfg, ap)
+        self._ap_iface = ap
+        return ap
+
+    def _install_guard(self, guard_cfg: dict, ap_iface: str) -> None:
+        """Block what the hotspot's devices must not reach.
+
+        Fail closed: with the protection turned on, a refusal stops the hotspot
+        from starting, so a guest is never let in unblocked. An optional
+        feature must never break the main connection, so the error goes back to
+        the caller that asked for sharing.
+
+        A site file that cannot be written is the same failure as a table that
+        cannot be loaded: the rules are then up with nothing answering the
+        names, so both take the hotspot back down before the one error.
+        """
+        try:
+            hotspot_guard.install(guard_cfg, ap_iface,
+                                  ap_subnet=_ap_subnet(ap_iface),
+                                  lan_subnets=_home_subnets())
+            hotspot_guard.write_sites(guard_cfg)
+        except (hotspot_guard.GuardError, OSError) as exc:
+            hotspot.stop_linux()
+            raise RuntimeError(f"hotspot protection could not be installed: {exc}") from exc
+
+    def hotspot_running(self) -> bool:
+        """Is a hotspot of ours up right now? A change saved in Settings only
+        reaches one that is; with none running the next start reads the
+        settings itself."""
+        return bool(self._ap_iface) or hotspot.running()
+
+    def apply_protection(self, guard_cfg: dict) -> None:
+        """Put what Settings just saved onto a running hotspot, without
+        restarting it. Raises so the caller can show why.
+
+        The rules are handed over rather than read here: the window saves the
+        file only after it closes, so load() would still hold the old ones.
+        The old table stays when this fails, because install replaces it in one
+        load and a refused one leaves the table it was.
+        """
+        ap = self._ap_iface or hotspot.running_iface()
+        if not ap:
+            return  # nothing of ours is up: the next start reads the settings
+        hotspot_guard.install(guard_cfg, ap, ap_subnet=_ap_subnet(ap),
+                              lan_subnets=_home_subnets())
+        hotspot_guard.write_sites(guard_cfg)
+
+    def restart_hotspot(self, gw: dict) -> None:
+        """Take the running hotspot down and bring it back up on the settings
+        the window just collected, protection included. dnsmasq reads the site
+        file when the access point starts, so new sites need this and nothing
+        else. Does nothing when no hotspot of ours is running."""
+        ap = self._ap_iface or hotspot.running_iface()
+        if not ap:
+            return
+        guard_cfg = gw.get("guard") or {}
+        # The rules and the site file go in first, while the access point is
+        # still up: the file is read when it starts, so writing it afterwards
+        # would answer the old names once and need a second restart.
+        hotspot_guard.install(guard_cfg, ap, ap_subnet=_ap_subnet(ap),
+                              lan_subnets=_home_subnets())
+        hotspot_guard.write_sites(guard_cfg)
+        hotspot.stop_linux()
+        try:
+            self._start_linux_hotspot(gw)
+        except Exception as exc:
+            # The stop worked: _ap_iface names a dead interface and sharing
+            # still says it is on, so both go and the reason is said.
+            self._ap_iface = ""
+            self._gateway_on = False
+            self.state.set_gateway(False)
+            self._drop_guard()
+            raise RuntimeError(f"The hotspot could not start again: {exc}") from exc
+
+    def _drop_guard(self) -> None:
+        """Undo the protection when sharing ends. Idempotent, never raises."""
+        try:
+            hotspot_guard.remove()
+            hotspot_guard.remove_sites()
+        except Exception as exc:
+            self._log(f"WARNING: hotspot protection could not be removed: {exc}")
 
     def _start_windows_hotspot(self, cfg: dict) -> None:
         """Run the Mobile Hotspot on the tunnel's connection.
@@ -771,6 +1166,10 @@ class Connection:
             self.state.set_gateway(False)
 
     def _stop_sharing(self) -> None:
+        # The protection goes with the hotspot: its rules only mean anything
+        # while its devices are on it.
+        self._ap_iface = ""
+        self._drop_guard()
         if not IS_WIN:
             hotspot.disable()
             return
@@ -802,12 +1201,19 @@ class Connection:
         core_cfg = cfgs.get("core") or {}
         exits = self._exits(cfgs)
         forwards = self._forwards(cfgs)
+        proxies = self._local_proxies(cfgs, forwards)
+        routes = self._site_routes(cfgs)
+        others = _extra_profiles(proxies, routes)
+        assembled = self._lanes(cfgs, _entry_of(profile))
+        # Both kinds go to the render: the firewall and the AI lock take
+        # the addresses of the lanes too.
+        lanes = [*assembled.wg, *assembled.ovpn]
         dns_cfg = cfgs.get("dns") or {}
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
         native = True
 
-        def build(exits, forwards):
+        def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
                                 domain_strategy=routing.domain_strategy_for(cfgs["routing"]),
                                 stats=True, include_tun=native, tun_name=t2s.DEVICE,
@@ -818,16 +1224,22 @@ class Connection:
                                 system_dns=system_dns,
                                 serverless_cfg=cfgs.get("serverless"),
                                 serverless_bootstrap=bootstrap,
-                                strict_cfg=cfgs.get("strict"))
+                                strict_cfg=cfgs.get("strict"),
+                                local_proxies=proxies, site_routes=routes,
+                                lanes=lanes)
 
-        cfg = build(exits, forwards)
+        cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(core_cfg, iface)
         self._log("Starting Xray...")
         _remove_routes(server_ip, self._guard_held)
         if self._guard_held:
             # The allow-list still names the old server; the firewall must
-            # name the new one before Xray dials it.
-            self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
+            # name the new one before Xray dials it. The lanes are on it too:
+            # a guarded reconnect keeps the lockdown, so a lane whose endpoint
+            # is missing from the list would be dead from here on.
+            self._install_firewall(server_ip, exits, dns_cfg,
+                                   iface_alias=iface.alias, others=others,
+                                   lanes=lanes)
         t2s.kill_stale()  # a crashed bridge session would still hold the device
         # An IPv6 server needs no pinned host route: the tunnel takes IPv4 only.
         if server_ip and not _is_ipv6(server_ip):
@@ -835,14 +1247,16 @@ class Connection:
         if network.mac_ensure_scoped_default(iface.alias, iface.gateway):
             self._log(f"Restored the missing default route scoped to {iface.alias}.")
         self._start_xray(cfg, server_ip)
-        self._retry_without_extras(build, exits, forwards, server_ip)
+        self._retry_without_extras(build, exits, forwards, server_ip,
+                                   proxies, routes)
         if not network.mac_wait_for_device(alive=self.xray.is_running):
             why = (_last_log_line() if not self.xray.is_running()
                    else f"{t2s.DEVICE} did not appear")
             self._log(f"Native TUN unavailable ({why}); using the tun2socks bridge.")
             native = False
             self.xray.stop()
-            self._start_macos_bridge(build, exits, forwards, core_cfg, server_ip)
+            self._start_macos_bridge(build, exits, forwards, core_cfg, server_ip,
+                                     proxies, routes)
 
         self.state.save(iface, server_ip, 0, dns,
                         profile_uid=profile.exit.uid if isinstance(profile, chains.ResolvedChain)
@@ -879,22 +1293,26 @@ class Connection:
                                "more specific routes; disconnect it first")
         # The tunnel is confirmed carrying traffic: release the AI lock and
         # then install the blackholes that take over if it dies.
-        self._ai_lock_up(t2s.DEVICE, server_ip, exits, dns_cfg)
+        self._ai_lock_up(t2s.DEVICE, server_ip, exits, dns_cfg, others, lanes)
         self._install_killswitch()
         self._block_ipv6(server_ip)
         # Lock the OS down now that the tunnel is verified to carry traffic.
-        self._install_firewall(server_ip, exits, dns_cfg, iface_alias=iface.alias)
+        self._install_firewall(server_ip, exits, dns_cfg,
+                               iface_alias=iface.alias, others=others,
+                                   lanes=lanes)
         self._owned = True
         self._log("Connected.")
+        self._start_lanes(assembled, server_ip, iface.gateway)
 
     def _start_macos_bridge(self, build, exits, forwards, core_cfg: dict,
-                            server_ip: str) -> None:
+                            server_ip: str, proxies=(), routes=()) -> None:
         """Xray with a SOCKS inbound only, bridged to the utun by tun2socks."""
         # Same validation render already applied to socks-in, so the port this
         # waits on and bridges from is the one Xray actually opened.
         socks_port = coreopts.valid_socks_port(core_cfg.get("socks_port"))
-        self._start_xray(build(exits, forwards), server_ip)
-        self._retry_without_extras(build, exits, forwards, server_ip)
+        self._start_xray(build(exits, forwards, proxies, routes), server_ip)
+        self._retry_without_extras(build, exits, forwards, server_ip,
+                                   proxies, routes)
         if not _wait_port(SOCKS_HOST, socks_port, alive=self.xray.is_running):
             if not self.xray.is_running():
                 self._fail_connect(server_ip, f"Xray exited during startup: {_last_log_line()}")
@@ -991,6 +1409,11 @@ class Connection:
         old_gateway = self.state.gateway
         network.replace_host_route(server_ip, iface.gateway)
         self.state.update_gateway(iface.gateway)
+        # The lanes' own routes were pinned to the old gateway too, and the
+        # lanes dial their servers out the uplink: replug them on the new one.
+        if self._lanes_runner is not None:
+            self._lanes_gateway = iface.gateway
+            self._replug_lanes()
         if not IS_MAC and self._killswitch_active:
             # The uplink table still points at the old gateway; refresh it.
             # A failure must not break the repair (the route is already in).
@@ -1055,6 +1478,7 @@ class Connection:
         """
         if xray_mod.is_xray_running():
             return False
+        self._sweep_leftover_lanes()
         # The AI lock rules from the last run may be stale (an app crash skips
         # tunnel_down): re-install the saved blocked state at startup.
         try:
@@ -1065,6 +1489,16 @@ class Connection:
         # remove it unconditionally so the user is never bricked. Idempotent.
         for warning in firewall.recover_stale():
             self._log(f"WARNING: {warning}")
+        # So can the hotspot's rules: without the hotspot there is nothing to
+        # protect, and a stale table would keep blocking a guest of a later run.
+        # A hotspot of ours that really is still sharing is taken down first, so
+        # the table goes with it rather than opening the hotspot unblocked.
+        try:
+            if hotspot.running():
+                hotspot.stop_linux()
+            self._drop_guard()
+        except Exception as exc:
+            self._log(f"WARNING: hotspot recovery failed: {exc}")
         if not self.state.is_connected():
             # A crash while a reconnect held the guard leaves blackholes with
             # no saved state to remove them, so sweep them here once.
@@ -1127,6 +1561,11 @@ class Connection:
         # Lock the AI domains again before anything is torn down; it never
         # raises.
         ai_lock.tunnel_down()
+        # The lanes first: an openvpn that outlives the tunnel keeps a route to
+        # a gateway that is gone. The connection may be one a crashed app left
+        # behind, and then its lanes have no runner here.
+        self._stop_lanes()
+        self._sweep_leftover_lanes()
         self.roamed_to = self._roam_candidate = None
         alias = self.state.alias
         server_ip = self.state.server_ip
@@ -1218,6 +1657,9 @@ class Connection:
                 self._restore()
             except Exception:
                 pass
+        # Last of all, and always: an openvpn left running would keep its
+        # device and its route with nobody watching it.
+        self._stop_lanes()
 
 
 def recover_stale(on_step=None) -> bool:

@@ -5,24 +5,38 @@ ProfilePanel (ui/widgets.py) wires these into the actual widget.
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass
 from math import inf
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRect, QSortFilterProxyModel, Qt
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QVBoxLayout,
+)
 
-from ..core import geo_exit
+from ..core import geo_exit, localproxies
 from ..core.profiles import Profile
 from ..i18n import current, ltr, tr
 from . import clipboard_bridge
 from .flags import flag_icon
 from .help import help_html
-from .theme import ERR, MUTED, OK, WARN
+from .theme import ACCENT, ERR, MUTED, OK, WARN
 
-COLUMNS = ["", "Name", "Delay", "Transport", "Subscription", "Type"]
-COL_ACTIVE, COL_NAME, COL_DELAY, COL_TRANSPORT, COL_SUB, COL_TYPE = range(len(COLUMNS))
+COLUMNS = ["", "Name", "Used for", "Delay", "Transport", "Subscription", "Type"]
+(COL_ACTIVE, COL_NAME, COL_USED, COL_DELAY, COL_TRANSPORT, COL_SUB,
+ COL_TYPE) = range(len(COLUMNS))
 # Optional columns a viewer can hide from the header's right-click menu.
-OPTIONAL_COLUMNS = ((COL_TRANSPORT, "Transport"), (COL_SUB, "Subscription"), (COL_TYPE, "Type"))
+OPTIONAL_COLUMNS = ((COL_USED, "Used for"), (COL_TRANSPORT, "Transport"),
+                    (COL_SUB, "Subscription"), (COL_TYPE, "Type"))
+
+# The colour of a row's mark in the "Used for" column, as "#rrggbb".
+MARK_ROLE = Qt.UserRole + 1
 
 # Thresholds match v2rayN's rough real-delay bands.
 _OK_MS = 300
@@ -60,6 +74,12 @@ def _column_help(section: int) -> str:
             tr("The server's name. Double-click a row to edit it."),
             tr("Rename \"server-7\" to \"Berlin, fast\" so you know it next week."),
             title=tr("Name"))
+    if section == COL_USED:
+        return help_html(
+            tr("What this server does right now: the main tunnel, a local proxy "
+               "port, or the sites you send through it."),
+            tr("The colour is the one its line has on the Routes page."),
+            title=tr("Used for"))
     if section == COL_DELAY:
         return help_html(
             tr("How long the server took to answer in the last test. Lower is "
@@ -85,6 +105,54 @@ def _column_help(section: int) -> str:
         title=tr("Type"))
 
 
+@dataclass(frozen=True)
+class ServerUse:
+    """What a server carries besides the main tunnel."""
+
+    port: int = 0    # its local proxy's port, 0 for none
+    sites: int = 0   # how many sites go through it
+    color: str = ""  # its line's colour on the Routes page, "#rrggbb"
+
+
+class UsedForDelegate(QStyledItemDelegate):
+    """The text of "Used for" with a 3 px colour mark on its leading edge."""
+
+    MARK_W = 3
+    GAP = 8  # the edge to the mark, and the mark to the text
+
+    def _inset(self) -> int:
+        return self.MARK_W + self.GAP
+
+    def mark_rect(self, option) -> QRect:
+        cell = option.rect
+        x = (cell.right() - self.GAP - self.MARK_W + 1
+             if option.direction == Qt.RightToLeft else cell.left() + self.GAP)
+        return QRect(x, cell.top() + 5, self.MARK_W, cell.height() - 10)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setWidth(size.width() + self._inset())
+        return size
+
+    def paint(self, painter, option, index) -> None:
+        selected = bool(option.state & QStyle.State_Selected)
+        if selected:
+            # The inset below would otherwise leave an unselected strip.
+            painter.fillRect(option.rect, option.palette.highlight())
+        text = type(option)(option)
+        if option.direction == Qt.RightToLeft:
+            text.rect = option.rect.adjusted(0, 0, -self._inset(), 0)
+        else:
+            text.rect = option.rect.adjusted(self._inset(), 0, 0, 0)
+        super().paint(painter, text, index)
+        color = index.data(MARK_ROLE)
+        if color:
+            # On the selection's blue the main tunnel's own blue would vanish.
+            painter.fillRect(self.mark_rect(option),
+                             option.palette.highlightedText().color() if selected
+                             else QColor(color))
+
+
 class ProfileTableModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
@@ -95,6 +163,8 @@ class ProfileTableModel(QAbstractTableModel):
         self._active_uid: str | None = None
         self._results: dict[str, dict] = {}
         self._sub_names: dict[str, str] = {}
+        # uid -> what else it carries. Set by the window on every reload.
+        self._uses: dict[str, ServerUse] = {}
 
     # -- population ----------------------------------------------------
     def _index_rows(self) -> None:
@@ -151,9 +221,32 @@ class ProfileTableModel(QAbstractTableModel):
         self._sub_names = dict(names)
         self._redraw()
 
+    def set_uses(self, uses: dict[str, ServerUse]) -> None:
+        """The local proxy and the sites of each server, for "Used for"."""
+        self._uses = dict(uses)
+        self._redraw()
+
+    def _used_for(self, uid: str) -> str:
+        parts = [tr("Main tunnel")] if uid == self._active_uid else []
+        use = self._uses.get(uid)
+        if use is not None:
+            if use.port:
+                parts.append(tr("Port {port}", port=use.port))
+            if use.sites:
+                parts.append(tr("1 site") if use.sites == 1
+                             else tr("{count} sites", count=use.sites))
+        return " · ".join(parts) or "—"
+
+    def _mark(self, uid: str) -> str:
+        if uid == self._active_uid:
+            return ACCENT
+        use = self._uses.get(uid)
+        return use.color if use is not None else ""
+
     def set_active_uid(self, uid: str | None) -> None:
-        # Only the ● column of the old and new active rows changes -- no
-        # reset, so a multi-selection made for Test/Delete survives.
+        # Only the ● and "Used for" cells of the old and new active rows
+        # change -- no reset, so a multi-selection made for Test/Delete
+        # survives.
         old = self._active_uid
         self._active_uid = uid
         for u in (old, uid):
@@ -161,8 +254,9 @@ class ProfileTableModel(QAbstractTableModel):
                 continue
             row = self.row_of_uid(u)
             if row is not None:
-                idx = self.index(row, COL_ACTIVE)
-                self.dataChanged.emit(idx, idx)
+                for col in (COL_ACTIVE, COL_USED):
+                    idx = self.index(row, col)
+                    self.dataChanged.emit(idx, idx)
 
     def update_result(
         self, uid: str, delay_ms: float | None, error: str | None, skipped: bool = False,
@@ -249,6 +343,8 @@ class ProfileTableModel(QAbstractTableModel):
                 return "●" if p.uid == self._active_uid else ""
             if col == COL_NAME:
                 return p.name
+            if col == COL_USED:
+                return self._used_for(p.uid)
             if col == COL_TYPE:
                 return p.protocol
             if col == COL_TRANSPORT:
@@ -271,6 +367,15 @@ class ProfileTableModel(QAbstractTableModel):
 
         if role == Qt.ToolTipRole and col == COL_NAME:
             return self._exit_tooltip(result)
+
+        if role == MARK_ROLE and col == COL_USED:
+            return self._mark(p.uid) or None
+
+        if role == Qt.ToolTipRole and col == COL_USED:
+            use = self._uses.get(p.uid)
+            if use is None or not use.port:
+                return None
+            return tr("Local proxy: {url}", url=localproxies.socks_url(use.port))
 
         if role == Qt.ToolTipRole and col == COL_DELAY:
             if result.get("error"):

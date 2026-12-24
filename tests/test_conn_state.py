@@ -31,3 +31,20 @@ def test_disconnecting_forgets_it(monkeypatch, tmp_path):
     st.save(IFACE, "203.0.113.10", 7, DnsState(), profile_uid="abc123")
     st.clear()
     assert st.profile_uid is None
+
+
+def test_the_lane_routes_survive_until_they_are_removed(monkeypatch, tmp_path):
+    # A crash leaves the lanes' host routes in the table and this file is the
+    # only thing that names them, so a disconnect clears them like any other.
+    st = _state(monkeypatch, tmp_path)
+    st.set_lane_routes(["203.0.113.20", "203.0.113.21"])
+    assert st.lane_routes() == ["203.0.113.20", "203.0.113.21"]
+    st.clear()
+    assert st.lane_routes() == []
+
+
+def test_no_lane_routes_means_no_file(monkeypatch, tmp_path):
+    st = _state(monkeypatch, tmp_path)
+    st.set_lane_routes([])
+    assert st.lane_routes() == []
+    assert not (tmp_path / "state" / "lane-routes.txt").exists()

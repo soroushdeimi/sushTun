@@ -54,7 +54,7 @@ def child_env(extra: dict | None = None) -> dict[str, str]:
     return env
 
 
-def run(args, *, env=None, timeout=None, check=False) -> subprocess.CompletedProcess:
+def run(args, *, env=None, timeout=None, check=False, stdin=None) -> subprocess.CompletedProcess:
     return subprocess.run(
         args,
         capture_output=True,
@@ -62,6 +62,7 @@ def run(args, *, env=None, timeout=None, check=False) -> subprocess.CompletedPro
         env=child_env(env),
         timeout=timeout,
         check=check,
+        input=stdin,
         creationflags=CREATE_NO_WINDOW,
         startupinfo=_startupinfo(),
     )

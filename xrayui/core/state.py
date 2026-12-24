@@ -12,6 +12,7 @@ _FILES = (
     "active_if.txt", "active_ip.txt", "gateway.txt", "relay_ip.txt",
     "tunidx.txt", "connected.flag", "dns-mode.txt", "dns-servers.txt",
     "gateway.flag", "tethering.txt", "profile.txt", "chain.txt",
+    "lane-routes.txt",
 )
 
 
@@ -131,6 +132,25 @@ class State:
 
     def tethering(self) -> str:
         return self._read("tethering.txt")
+
+    # The host routes of the lanes of this connection, one address per line: a
+    # crash leaves them in the route table and nothing else names them.
+    def lane_routes(self) -> list[str]:
+        path = self._p("lane-routes.txt")
+        if not path.exists():
+            return []
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        return [line.strip() for line in lines if line.strip()]
+
+    def set_lane_routes(self, addresses: list[str]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if addresses:
+            self._write("lane-routes.txt", "\n".join(addresses))
+        else:
+            self._p("lane-routes.txt").unlink(missing_ok=True)
 
     # Not in _FILES: it describes Windows' hotspot, which outlives a connection.
     def hotspot_pushed(self) -> str:

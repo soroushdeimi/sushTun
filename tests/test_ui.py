@@ -1600,10 +1600,28 @@ def test_update_check_does_nothing_on_fetch_failure(window):
 # -- Sidebar window shell (Direction A) --------------------------------------
 
 def test_sidebar_nav_switches_the_page_stack(window):
-    from xrayui.ui.main_window import PAGE_ACTIVITY, PAGE_DNS, PAGE_ROUTING
-    assert window._stack.currentIndex() == 0  # Servers
+    from xrayui.ui.main_window import (
+        PAGE_ACTIVITY,
+        PAGE_DNS,
+        PAGE_ROUTES,
+        PAGE_ROUTING,
+        PAGE_SERVERS,
+    )
+    # This machine has no saved lane and no server at all, so the window
+    # opens on Routes (see main_window._start_page).
+    assert window._stack.currentIndex() == PAGE_ROUTES
+    assert window.sidebar.item_routes.isChecked()
+
+    window.sidebar.item_servers.click()
+    assert window._stack.currentIndex() == PAGE_SERVERS
     assert window.sidebar.item_servers.isChecked()
     assert window.sidebar.item_dns.text().startswith("DNS")
+
+    # Routes is the first sidebar item and the last page of the stack.
+    window.sidebar.item_routes.click()
+    assert window._stack.currentIndex() == PAGE_ROUTES
+    assert window.sidebar.item_routes.isChecked()
+    assert window.toolbar.title.text() == tr("Routes")
 
     window.sidebar.item_routing.click()
     assert window._stack.currentIndex() == PAGE_ROUTING
@@ -1631,32 +1649,58 @@ def test_nav_item_only_switches_to_a_different_page(window):
 def test_ctrl_number_shortcuts_switch_pages(window):
     from PySide6.QtGui import QShortcut
 
-    from xrayui.ui.main_window import PAGE_ACTIVITY, PAGE_DNS, PAGE_SERVERS
+    from xrayui.ui.main_window import (
+        PAGE_ACTIVITY,
+        PAGE_CHAINS,
+        PAGE_DNS,
+        PAGE_ROUTES,
+        PAGE_SERVERS,
+    )
     by_key = {sc.key().toString(): sc for sc in window.findChildren(QShortcut)}
     assert {"Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"} <= set(by_key)
 
     window._show_page(PAGE_SERVERS)
     assert window._stack.currentIndex() == PAGE_SERVERS
 
-    by_key["Ctrl+4"].activated.emit()
+    # The number is the sidebar item's index, so Ctrl+5 is the fifth item
+    # (DNS) and Ctrl+6 the sixth (Activity); Ctrl+1 is the first, Routes.
+    by_key["Ctrl+5"].activated.emit()
     assert window._stack.currentIndex() == PAGE_DNS
     assert window.sidebar.item_dns.isChecked()
 
-    by_key["Ctrl+5"].activated.emit()
+    by_key["Ctrl+6"].activated.emit()
     assert window._stack.currentIndex() == PAGE_ACTIVITY
 
     by_key["Ctrl+1"].activated.emit()
-    assert window._stack.currentIndex() == PAGE_SERVERS
+    assert window._stack.currentIndex() == PAGE_ROUTES
+    assert window.sidebar.item_routes.isChecked()
+
+    # Network left the sidebar, so the seventh item -- Chains -- is the last
+    # one with a number, and Ctrl+8 opens nothing at all.
+    assert by_key["Ctrl+7"].activated is not None
+    by_key["Ctrl+7"].activated.emit()
+    assert window._stack.currentIndex() == PAGE_CHAINS
+    assert window.sidebar.item_chains.isChecked()
+
+    by_key["Ctrl+8"].activated.emit()
+    assert window._stack.currentIndex() == PAGE_CHAINS
+    assert window.sidebar.page_of_item(7) == -1
 
 
 def test_servers_filter_is_shown_only_on_the_servers_page(window):
-    from xrayui.ui.main_window import PAGE_ACTIVITY, PAGE_ROUTING
+    from xrayui.ui.main_window import PAGE_ACTIVITY, PAGE_ROUTES, PAGE_ROUTING, PAGE_SERVERS
+    # The window opens on Routes here (no server at all), so the filter is
+    # hidden until the Servers page is shown.
+    assert window.toolbar.filter_edit.isHidden()
+    window._show_page(PAGE_ROUTES)
+    assert window.toolbar.filter_edit.isHidden()
+    window._show_page(PAGE_SERVERS)
     assert not window.toolbar.filter_edit.isHidden()  # Servers
     window._show_page(PAGE_ROUTING)
     assert window.toolbar.filter_edit.isHidden()
     window._show_page(PAGE_ACTIVITY)
     assert window.toolbar.filter_edit.isHidden()
-    window._show_page(0)
+    window._show_page(PAGE_SERVERS)
     assert not window.toolbar.filter_edit.isHidden()
 
 

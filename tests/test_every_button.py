@@ -125,7 +125,9 @@ def test_sidebar_buttons(win):
     for index, item in enumerate(win.sidebar._nav_items):
         item.click()
         QApplication.processEvents()
-        assert win._stack.currentIndex() == index
+        # Each item opens the page it was built for, not the page of its own
+        # index: the first item is Routes, the window's last page.
+        assert win._stack.currentIndex() == win.sidebar.page_of_item(index)
     win.sidebar._settings_row.mousePressEvent(None)
     assert "_open_settings" in win.calls
     if win.btn_gateway.isEnabled():

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -40,6 +41,7 @@ from ..core import exits as exits_mod
 from ..core import forwards as forwards_mod
 from ..core import geo as geo_mod
 from ..core import hotspot as hotspot_mod
+from ..core import hotspot_guard as hotspot_guard_mod
 from ..core import settings as app_settings
 from ..core import updates as updates_mod
 from ..core.profiles import Profile
@@ -776,26 +778,80 @@ class _ExitsPage(QWidget):
         return tr("Multi-exit port: {why}", why=why) if why else None
 
 
+# Example lines of the three protection lists, and what each of them blocks.
+# Both are the user's own words for their own network, so they are written out
+# here rather than guessed at in the core. The examples are addresses and ports:
+# technical values, like every other placeholder in the app, so they are not
+# translated -- only the explanation around them is.
+_LIST_PLACEHOLDER = {
+    "ranges": "192.168.1.0/24\n10.8.0.0/16",
+    "ports": "25\n6881-6889/udp",
+    "domains": "example.com\nstore.example.com",
+}
+_LIST_HELP = {
+    "ranges": (
+        tr("Address ranges no device on the hotspot may reach. A home router's own "
+           "network, a printer's, a NAS: one range per line."),
+        tr("192.168.1.0/24 keeps the guests out of your home network.")),
+    "ports": (
+        tr("Ports no device on the hotspot may reach, whatever the address. One per "
+           "line: a single port (25) or a range (6881-6889), and /tcp or /udp when "
+           "only one of them is meant."),
+        tr("6881-6889/udp stops the torrent traffic.")),
+    "domains": (
+        tr("Site names no device on the hotspot may reach, one per line: the site "
+           "and its subdomains. A device that looks names up over DNS through "
+           "HTTPS (DoH) still gets around it."),
+        tr("example.com blocks that site for every guest.")),
+}
+
+
+def _device_label(device: dict, named: dict[str, str]) -> str:
+    """How one joined device is named on the page.
+
+    A name the user gave a device outranks the name dnsmasq heard: the user
+    named it, and a lease that lost its hostname would otherwise show a bare
+    address for a phone they blocked as "Guest phone".
+    """
+    mac = str(device.get("mac") or "")
+    name = named.get(mac) or str(device.get("name") or "")
+    ip = str(device.get("ip") or "")
+    if name and ip:
+        return tr("{name} · {ip}", name=name, ip=ip)
+    return name or ip or mac
+
+
 class _HotspotPage(QWidget):
-    """Hotspot: name, password and Wi-Fi options.
+    """Hotspot: name, password, Wi-Fi options and what its devices may reach.
 
     Linux drives NetworkManager, so every option here is ours to set. Windows
     runs one Mobile Hotspot for the whole machine and the app rewrites its
     configuration through the same WinRT surface the Settings app uses --
     which covers the name, password, security and band, but has no notion of
     a hidden network or of keeping clients apart, so those two rows are Linux
-    only."""
+    only.
 
-    def __init__(self, gateway_cfg: dict, parent=None) -> None:
+    The protection section (core/hotspot_guard.py) is Linux only too: on
+    Windows the Mobile Hotspot NATs its clients and it is unproven that
+    Windows Firewall sees that traffic, so there the section is hidden and the
+    one sentence below says why, rather than offering a switch that does
+    nothing."""
+
+    def __init__(self, gateway_cfg: dict, parent=None, connection=None) -> None:
         super().__init__(parent)
         self._gateway_cfg = gateway_cfg
         self._win = sys.platform == "win32"
-        self._editable = self._win or sys.platform.startswith("linux")
+        self._linux = sys.platform.startswith("linux")
+        self._editable = self._win or self._linux
+        # The connection whose hotspot this page is editing: a saved change is
+        # applied to a running one, and "Yes" restarts it. None with no window.
+        self._connection = connection
         # Windows: what its own Mobile hotspot uses (read in the background),
         # and whether the user changed anything on this page since.
         self._windows: dict | None = None
         self._edited: set[str] = set()
         self._read_worker = None
+        self._workers: set = set()
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -903,6 +959,7 @@ class _HotspotPage(QWidget):
                         "other."),
                      tr("Guests share your connection without seeing each other's phones."))
         layout.addWidget(group)
+        self._build_protection(layout)
 
         if self._win:
             note = tr("Windows applies these the next time the hotspot starts, "
@@ -966,6 +1023,266 @@ class _HotspotPage(QWidget):
             else:
                 widget.setCurrentIndex(max(widget.findData(self._windows[key]), 0))
 
+    # -- Protection ---------------------------------------------------------
+    # What the devices on the hotspot may reach (core/hotspot_guard.py). Built
+    # on Linux only; see the class docstring for why Windows hides it.
+
+    _LISTS = (("ranges", "Blocked ranges (one per line)"),
+              ("ports", "Blocked ports (one per line)"),
+              ("domains", "Blocked sites (one per line)"))
+
+    def _build_protection(self, layout: QVBoxLayout) -> None:
+        cfg = self._gateway_cfg.get("guard") or {}
+        self._lists: dict[str, QPlainTextEdit] = {}
+        self._marks: dict[str, QLabel] = {}
+        self._devices: list[dict] = []
+        self._edited_devices: list[dict] | None = None
+        self._device_worker = None
+
+        # A change the hotspot refused is shown here, because the
+        # log is where nobody looks and the old rules are still on. Built on
+        # every platform: a page with no protection section still has a Done
+        # button, and that button must not be the one that crashes.
+        self._failure = QLabel("")
+        self._failure.setObjectName("Muted")
+        self._failure.setWordWrap(True)
+        self._failure.hide()
+        layout.addWidget(self._failure)
+
+        if not self._linux:
+            # Windows NATs its clients itself and it is unproven that Windows
+            # Firewall sees that traffic: one honest sentence, no switch. The
+            # saved setting is still carried through by collect().
+            note = QLabel(tr("Windows shares the hotspot itself, and it is not known "
+                             "whether its firewall can see that traffic, so the "
+                             "protection is Linux only."))
+            note.setObjectName("Muted")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            return
+
+        self.protection = Switch()
+        self.protection.setChecked(cfg.get("enabled") is True)
+        self.block_lan = Switch()
+        self.block_lan.setChecked(cfg.get("block_lan") is not False)
+
+        group = InsetGroup(self)
+        group.add_row(tr("Protection"), None,
+                      tr("What the devices on the hotspot may reach: ranges, ports, "
+                         "sites and single devices, for those devices only."))
+        group.add_row(tr("Protect what they reach"), self.protection)
+        set_help(self.protection,
+                 tr("Blocks the ranges, ports, sites and devices you list below for "
+                    "everything joined to the hotspot. This computer and its own "
+                    "connections are never affected."),
+                 tr("Keep guests on the tunnel without letting them into your LAN."))
+        self.protection.toggled.connect(self._sync_protection)
+
+        # On with nothing in any list is allowed, and says so instead of
+        # pretending something is blocked.
+        self.empty_note = QLabel(tr("Nothing is blocked yet. Add a range, a port, a "
+                                    "site or a device below."))
+        self.empty_note.setObjectName("Muted")
+        self.empty_note.setWordWrap(True)
+        self.empty_note.hide()
+        group._rows.addWidget(self.empty_note)
+
+        group.add_row(tr("Keep guests out of my home network"), self.block_lan,
+                      tr("The private addresses, this computer's own network and "
+                         "everything else on it."))
+        set_help(self.block_lan,
+                 tr("Drops everything a guest sends to a private address: the home "
+                    "network, this computer's own services and the printers on it. "
+                    "The internet still goes through the tunnel."),
+                 tr("Turn this on for a guest who should not see your NAS."))
+        self.block_lan.toggled.connect(self._sync_protection)
+
+        for key, label in self._LISTS:
+            edit = QPlainTextEdit("\n".join(hotspot_guard_mod.lines(cfg, key)))
+            edit.setFixedHeight(72)
+            edit.setLayoutDirection(Qt.LeftToRight)
+            edit.setPlaceholderText(_LIST_PLACEHOLDER[key])
+            hint = QLabel("")
+            hint.setObjectName("GroupRowFootnote")
+            hint.setWordWrap(True)
+            hint.hide()
+            edit.textChanged.connect(
+                lambda _text=False, k=key: (self._mark(k), self._sync_protection()))
+            group.add_row(tr(label), edit)  # the label comes from _LISTS
+            set_help(edit, *_LIST_HELP[key])
+            # Its own full-width row under the list: add_row pins a trailing
+            # widget to its natural width, and a long list made the page wider.
+            row = QWidget(self)
+            row.setObjectName("InsetGroupRow")
+            box = QVBoxLayout(row)
+            box.setContentsMargins(12, 0, 12, 8)
+            box.addWidget(hint)
+            group._rows.addWidget(row)
+            self._lists[key] = edit
+            self._marks[key] = hint
+        layout.addWidget(group)
+
+        # Dnsmasq reads the site file when the hotspot starts, so this
+        # is the one change that needs one. The page says so, and asks.
+        self.restart_note = QLabel(tr("The hotspot will restart to apply the new "
+                                      "sites."))
+        self.restart_note.setObjectName("Muted")
+        self.restart_note.setWordWrap(True)
+        self.restart_note.hide()
+        layout.addWidget(self.restart_note)
+
+        # "Joined devices" is its own group: it lists what is on the hotspot
+        # right now, which the lists above never describe.
+        devices_group = InsetGroup(self)
+        self.btn_refresh = QPushButton(tr("Refresh"))
+        refresh_row = QWidget()
+        row_layout = QHBoxLayout(refresh_row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        row_layout.addWidget(self.btn_refresh, 0)
+        devices_group.add_row(tr("Joined devices"), refresh_row,
+                              tr("Read from the hotspot's own lease file."))
+        set_help(self.btn_refresh,
+                 tr("Reads the devices joined to the hotspot right now, so one of "
+                    "them can be blocked on its own."),
+                 tr("A friend's phone is here? Block it before it roams off."))
+        self.btn_refresh.clicked.connect(self._read_devices)
+        # The list itself: a row per device, with its own Block button. Built
+        # as a widget of its own so a Refresh can replace the rows wholesale.
+        self._device_list = QWidget(devices_group)
+        self._device_list.setObjectName("InsetGroupRow")
+        self._device_box = QVBoxLayout(self._device_list)
+        self._device_box.setContentsMargins(12, 0, 12, 8)
+        devices_group._rows.addWidget(self._device_list)
+        layout.addWidget(devices_group)
+
+        self._sync_protection()
+
+    def _mark(self, key: str) -> None:
+        """Name the first bad line of one list, under it."""
+        hint = self._marks[key]
+        bad = hotspot_guard_mod.line_problem(key, self._text(key),
+                                             self._gateway_subnet())
+        hint.setText(tr("{line} is {why}", line=bad[0], why=bad[1]) if bad else "")
+        hint.setVisible(bool(bad))
+
+    def _gateway_subnet(self) -> str:
+        """The hotspot's own subnet, for the range check. "" before a start."""
+        return str(self._gateway_cfg.get("ap_subnet") or "")
+
+    def _text(self, key: str) -> str:
+        return self._lists[key].toPlainText()
+
+    def _sync_protection(self, _on: bool | None = None) -> None:
+        """Everything under Protection follows the main switch, and the two
+        notes follow what is in it."""
+        on = self.protection.isChecked()
+        self.block_lan.setEnabled(on)
+        for edit in self._lists.values():
+            edit.setEnabled(on)
+        if not on:
+            for hint in self._marks.values():
+                hint.hide()
+            self.empty_note.hide()
+            self.restart_note.hide()
+            return
+        # On with nothing in any list is allowed, and says so.
+        self.empty_note.setVisible(hotspot_guard_mod.blocks_nothing(self._collect_guard()))
+        # Dnsmasq reads the site file when the hotspot starts, so a
+        # change to the site list is the one change that needs a restart.
+        self.restart_note.setVisible(self._sites_changed())
+
+    def _sites_changed(self) -> bool:
+        """Is the site list different from the one dnsmasq is reading?
+
+        dnsmasq reads the file when the hotspot starts, so the saved list is
+        what is applied and a list typed here is not -- until it is saved. A
+        page with no lists at all (another platform) has nothing to change.
+        """
+        if "domains" not in self._lists:
+            return False
+        saved = hotspot_guard_mod.site_names(self._gateway_cfg.get("guard") or {})
+        typed = hotspot_guard_mod.site_names({"enabled": True,
+                                              "domains": self._text("domains")})
+        return typed != saved
+
+    def _read_devices(self) -> None:
+        # Reading the lease file and the neighbour table is quick but not free:
+        # never on the UI thread, for the same reason the Windows read is one.
+        worker = Worker(hotspot_guard_mod.devices, hotspot_mod.AP_IFACE)
+        worker.signals.finished.connect(self._on_devices)
+        worker.signals.error.connect(self._on_devices)
+        self._device_worker = worker  # a QRunnable is not kept alive by the pool
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_devices(self, result=None, error=None) -> None:
+        self._device_worker = None
+        self._devices = result if isinstance(result, list) else []
+        self._show_devices()
+
+    def _show_devices(self) -> None:
+        # Dropped from the layout first, then deleted: a row left in the layout
+        # keeps its button a child of the page, and a Refresh would then show
+        # the same device twice.
+        while self._device_box.count():
+            item = self._device_box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                self._device_box.removeWidget(widget)
+                widget.setParent(None)
+                widget.deleteLater()
+        blocked = set(hotspot_guard_mod.macs(self._guard()))
+        named = hotspot_guard_mod.named(self._guard())
+        for device in self._devices:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            label = QLabel(_device_label(device, named))
+            label.setObjectName("Muted")
+            label.setWordWrap(True)
+            button = QPushButton(tr("Unblock") if device["mac"] in blocked
+                                 else tr("Block"))
+            button.clicked.connect(
+                lambda _c=False, mac=device["mac"]: self._toggle_device(mac))
+            set_help(button,
+                     tr("Blocks or unblocks this device on the hotspot, whatever the "
+                        "lists say. A phone uses a random address for each network "
+                        "and can change it, so this is a convenience, not security: "
+                        "changing the hotspot password is the sure way."),
+                     tr("Someone left? Block their phone."))
+            row_layout.addWidget(label, 1)
+            row_layout.addWidget(button)
+            self._device_box.addWidget(row)
+
+    def _toggle_device(self, mac: str) -> None:
+        """Block or unblock one device, whatever the lists say."""
+        devices = self._guard().get("devices") or []
+        kept = [d for d in devices if str(d.get("mac") or "").lower() != mac]
+        # A device that was blocked is dropped, which unblocks it; anything
+        # else is added. A name the user gave one is kept either way.
+        self._edited_devices = kept if len(kept) != len(devices) else [
+            *kept, {"mac": mac, "name": ""}]
+        self._show_devices()
+
+    def _guard(self) -> dict:
+        """The protection as the page holds it: the saved lists, plus a device
+        blocked or unblocked here."""
+        cfg = dict(self._gateway_cfg.get("guard") or {})
+        if self._edited_devices is not None:
+            cfg["devices"] = self._edited_devices
+        return cfg
+
+    def _collect_guard(self) -> dict:
+        cfg = dict(self._guard())
+        on = self.protection.isChecked()
+        cfg["enabled"] = on
+        cfg["block_lan"] = self.block_lan.isChecked()
+        for key, _label in self._LISTS:
+            # Off: nothing is saved for it, so the lists cannot block Done
+            # either. What the user typed stays in the box.
+            cfg[key] = self._text(key) if on else []
+        return hotspot_guard_mod.cleaned(cfg)
+
     def _fields(self) -> dict:
         return {"ssid": self.ssid.text().strip(), "password": self.password.text(),
                 "security": self.security.currentData(), "band": self.band.currentData()}
@@ -982,6 +1299,11 @@ class _HotspotPage(QWidget):
         # Empty is fine: a password is made the first time the hotspot starts.
         if pw and not (8 <= len(pw) <= 63 and all(" " <= ch <= "~" for ch in pw)):
             return tr("The hotspot password must be 8 to 63 plain characters (A-Z, 0-9, symbols).")
+        if self._linux:
+            guard = self._collect_guard()
+            why = hotspot_guard_mod.problem(guard, self._gateway_subnet())
+            if why:
+                return tr("Hotspot protection: {why}", why=why)
         return None
 
     def collect(self) -> dict:
@@ -998,7 +1320,58 @@ class _HotspotPage(QWidget):
         if self.hidden is not None and self.isolation is not None:
             out.update(hidden=self.hidden.isChecked(),
                        isolation=self.isolation.isChecked())
+        if self._linux:
+            out["guard"] = self._collect_guard()
         return out
+
+    # -- applying a saved change to a running hotspot ------------------------
+    # The page never loads the rules itself: the connection owns the interface
+    # the rules name, so it does the call and the page shows what came of it.
+
+    def needs_restart(self) -> bool:
+        """Would saving this change the sites dnsmasq reads?"""
+        return self._sites_changed()
+
+    def has_running_hotspot(self) -> bool:
+        """Is a hotspot of ours up, so a saved change has somewhere to go?"""
+        return self._connection is not None and self._connection.hotspot_running()
+
+    def restart_running_hotspot(self, gateway_cfg: dict) -> None:
+        """Bring the running hotspot back up on what the dialog holds, the new
+        sites included. Raises when it cannot, so the window can say why."""
+        self._connection.restart_hotspot(gateway_cfg)
+
+    def apply_protection(self, guard_cfg: dict) -> None:
+        """Put the saved protection onto the running hotspot without
+        restarting it. Raises when it cannot, so the window can say why."""
+        self._connection.apply_protection(guard_cfg)
+
+    def show_failure(self, why: str) -> None:
+        """Say the change did not take, and that the old rules are still on."""
+        self._failure.setText(tr("The hotspot protection could not be changed; "
+                                 "the old rules are still on. {why}", why=why))
+        self._failure.setVisible(True)
+
+    def show_restart_failure(self, why: str) -> None:
+        """Say the restart did not take. The stop worked, so nothing is up and
+        "the old rules are still on" would promise what is not there."""
+        self._failure.setText(tr("The hotspot could not start again. {why}", why=why))
+        self._failure.setVisible(True)
+
+    def _run_async(self, fn, done) -> None:
+        worker = Worker(fn)
+
+        def finish(result=None, error=None):
+            try:
+                self._workers.discard(worker)
+                done(result=result, error=error)
+            except RuntimeError:
+                pass  # the window died between start and delivery
+
+        worker.signals.finished.connect(lambda r: finish(result=r))
+        worker.signals.error.connect(lambda e: finish(error=e))
+        self._workers.add(worker)
+        QThreadPool.globalInstance().start(worker)
 
 
 class _ForwardsPage(QWidget):
@@ -1120,10 +1493,13 @@ class _ForwardsPage(QWidget):
                  "network": r["network"].currentData(), "lan": r["lan"].isChecked()}
                 for r in self._rows]
 
-    def problem(self, exits_cfg: dict | None = None) -> str | None:
+    def problem(self, exits_cfg: dict | None = None,
+                proxy_ports: list[int] | None = None) -> str | None:
         """Why these forwards can't be saved, or None. `exits_cfg` is the
-        multi-exit setting about to be saved, whose port they must not take."""
+        multi-exit setting about to be saved and `proxy_ports` the local
+        proxies' ports, both of which hold a port a forward must not take."""
         taken = forwards_mod.taken_ports(self._core_cfg, exits_cfg or self._exits_cfg)
+        taken |= forwards_mod.own_ports(proxy_ports or [])
         for item in self.collect():
             if not item["enabled"]:
                 continue  # a switched-off row is never rendered
@@ -1247,6 +1623,16 @@ class _LocalProxyPage(QWidget):
             },
             "default_fp": self.default_fp.currentData() or "",
         }
+
+    def problem(self, proxy_ports: list[int] | None = None) -> str | None:
+        """Why this port can't be saved, or None. A local proxy on the same
+        port would put two inbounds on one 127.0.0.1 port, and Xray's own DNS
+        and stats ports are not free either."""
+        port = self.socks_port.value()
+        if port in (proxy_ports or ()):
+            return tr("Local proxy: port {port} is already used by a local proxy "
+                      "port.", port=port)
+        return exits_mod.port_problem(port, self._core_cfg)
 
     def apply_to(self, target: dict) -> None:
         target.update(self.collect())
@@ -1720,7 +2106,8 @@ class SettingsWindow(QDialog):
         self._pages["anti-filter"] = _AntiFilterPage(core_cfg)
         self._pages["local-proxy"] = _LocalProxyPage(core_cfg)
         self._pages["geo-data"] = _GeoDataPage(geo_cfg)
-        self._pages["hotspot"] = _HotspotPage(self._settings.get("gateway") or {})
+        self._pages["hotspot"] = _HotspotPage(self._settings.get("gateway") or {},
+                                              connection=self._connection)
         self._pages["startup"] = _StartupPage(startup_cfg)
         self._pages["security"] = SecurityPage(self._settings, connection=self._connection)
         self._pages["general"]._security_page = self._pages["security"]
@@ -1810,6 +2197,21 @@ class SettingsWindow(QDialog):
         if problem:
             self._show_status(problem)
             return
+        # Dnsmasq reads the site file when the hotspot starts, so a
+        # change to the site list is the one change that needs a restart -- and
+        # only when a hotspot of ours is up to restart. The question comes
+        # before anything is collected: "No" leaves the dialog open with what
+        # was typed still in it.
+        sites = self._pages["hotspot"].needs_restart()
+        running = self._pages["hotspot"].has_running_hotspot()
+        if sites and running:
+            answer = QMessageBox.question(
+                self, tr("Hotspot"),
+                tr("The hotspot will restart to apply the new sites."),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if answer != QMessageBox.Yes:
+                return
+        restart = sites and running
         self._busy = True
         self.btn_done.setEnabled(False)
         self._show_status(tr("Validating…"))
@@ -1859,9 +2261,59 @@ class SettingsWindow(QDialog):
                 QMessageBox.information(
                     self, tr("Language"),
                     tr("Restart sushTun to apply the new language."))
-            self.accept()
+            # The settings are saved, so a change made
+            # here has to reach a hotspot that is already running. Off the UI
+            # thread like the window's other network work, and its refusal is
+            # shown on the page rather than only logged.
+            self._protect_running_hotspot(restart)
+            # A change on its way to a running hotspot keeps the window open:
+            # _protected() closes it, or shows the refusal, when it lands.
+            if not self._busy:
+                self.accept()
 
         self._run_async(work, done)
+
+    def _protect_running_hotspot(self, restart: bool) -> None:
+        """Put what was just saved onto the running hotspot, off the UI thread,
+        and show the reason when it refuses. Does nothing with no hotspot of
+        ours up: the next start reads the settings itself."""
+        page = self._pages["hotspot"]
+        page._failure.hide()
+        if not page.has_running_hotspot():
+            return
+        # The restart gets the whole gateway dict, guard included: security,
+        # band, hidden and isolation belong to the gateway, and a restart
+        # reading only the guard brings the hotspot back weaker than it went
+        # down. The window saves the file only after the window closes, so the
+        # page hands over what it collected.
+        gateway_cfg = page.collect()
+
+        def work():
+            if restart:
+                page.restart_running_hotspot(gateway_cfg)
+            else:
+                page.apply_protection(gateway_cfg["guard"])
+
+        self._busy = True
+        self.btn_done.setEnabled(False)
+        self._run_async(work, lambda result=None, error=None: self._protected(
+            page, error, restart))
+
+    def _protected(self, page, error, restart: bool) -> None:
+        """What the live change came to: the window closes on success and says
+        why on the page when the hotspot refused it. A restart that failed left
+        nothing running, so it says that and not "the old rules are still on"."""
+        self._busy = False
+        self.btn_done.setEnabled(True)
+        if error:
+            why = str(error)
+            if restart:
+                page.show_restart_failure(why)
+            else:
+                page.show_failure(why)
+            self._show_status(why)
+            return
+        self.accept()
 
     def _apply_all(self) -> None:
         """Apply all pages' collected values to _settings."""
@@ -1874,6 +2326,9 @@ class SettingsWindow(QDialog):
         self._pages["startup"].apply_to(self._settings.setdefault("startup", {}))
         self._pages["security"].apply_to(self._settings)
         self._pages["language"].apply_to(self._settings)
+        # The hotspot page carries no apply_to: its collect() keeps the
+        # gateway's own on/off keys, so it is assigned whole, like values().
+        self._settings["gateway"] = self._pages["hotspot"].collect()
         # updates extra fields are carried through
         self._settings["updates"] = {
             **self._settings.get("updates", {}),

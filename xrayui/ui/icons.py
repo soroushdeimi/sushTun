@@ -28,6 +28,12 @@ _PATHS: dict[str, str] = {
         '<path d="M8 2v12M4 5h7.5l1.5 1.5L11.5 8H4zM12 9H4.5L3 10.5 4.5 12H12z"/>'
     ),
     "activity": '<path d="M2 8.5h2.5l1.5-4 2.5 7 1.5-3H14"/>',
+    "network": (
+        '<circle cx="8" cy="3.5" r="1.8"/>'
+        '<circle cx="3.5" cy="12.5" r="1.8"/>'
+        '<circle cx="12.5" cy="12.5" r="1.8"/>'
+        '<path d="M8 5.3v3.2M8 8.5 4.6 11M8 8.5 11.4 11"/>'
+    ),
     "hotspot": (
         '<path d="M2.5 6.5a8 8 0 0 1 11 0M4.5 8.8a5 5 0 0 1 7 0'
         'M6.6 11a2 2 0 0 1 2.8 0"/>'
@@ -68,6 +74,11 @@ _PATHS: dict[str, str] = {
     "chains": (
         '<rect x="1.5" y="5.5" width="8" height="5" rx="2.5"/>'
         '<rect x="6.5" y="5.5" width="8" height="5" rx="2.5"/>'
+    ),
+    "routes": (
+        '<circle cx="3.5" cy="12" r="1.6"/><circle cx="12.5" cy="4" r="1.6"/>'
+        '<path d="M3.5 10.4V9a3 3 0 0 1 3-3H9L11 4.6M6 6q2.4 0 3.5 2.5L11 11"/>'
+        '<circle cx="12.5" cy="12" r="1.6"/>'
     ),
 }
 

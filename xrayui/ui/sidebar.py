@@ -1,6 +1,8 @@
 """Sidebar for the macOS-style sidebar window (Direction A)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
@@ -61,13 +63,22 @@ class PlaceholderSubscriptionList(QWidget):
 class Sidebar(QFrame):
     """Full-height sidebar with navigation items, subscription list, and bottom actions."""
 
-    pageSelected = Signal(int)   # 0=Servers … 4=Activity
+    # The page number the clicked item opens, NOT the item's own index: the
+    # first item (Routes) opens the window's last page. See _add_nav().
+    pageSelected = Signal(int)
     settingsRequested = Signal()
     hotspotToggled = Signal(bool)
 
     def __init__(self, traffic_lights: QWidget | None = None,
-                 parent: QWidget | None = None) -> None:
+                 parent: QWidget | None = None,
+                 pages: Sequence[int] | None = None) -> None:
         super().__init__(parent)
+        # *pages*: the page number each nav item opens, in the order the items
+        # are built. The window owns those numbers (main_window.PAGE_*), and
+        # they are NOT the item indices -- Routes is the first item and the
+        # last page. Left out, an item opens the page of its own index, which
+        # is what every item did before Routes was added.
+        self._pages: list[int] = list(pages) if pages else []
         self.setObjectName("Sidebar")
         self.setFixedWidth(212)
         # A selector keeps the edge line on the sidebar itself; an unscoped
@@ -95,7 +106,10 @@ class Sidebar(QFrame):
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self._nav_items: list[SidebarItem] = []
+        # The page number each item opens, in the same order as _nav_items.
+        self._nav_pages: list[int] = []
 
+        self.item_routes = self._add_nav(tr("Routes"), "routes")
         self.item_servers = self._add_nav(tr("Servers"), "servers")
         self.item_subs = self._add_nav(tr("Subscriptions"), "subscriptions")
         self.item_routing = self._add_nav(tr("Routing"), "routing")
@@ -103,6 +117,10 @@ class Sidebar(QFrame):
         self.item_activity = self._add_nav(tr("Activity"), "activity")
         self.item_chains = self._add_nav(tr("Chains"), "chains")
         self.item_servers.setChecked(True)
+        set_help(self.item_routes,
+                 tr("Every line that leaves this computer: your tunnels, the "
+                    "main server, what goes direct and what is blocked."),
+                 tr("Want to know where your traffic goes? Look here first."))
         set_help(self.item_servers,
                  tr("Your list of servers: pick one, test how fast they are, and "
                     "connect."),
@@ -190,10 +208,14 @@ class Sidebar(QFrame):
     # ── helpers ───────────────────────────────────────────────────────────
 
     def _add_nav(self, text: str, icon_name: str) -> SidebarItem:
+        """One nav row, and the page it opens: the window's *pages* entry for
+        this item when it gave a list, else the row's own index."""
         item = SidebarItem(text, icon_name, self)
         idx = len(self._nav_items)
         self._nav_group.addButton(item, idx)
-        item.clicked.connect(lambda _c, i=idx: self.pageSelected.emit(i))
+        opens = self._pages[idx] if idx < len(self._pages) else idx
+        self._nav_pages.append(opens)
+        item.clicked.connect(lambda _c, i=opens: self.pageSelected.emit(i))
         self._nav_items.append(item)
         self.layout().addWidget(item)
         return item
@@ -236,6 +258,16 @@ class Sidebar(QFrame):
         if not supported and reason:
             self.btn_gateway.setToolTip(reason)
 
-    def set_current_page(self, index: int) -> None:
-        if 0 <= index < len(self._nav_items):
-            self._nav_items[index].setChecked(True)
+    def page_of_item(self, index: int) -> int:
+        """The page number the item at *index* opens, or -1 past the end."""
+        if 0 <= index < len(self._nav_pages):
+            return self._nav_pages[index]
+        return -1
+
+    def set_current_page(self, page: int) -> None:
+        """Tick the item that opens *page*. Takes a page number, not an item
+        index: the two differ for the first item."""
+        for index, opens in enumerate(self._nav_pages):
+            if opens == page:
+                self._nav_items[index].setChecked(True)
+                return

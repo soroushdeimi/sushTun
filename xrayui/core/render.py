@@ -13,14 +13,17 @@ import logging
 from pathlib import Path
 
 from .. import paths
-from . import ai_lock, chains, coreopts, fsio, outbounds
+from . import ai_lock, chains, coreopts, fsio, outbounds, xraycore
 from . import dns as dns_mod
 from . import exits as exits_mod
 from . import forwards as forwards_mod
+from . import localproxies as localproxies_mod
 from . import routing as routing_mod
 from . import serverless as serverless_mod
 from . import settings as app_settings
+from . import siteroutes as siteroutes_mod
 from . import strict as strict_mod
+from .lanes import xraywg as xraywg_mod
 from .metrics import STATS_API_PORT
 from .profiles import Profile
 
@@ -61,12 +64,27 @@ def _apply_dns_routing(cfg: dict, dns_rules: list[dict]) -> None:
     cfg.setdefault("routing", {}).setdefault("rules", []).extend(dns_rules)
 
 
-def _apply_routing(cfg: dict, rules: list[dict], domain_strategy: str | None) -> None:
+def _apply_routing(cfg: dict, rules: list[dict], domain_strategy: str | None,
+                   before: int | None = None) -> None:
+    """The user's own rules. *before* is the index the site routes start at:
+    their block rules go ahead of them (a blocked site stays blocked) and the
+    rest after them, so a chosen server still beats Iran-direct.
+
+    Otherwise user rules go after the template's own (dns-in / port-53 rules)
+    and any DNS routing rules _apply_dns_routing already added, so a custom
+    rule can never intercept a DNS query before it reaches dns-out.
+    """
     routing = cfg.setdefault("routing", {})
-    # User rules go after the template's own (dns-in / port-53 rules) and
-    # any DNS routing rules _apply_dns_routing already added, so a custom
-    # rule can never intercept a DNS query before it reaches dns-out.
-    routing.setdefault("rules", []).extend(rules)
+    existing = routing.setdefault("rules", [])
+    if before is None:
+        existing.extend(rules)
+    else:
+        # A blocked site stays blocked; everything else of the user's goes
+        # after the site routes, so a chosen server still beats Iran-direct.
+        blocks = [r for r in rules if r.get("outboundTag") == "block"]
+        others = [r for r in rules if r.get("outboundTag") != "block"]
+        existing[before:before] = blocks
+        existing[before + len(blocks):] = existing[before + len(blocks):] + others
     strategy = domain_strategy if domain_strategy in routing_mod.DOMAIN_STRATEGIES else None
     routing["domainStrategy"] = strategy or "IPIfNonMatch"
 
@@ -143,6 +161,9 @@ def build_text(
     serverless_cfg: dict | None = None,
     serverless_bootstrap: list[str] | None = None,
     strict_cfg: dict | None = None,
+    local_proxies: list[localproxies_mod.LocalProxy] | None = None,
+    site_routes: list[siteroutes_mod.SiteRoute] | None = None,
+    lanes: list[xraywg_mod.Lane] | None = None,
 ) -> str:
     tmpl_path = template_path or paths.config_template()
     cfg = json.loads(tmpl_path.read_text(encoding="utf-8"))
@@ -226,14 +247,45 @@ def build_text(
         # before every user rule, so a chosen exit beats Iran-direct.
         cfg.setdefault("routing", {}).setdefault("rules", []).extend(
             exits_mod.apply(cfg, exits, exits_cfg or {}, core_cfg, None if plan else profile))
+    # The main server is already in `cfg`, so this is the core the finished
+    # config really runs on; the extras are judged against it and never move
+    # the connection to the older core for one of them.
+    on_legacy = (local_proxies or site_routes) and xraycore.runs_on_legacy(cfg)
+    if local_proxies:
+        # Before every user rule, like the exits' rules, so a local proxy's
+        # server beats Iran-direct.
+        rules, warnings = localproxies_mod.apply(
+            cfg, local_proxies, core_cfg, None if plan else profile,
+            main_tag="proxy", on_legacy=on_legacy)
+        cfg.setdefault("routing", {}).setdefault("rules", []).extend(rules)
+        for warning in warnings:
+            logger.warning("%s", warning)
     if forwards:
         # Same slot: a forward's "through the tunnel / direct" choice must
         # hold whatever the user's routing rules say.
         cfg.setdefault("routing", {}).setdefault("rules", []).extend(
             forwards_mod.apply(cfg, forwards))
+    site_start: int | None = None
+    if site_routes or lanes:
+        # The user's own `block` rules go ahead of both (see _apply_routing).
+        site_start = len(cfg.setdefault("routing", {}).setdefault("rules", []))
+    if site_routes:
+        # After the exits' and the local proxies', before every user rule: a
+        # chosen server beats Iran-direct.
+        rules, warnings = siteroutes_mod.apply(
+            cfg, site_routes, core_cfg, None if plan else profile, on_legacy=on_legacy)
+        cfg.setdefault("routing", {}).setdefault("rules", []).extend(rules)
+        for warning in warnings:
+            logger.warning("%s", warning)
+    if lanes:
+        # Same slot again, and the last of them: a lane's range must beat the
+        # user's direct rules, or "private ranges go direct" would take
+        # 192.168.50.0/24 away from the lane that owns it. Both kinds in one
+        # call, so their rules are sorted together.
+        xraywg_mod.apply_all(cfg, lanes)
 
     if routing_rules:
-        _apply_routing(cfg, routing_rules, domain_strategy)
+        _apply_routing(cfg, routing_rules, domain_strategy, before=site_start)
     if profile.protocol == "http":
         cfg.setdefault("routing", {}).setdefault("rules", []).append(
             {"type": "field", "network": "udp", "outboundTag": "block"}
@@ -293,6 +345,9 @@ def build(
     serverless_cfg: dict | None = None,
     serverless_bootstrap: list[str] | None = None,
     strict_cfg: dict | None = None,
+    local_proxies: list[localproxies_mod.LocalProxy] | None = None,
+    site_routes: list[siteroutes_mod.SiteRoute] | None = None,
+    lanes: list[xraywg_mod.Lane] | None = None,
 ) -> Path:
     out = paths.runtime_config()
     # Forward by keyword: a positional forward silently mis-binds the next time
@@ -318,5 +373,8 @@ def build(
         serverless_cfg=serverless_cfg,
         serverless_bootstrap=serverless_bootstrap,
         strict_cfg=strict_cfg,
+        local_proxies=local_proxies,
+        site_routes=site_routes,
+        lanes=lanes,
     ))
     return out

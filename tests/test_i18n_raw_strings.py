@@ -39,6 +39,8 @@ _ALLOWLIST = {
     "10.0.0.0/8\ngeoip:ir",
     "domain:example.com\nfull:exact.example.com\ngeosite:google\nkeyword:ads",
     "443 or 1000-2000 or 80,443,8000-9000",
+    "example.com\nhttps://news.example.com/page",
+    "10.20.0.0/16",
 }
 
 

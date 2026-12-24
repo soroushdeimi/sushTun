@@ -284,9 +284,46 @@ def _wifi_devices_all() -> list[tuple[str, str]]:
     return [tuple(line.split(":", 1)) for line in out.splitlines() if ":" in line]
 
 
-def _linux_running() -> bool:
-    out = proc.run(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"]).stdout
-    return AP_CON in out.splitlines()
+def running_iface() -> str:
+    """The interface our hotspot runs on, or "" when it is not up.
+
+    Read from NetworkManager rather than assumed: the access point runs on the
+    Wi-Fi card itself when that card is idle, and on AP_IFACE only when the card
+    is already carrying the client link.
+    """
+    if not IS_LINUX:
+        return ""
+    try:
+        out = proc.run(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show",
+                        "--active"], timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""  # no NetworkManager here, so no hotspot of ours either
+    for line in out.splitlines():
+        name, _, dev = line.partition(":")
+        if name == AP_CON:
+            return dev.strip()
+    return ""
+
+
+def running() -> bool:
+    """Is a hotspot of ours up right now? Windows' own Mobile hotspot is not
+    ours to restart, so there it is always False."""
+    return bool(running_iface())
+
+
+def planned_iface() -> str:
+    """The interface `start_linux` will put the access point on, before it
+    starts: the Wi-Fi card itself when the card is idle, and our virtual
+    interface when the card is already carrying the client link.
+
+    The rules name this interface, so guessing it blocks nobody on every
+    computer that is on Ethernet rather than Wi-Fi.
+    """
+    devices = _wifi_devices()
+    if not devices:
+        return ""
+    dev, state = devices[0]
+    return AP_IFACE if state == "connected" else dev
 
 
 SECURITY_CHOICES = ("wpa2", "wpa3")

@@ -255,6 +255,14 @@ def test_macos_teardown_also_removes_the_old_half_routes(monkeypatch):
     assert ["route", "-n", "delete", "-host", "203.0.113.10"] in calls
 
 
+def test_a_lane_route_is_one_command_and_names_the_address(monkeypatch):
+    # The lanes' own host route: nothing else of the table goes with it, or a
+    # guarded reconnect would open the machine.
+    net, calls = _fake_mac(monkeypatch, {})
+    net.remove_host_route("203.0.113.20")
+    assert calls == [["route", "-n", "delete", "-host", "203.0.113.20"]]
+
+
 def test_offline_is_not_another_vpn(monkeypatch):
     net, _ = _fake_mac(monkeypatch, {("route", "-n", "get", "1.1.1.1"): (1, "")})
     assert net.mac_other_vpn("en0") is None

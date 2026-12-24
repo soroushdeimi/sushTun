@@ -24,6 +24,10 @@ dependencies.
 ## Screenshots
 
 <p align="center">
+  <img alt="The Routes page: one map of where your traffic goes" src="docs/screenshots/routes.png" width="100%">
+</p>
+
+<p align="center">
   <img alt="The Servers page, connected, with exit-country flags" src="docs/screenshots/servers.png" width="100%">
 </p>
 
@@ -47,6 +51,17 @@ dependencies.
   WireGuard `.conf`, raw JSON, or a QR code; test real delay or TCP ping (one
   server or a whole selection), switch to the fastest, and copy a share
   link/QR straight from the table.
+- **Other VPNs beside your main server** — add a WireGuard `.conf` or an OpenVPN `.ovpn`
+  and choose which ranges go through it, for example the office network, while the rest
+  keeps using your main server. It never takes the default route or a range that already
+  belongs to your own network or to another VPN. OpenVPN needs the `openvpn` program on
+  the computer (the package on Linux, OpenVPN's installer on Windows, MacPorts on macOS).
+- **Routes page** — one map of where your traffic goes: the main tunnel, each VPN, what goes
+  direct, what is blocked, local proxies and the hotspot. Click a line to change it.
+- **Network details** — the network cards and routes of this computer and who owns each one,
+  read-only, so you see what sushTun changes and what it leaves alone.
+- **One server, several jobs** — right-click a server to give it its own local proxy port, send
+  chosen sites through it, or add it to a chain, all beside the main tunnel.
 - **Proxy chains** — put several servers in a row: traffic enters through the first and
   leaves from the last. The Chains page draws the path, and Test measures the whole
   chain, shows the country you really exit from, and names the exact link that failed.
@@ -77,6 +92,8 @@ dependencies.
   and whether joined devices can see each other. On Windows the same page sets the
   name, password, security and band of the Mobile hotspot Windows itself runs; a
   field left blank keeps what Windows has.
+- **Hotspot protection** *(Linux)* — block ranges, ports, sites or single devices for the
+  guests of your hotspot only.
 - **Self-healing connection** — while connected, sushTun checks that real traffic comes
   back through the tunnel and rebuilds the connection when it does not. It can also
   move to your fastest other server, if you turn that on.

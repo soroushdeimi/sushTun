@@ -170,6 +170,9 @@ def _linux(monkeypatch, *, wifi_state="connected", phy=IW_PHY, up_rc=0):
             out = NM_STATUS.format(wifi=f"wlp2s0:wifi:{wifi_state}")
         elif args[:4] == ["nmcli", "-t", "-f", "DEVICE,STATE"]:
             out = "wlp2s0:connected\n" + ("sushap0:disconnected\n" if vif["exists"] else "")
+        elif args[:6] == ["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show"]:
+            # The interface our hotspot runs on, as NetworkManager reports it.
+            out = f"{hotspot.AP_CON}:{'wlp2s0' if wifi_state == 'disconnected' else hotspot.AP_IFACE}\n"
         elif args == ["iw", "dev", "wlp2s0", "info"]:
             out = IW_DEV_INFO
         elif args[:2] == ["iw", "phy"]:
@@ -239,6 +242,59 @@ def test_idle_card_hosts_the_hotspot_itself(monkeypatch):
     assert "802-11-wireless.channel" not in _profile(ran)
 
 
+def test_the_planned_interface_is_what_start_linux_will_use(monkeypatch):
+    """The rules name this interface, and they are installed before
+    the access point starts, so it has to be the name NetworkManager will be
+    given -- the card itself when the card is idle, not our virtual interface.
+    """
+    _linux(monkeypatch, wifi_state="disconnected")
+    assert hotspot.planned_iface() == "wlp2s0"
+    assert hotspot.start_linux("sushTun", "secretpass") == "wlp2s0"
+    _linux(monkeypatch)
+    assert hotspot.planned_iface() == hotspot.AP_IFACE
+    assert hotspot.start_linux("sushTun", "secretpass") == hotspot.AP_IFACE
+
+
+def test_stopping_a_hotspot_on_the_card_leaves_the_card_alone(monkeypatch):
+    """An idle card hosts the hotspot itself, so a stop that removes the
+    interface would take the user's real Wi-Fi card out of the system."""
+    ran, _vif = _linux(monkeypatch, wifi_state="disconnected")
+    assert hotspot.start_linux("sushTun", "secretpass") == "wlp2s0"
+    ran.clear()
+    hotspot.stop_linux()
+    assert not any(c[:3] == ["iw", "dev", "wlp2s0"] and c[3] == "del" for c in ran)
+    assert ["iw", "dev", hotspot.AP_IFACE, "info"] in ran  # only the virtual one is looked at
+
+
+def test_the_running_interface_is_read_from_networkmanager(monkeypatch):
+    """After an app restart the interface is not known, and
+    assuming the virtual one misses the hotspot that runs on the Wi-Fi card."""
+    monkeypatch.setattr(hotspot, "IS_LINUX", True)
+    monkeypatch.setattr(hotspot, "IS_WIN", False)
+    monkeypatch.setattr(hotspot.proc, "run", lambda args, **_k: types.SimpleNamespace(
+        returncode=0,
+        stdout=("sushTun VPN:eth0\n" + f"{hotspot.AP_CON}:wlp2s0\n"), stderr=""))
+    assert hotspot.running_iface() == "wlp2s0"
+    assert hotspot.running() is True
+
+
+def test_no_hotspot_of_ours_has_no_running_interface(monkeypatch):
+    monkeypatch.setattr(hotspot, "IS_LINUX", True)
+    monkeypatch.setattr(hotspot, "IS_WIN", False)
+    monkeypatch.setattr(hotspot.proc, "run", lambda args, **_k: types.SimpleNamespace(
+        returncode=0, stdout="sushTun VPN:eth0\n", stderr=""))
+    assert hotspot.running_iface() == ""
+    assert hotspot.running() is False
+
+
+def test_a_platform_with_no_hotspot_reports_no_interface(monkeypatch):
+    monkeypatch.setattr(hotspot, "IS_LINUX", False)
+    monkeypatch.setattr(hotspot.proc, "run", lambda args, **_k: types.SimpleNamespace(
+        returncode=0, stdout="", stderr=""))
+    assert hotspot.running_iface() == ""
+    assert hotspot.running() is False
+
+
 def test_failed_start_leaves_nothing_behind(monkeypatch):
     ran, vif = _linux(monkeypatch, up_rc=4)
     with pytest.raises(RuntimeError, match="did not start: Error: Connection activation failed"):
@@ -260,11 +316,14 @@ def test_disable_takes_the_linux_hotspot_down(monkeypatch):
 def test_hotspot_password_is_made_once_and_kept(monkeypatch, tmp_path):
     from xrayui import paths
     from xrayui.core import connection
+    from xrayui.core import settings as app_settings
     monkeypatch.setattr(paths, "base_dir", lambda: tmp_path)
 
-    ssid, first = connection._hotspot_credentials()
-    assert ssid == "sushTun" and 8 <= len(first) <= 63
-    assert connection._hotspot_credentials() == (ssid, first)  # phones rejoin by themselves
+    first = connection._hotspot_credentials(app_settings.load()["gateway"])
+    assert first[0] == "sushTun" and 8 <= len(first[1]) <= 63
+    # Made once and kept: the saved one is what a second start uses.
+    assert connection._hotspot_credentials(
+        app_settings.load()["gateway"]) == first
 
 
 def test_linux_connect_starts_the_hotspot_and_says_how_to_join(monkeypatch, tmp_path):
@@ -278,6 +337,7 @@ def test_linux_connect_starts_the_hotspot_and_says_how_to_join(monkeypatch, tmp_
     app_settings.save(settings)
     monkeypatch.setattr(connection, "IS_WIN", False)
     monkeypatch.setattr(connection.hotspot, "supported", lambda: True)
+    monkeypatch.setattr(connection.hotspot, "planned_iface", lambda: hotspot.AP_IFACE)
     monkeypatch.setattr(connection.hotspot, "start_linux",
                         lambda ssid, pw, **kw: hotspot.AP_IFACE)
 
@@ -359,6 +419,9 @@ def _gateway_conn(monkeypatch, tmp_path):
     app_settings.save(settings)
     monkeypatch.setattr(connection, "IS_WIN", False)
     monkeypatch.setattr(connection.hotspot, "supported", lambda: True)
+    # The interface the rules name before the start: this Mac has no Wi-Fi
+    # card for planned_iface() to read, and the start's own answer is below.
+    monkeypatch.setattr(connection.hotspot, "planned_iface", lambda: hotspot.AP_IFACE)
     return connection.Connection()
 
 
@@ -704,3 +767,15 @@ def test_localized_nmcli_does_not_replace_connected_wifi(monkeypatch):
     profile = _profile(ran)
     assert profile[profile.index("ifname") + 1] == hotspot.AP_IFACE
     assert profile[profile.index("ssid") + 1] == "تهران 🚀"
+
+
+def test_a_computer_without_networkmanager_has_no_running_hotspot(monkeypatch):
+    """The recovery after a crash asks this on every Linux: it must not raise."""
+    def missing(args, **_k):
+        raise FileNotFoundError(args[0])
+
+    monkeypatch.setattr(hotspot, "IS_LINUX", True)
+    monkeypatch.setattr(hotspot, "IS_WIN", False)
+    monkeypatch.setattr(hotspot.proc, "run", missing)
+    assert hotspot.running_iface() == ""
+    assert hotspot.running() is False

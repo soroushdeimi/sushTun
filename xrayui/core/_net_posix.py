@@ -532,6 +532,20 @@ def replace_host_route(server_ip: str, gateway: str) -> None:
         add_host_route(server_ip, gateway)
 
 
+def remove_host_route(server_ip: str) -> None:
+    """One pinned host route out, and nothing else.
+
+    `remove_routes()` takes the tunnel's /1 routes and the kill switch
+    blackholes with it, which is right for a teardown and wrong for a lane: a
+    guarded reconnect or a roam would open the machine for the length of one
+    delete.
+    """
+    if IS_MAC:
+        _run_best_effort(["route", "-n", "delete", "-host", server_ip])
+    else:
+        _run_best_effort(["ip", "route", "del", server_ip])
+
+
 def mac_ensure_scoped_default(iface: str, gateway: str) -> bool:
     """Give `iface` its own (scoped) default route if it lost it. True if added.
 

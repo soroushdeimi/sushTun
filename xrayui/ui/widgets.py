@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from ..core import share as share_mod
 from ..core.profiles import Profile
 from ..i18n import ltr, tr
-from . import clipboard_bridge
+from . import clipboard_bridge, server_actions
 from .flags import FLAG_H, FLAG_W
 from .help import set_help
 from .server_table import (
@@ -36,10 +36,13 @@ from .server_table import (
     COL_NAME,
     COL_SUB,
     COL_TYPE,
+    COL_USED,
     OPTIONAL_COLUMNS,
     ProfileFilterProxy,
     ProfileTableModel,
     QrDialog,
+    ServerUse,
+    UsedForDelegate,
 )
 from .theme import ERR, MUTED, OK, WARN
 
@@ -167,6 +170,11 @@ class _ServerTableCore(QWidget):
     useFastestRequested = Signal(str)
     removeFailedRequested = Signal()
     removeDuplicatesRequested = Signal()
+    connectServerRequested = Signal(str)
+    localProxyRequested = Signal(str)
+    siteRoutesRequested = Signal(str)
+    chainRequested = Signal(str)
+    dialogDone = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -206,6 +214,7 @@ class _ServerTableCore(QWidget):
         # Transport already implies Type; both stay in the header menu.
         self.table.setColumnHidden(COL_TYPE, True)
         self.table.setColumnHidden(COL_SUB, True)
+        self.table.setItemDelegateForColumn(COL_USED, UsedForDelegate(self.table))
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._show_header_menu)
 
@@ -335,7 +344,7 @@ class _ServerTableCore(QWidget):
         # Just the ● marker moves, no reset -- selecting a row to activate
         # it must not disturb a multi-selection made for Test/Delete.
         self.model.set_active_uid(uid)
-        if self.proxy.sorted_column == COL_ACTIVE:
+        if self.proxy.sorted_column in (COL_ACTIVE, COL_USED):
             self.proxy.reapply_sort()
 
     def set_results(self, results: dict) -> None:
@@ -346,6 +355,11 @@ class _ServerTableCore(QWidget):
     def set_sub_names(self, names: dict) -> None:
         self.model.set_sub_names(names)
         if self.proxy.sorted_column == COL_SUB:
+            self.proxy.reapply_sort()
+
+    def set_uses(self, uses: dict[str, ServerUse]) -> None:
+        self.model.set_uses(uses)
+        if self.proxy.sorted_column == COL_USED:
             self.proxy.reapply_sort()
 
     def update_result(
@@ -486,6 +500,34 @@ class _ServerTableCore(QWidget):
         dlg.exec()
         dlg.deleteLater()
 
+    # -- the three "use at the same time" dialogs -------------------------
+    # What each dialog reads is filled in by the consumer (the window owns the
+    # settings and the chain store); a bare table simply offers nothing extra.
+    dialog_data: Callable[[str], dict] | None = None
+
+    def _run_dialog(self, kind: str, uid: str) -> None:
+        """Run one of the server_actions dialogs and hand it back to the
+        consumer through dialogDone. A cancelled dialog does nothing, and so
+        does one the user left without an outcome."""
+        p = self._profile(uid)
+        data = (self.dialog_data(uid) if self.dialog_data else {}) or {}
+        make = {
+            "local": lambda: server_actions.LocalProxyDialog(
+                p, data.get("ports", set()), data.get("existing"), self),
+            "sites": lambda: server_actions.SiteRoutesDialog(
+                p, data.get("owners", {}), data.get("routes", []), self),
+            "chain": lambda: server_actions.ChainDialog(
+                p, data.get("chains", []), data.get("profiles", []), self),
+        }[kind]()
+        if not make.exec():
+            make.deleteLater()
+            return
+        outcome = make.outcome
+        make.deleteLater()
+        if outcome is None:
+            return
+        self.dialogDone.emit((make, outcome))
+
     def _build_context_menu(self, uids: list[str]) -> QMenu | None:
         if not uids:
             return None
@@ -493,15 +535,36 @@ class _ServerTableCore(QWidget):
         menu.setToolTipsVisible(True)
         if len(uids) == 1:
             uid = uids[0]
+            set_help(menu.addAction(tr("Connect to this server"),
+                                    lambda: self.connectServerRequested.emit(uid)),
+                     tr("Makes this the active server and connects in one click, so "
+                        "everything on this computer uses it."),
+                     tr("Found a quick one? Right-click it and connect."))
             set_help(menu.addAction(tr("Set active"), lambda: self.activated.emit(uid)),
                      tr("Makes this the server that Connect uses."),
                      tr("Found a quick one? Set it active, then connect."))
-            set_help(menu.addAction(tr("Edit"), lambda: self.editRequested.emit(uid)),
-                     tr("Opens this server's details so you can change them."),
-                     tr("Fix a typo in the name, or swap in a new port."))
-            set_help(menu.addAction(tr("Clone"), lambda: self.duplicateRequested.emit(uid)),
-                     tr("Makes a copy you can tweak without touching the original."),
-                     tr("Try a different port on a copy, and keep the working one safe."))
+            menu.addSeparator()
+            at_once = menu.addMenu(tr("Use at the same time"))
+            set_help(at_once.menuAction(),
+                     tr("Ways to use this server besides the main connection: a port "
+                        "of its own, some sites of their own, or a chain."),
+                     tr("One app on its own port while the rest stays on the tunnel."))
+            set_help(at_once.addAction(tr("Local proxy on a port…"),
+                                       lambda: self._run_dialog("local", uid)),
+                     tr("A port of its own on 127.0.0.1, speaking SOCKS5 and HTTP, "
+                        "that always leaves through this server."),
+                     tr("Give your download manager a port and keep the rest."))
+            set_help(at_once.addAction(tr("Send sites through this server…"),
+                                       lambda: self._run_dialog("sites", uid)),
+                     tr("Lists the sites that always leave through this server; every "
+                        "other site is untouched."),
+                     tr("The sites that only open from this country."))
+            set_help(at_once.addAction(tr("Add to chain…"),
+                                       lambda: self._run_dialog("chain", uid)),
+                     tr("Adds this server as the last hop of a chain, or starts a new "
+                        "chain with it."),
+                     tr("A relay inside the country, then this server abroad."))
+            at_once.setToolTipsVisible(True)
         set_help(menu.addAction(tr("Test real delay"),
                                 lambda: self.testRealDelayRequested.emit(uids)),
                  tr("Loads a small page through the selected server(s) and times it."),
@@ -518,6 +581,14 @@ class _ServerTableCore(QWidget):
             set_help(menu.addAction(tr("Show QR"), lambda: self._show_qr(uids[0])),
                      tr("Shows this server's link as a QR code another phone can scan."),
                      tr("Set up your phone by pointing its camera at the screen."))
+            menu.addSeparator()
+            set_help(menu.addAction(tr("Edit"), lambda: self.editRequested.emit(uids[0])),
+                     tr("Opens this server's details so you can change them."),
+                     tr("Fix a typo in the name, or swap in a new port."))
+            set_help(menu.addAction(tr("Clone"),
+                                    lambda: self.duplicateRequested.emit(uids[0])),
+                     tr("Makes a copy you can tweak without touching the original."),
+                     tr("Try a different port on a copy, and keep the working one safe."))
         menu.addSeparator()
         set_help(menu.addAction(tr("Delete"), lambda: self._delete_selected(uids)),
                  tr("Removes the selected server(s) from your list."),

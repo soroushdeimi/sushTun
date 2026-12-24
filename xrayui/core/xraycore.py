@@ -113,37 +113,46 @@ def _has_server(out: dict) -> bool:
     return bool(settings.get("address"))
 
 
+def _address_of(out: dict):
+    """The server address an outbound dials, or None."""
+    settings = out.get("settings")
+    if not isinstance(settings, dict):
+        return None
+    for key in ("vnext", "servers"):
+        rows = settings.get(key)
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict) and row.get("address"):
+                    return row["address"]
+    return settings.get("address")
+
+
 def needs_legacy(cfg: dict) -> bool:
     """True when any outbound in `cfg` the main core would refuse and the
     server address is not a private IP literal. Never raises: a malformed
     config simply reads as "does not need legacy"."""
     if not isinstance(cfg, dict):
         return False
-    outbounds = cfg.get("outbounds")
-    if not isinstance(outbounds, list):
-        return False
-    for out in outbounds:
-        if not isinstance(out, dict):
-            continue
-        if not _needs(out):
-            continue
-        settings = out.get("settings")
-        address = None
-        if isinstance(settings, dict):
-            for key in ("vnext", "servers"):
-                rows = settings.get(key)
-                if isinstance(rows, list):
-                    for row in rows:
-                        if isinstance(row, dict) and row.get("address"):
-                            address = row["address"]
-                            break
-                if address is not None:
-                    break
-            if address is None and settings.get("address"):
-                address = settings["address"]
-        if not _private(address):
-            return True
-    return False
+    return any(needs_legacy_out(out) for out in cfg.get("outbounds") or []
+               if isinstance(out, dict))
+
+
+def needs_legacy_out(out: dict) -> bool:
+    """Whether the newer core refuses this one outbound (a plaintext server
+    on a public address). Used to split extras from the main server."""
+    return isinstance(out, dict) and _needs(out) and not _private(_address_of(out))
+
+
+def legacy_reason(out: dict) -> str | None:
+    """Why the newer core refuses this one outbound, in the words the app
+    shows, or None. The caller names the server; this names the setting."""
+    if not needs_legacy_out(out):
+        return None
+    protocol = (out.get("protocol") or "").lower()
+    if protocol == "trojan":
+        return "has no TLS"
+    # VLESS without encryption and Shadowsocks "none" read the same to the user.
+    return "has no encryption"
 
 
 def _has_masque(cfg: dict) -> bool:
@@ -157,12 +166,19 @@ def _has_masque(cfg: dict) -> bool:
                for o in outbounds)
 
 
+def runs_on_legacy(cfg: dict) -> bool:
+    """Which core the finished config really runs on: the older one when it
+    needs it, its binary is there and nothing in it the older core cannot.
+    Never asks the filesystem -- binary_for() is the caller that does."""
+    return (not _has_masque(cfg) and needs_legacy(cfg)
+            and paths.legacy_xray_exe().exists())
+
+
 def binary_for(cfg: dict) -> Path:
     """The core this config runs on: the legacy one when it needs it, the
     legacy binary is actually there, and nothing in the config the legacy
     core cannot run. Otherwise the main core."""
-    if (_has_masque(cfg) or not needs_legacy(cfg)
-            or not paths.legacy_xray_exe().exists()):
+    if not runs_on_legacy(cfg):
         return paths.xray_exe()
     return paths.legacy_xray_exe()
 

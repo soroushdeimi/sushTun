@@ -70,6 +70,22 @@ def _stop_leaked_log_tailers():
 
 
 @pytest.fixture(autouse=True)
+def _collect_garbage_on_the_main_thread():
+    # The app does the same (ui/gui_gc.py): a collection that starts on a
+    # worker thread can destroy a leftover dialog there and hang the suite.
+    import gc
+
+    gc.disable()
+    yield
+    try:
+        from xrayui.ui.gui_gc import collect_due
+    except ImportError:
+        gc.enable()
+        return
+    collect_due()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_health_probes(monkeypatch, request):
     # The health tick probes the internet every 20 s. Offscreen tests build
     # windows whose timers outlive them, and a real probe there would reach
@@ -97,6 +113,30 @@ def _no_real_update_checks(monkeypatch, request):
         raise OSError("real update checks are disabled in tests")
 
     monkeypatch.setattr(updates, "_default_fetch", disabled_fetch)
+
+
+@pytest.fixture(autouse=True)
+def _no_lane_thread_left():
+    # A runner nobody stopped goes on working inside the next tests, with
+    # their fakes instead of its own.
+    import threading
+
+    yield
+    left = [t for t in threading.enumerate() if t.name == "lanes" and t.is_alive()]
+    assert not left, "this test left a lane runner behind"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_network_reads(monkeypatch, request):
+    # The Routes page reads this computer's cards and routes on a worker
+    # thread. A read that outlives its test ran `ip` in the middle of the next
+    # one, inside that test's fake subprocess.
+    from xrayui.core import netview
+
+    if request.module.__name__.rpartition(".")[2] in ("test_netview", "test_lanes_machine"):
+        return  # these are about the read itself, and fake its commands
+    monkeypatch.setattr(netview, "snapshot", lambda *a, **k: netview.Snapshot(
+        ifaces=[], routes=[], default_iface="", warnings=[], errors=[]))
 
 
 def _flush_qt_widgets() -> None:

@@ -280,6 +280,17 @@ def replace_host_route(server_ip: str, gateway: str) -> None:
     add_host_route(server_ip, gateway)
 
 
+def remove_host_route(server_ip: str) -> None:
+    """One pinned host route out, and nothing else.
+
+    `remove_routes()` takes the tunnel's /1 routes and the kill switch
+    blackholes with it, which is right for a teardown and wrong for a lane: a
+    guarded reconnect or a roam would open the machine for the length of one
+    delete.
+    """
+    _run_best_effort(["route", "delete", server_ip, "mask", "255.255.255.255"])
+
+
 def _add_killswitch_v6() -> bool:
     """Blackhole IPv6 too: the tunnel is IPv4-only, so v6 would otherwise
     leave in the clear while connected. Returns True if both halves are in.
@@ -443,6 +454,7 @@ if sys.platform != "win32":
     configure_tun = _posix.configure_tun
     add_host_route = _posix.add_host_route
     replace_host_route = _posix.replace_host_route
+    remove_host_route = _posix.remove_host_route
     add_default_routes = _posix.add_default_routes
     add_killswitch_routes = _posix.add_killswitch_routes
     remove_killswitch_routes = _posix.remove_killswitch_routes
