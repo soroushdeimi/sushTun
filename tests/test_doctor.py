@@ -6,8 +6,16 @@ import dataclasses
 
 import pytest
 
-from xrayui.core.doctor import (CLOCK_TOLERANCE_S, FAILURES, STEPS, Facts,
-                                Finding, diagnose, run, site_host)
+from xrayui.core.doctor import (
+    CLOCK_TOLERANCE_S,
+    FAILURES,
+    STEPS,
+    Facts,
+    Finding,
+    diagnose,
+    run,
+    site_host,
+)
 
 # The good value of every field: the answer a healthy machine gives.
 _GOOD = {
