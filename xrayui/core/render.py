@@ -125,7 +125,7 @@ def _apply_mtu(cfg: dict, mtu: int) -> None:
             inbound.setdefault("settings", {})["mtu"] = mtu
 
 
-def _apply_stats(cfg: dict) -> None:
+def _apply_stats(cfg: dict, metrics_port: int | None = None) -> None:
     cfg["stats"] = {}
     cfg["api"] = {"tag": "api", "services": ["StatsService"]}
     cfg["policy"] = {"system": {
@@ -136,6 +136,10 @@ def _apply_stats(cfg: dict) -> None:
         "tag": "api", "listen": "127.0.0.1", "port": STATS_API_PORT,
         "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1"},
     })
+    if metrics_port is not None:
+        # The same numbers over HTTP instead of a process per read; the app
+        # keeps the connection open (core/telemetry.py).
+        cfg["metrics"] = {"listen": f"127.0.0.1:{metrics_port}"}
     rules = cfg.setdefault("routing", {}).setdefault("rules", [])
     rules.insert(0, {"type": "field", "inboundTag": ["api"], "outboundTag": "api"})
 
@@ -164,6 +168,7 @@ def build_text(
     local_proxies: list[localproxies_mod.LocalProxy] | None = None,
     site_routes: list[siteroutes_mod.SiteRoute] | None = None,
     lanes: list[xraywg_mod.Lane] | None = None,
+    metrics_port: int | None = None,
 ) -> str:
     tmpl_path = template_path or paths.config_template()
     cfg = json.loads(tmpl_path.read_text(encoding="utf-8"))
@@ -291,7 +296,7 @@ def build_text(
             {"type": "field", "network": "udp", "outboundTag": "block"}
         )
     if stats:
-        _apply_stats(cfg)
+        _apply_stats(cfg, metrics_port)
     if log_level:
         _apply_log_level(cfg, log_level)
     if dns_block:
@@ -348,6 +353,7 @@ def build(
     local_proxies: list[localproxies_mod.LocalProxy] | None = None,
     site_routes: list[siteroutes_mod.SiteRoute] | None = None,
     lanes: list[xraywg_mod.Lane] | None = None,
+    metrics_port: int | None = None,
 ) -> Path:
     out = paths.runtime_config()
     # Forward by keyword: a positional forward silently mis-binds the next time
@@ -376,5 +382,6 @@ def build(
         local_proxies=local_proxies,
         site_routes=site_routes,
         lanes=lanes,
+        metrics_port=metrics_port,
     ))
     return out
