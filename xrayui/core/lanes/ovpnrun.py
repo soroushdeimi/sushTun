@@ -398,6 +398,7 @@ class OvpnLane:
         # Nothing is started until start(): a lane that was only prepared has
         # no process and says so.
         self._proc: subprocess.Popen | None = None
+        self._device_set = False  # this run's device is there and set up
         # Every line this run wrote, and only those: a new start() puts a new
         # queue and a new reader here, so a restart never mixes two runs.
         self._lines: queue.SimpleQueue = queue.SimpleQueue()
@@ -472,6 +473,7 @@ class OvpnLane:
         )
         self._lines = queue.SimpleQueue()
         self._push_lines = []
+        self._device_set = False
         self.state = CONNECTING
         self.attempts += 1
         self._watch_output()
@@ -534,6 +536,10 @@ class OvpnLane:
                 continue
             scrubbed.append(_scrub(text, self.password))
         self.tail = (self.tail + scrubbed)[-TAIL_LINES:]
+        if up:
+            # openvpn also restarts inside one process, and then it may have
+            # made the device again.
+            self._device_set = False
         if auth:
             self.state = FAILED
             # A refused credential is not a flake: no wait is scheduled, or
@@ -555,10 +561,11 @@ class OvpnLane:
                 # Nothing the user set and nothing learned: what the server
                 # pushes is stored, and the next connect uses it.
                 self.learned = list(self.pushed.routes)
-        # Every pass, not only the one that saw the marker: the device can
-        # appear a second after openvpn says it is up.
-        if self.state == UP and IS_LINUX and self._device_up():
+        # Every pass until the device is there, not only the one that saw the
+        # marker: it can appear a second after openvpn says it is up.
+        if self.state == UP and IS_LINUX and not self._device_set and self._device_up():
             _machine().set_rp_filter(self.device)
+            self._device_set = True
         return scrubbed
 
     def _device_up(self) -> bool:

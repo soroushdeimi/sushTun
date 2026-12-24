@@ -394,10 +394,11 @@ def test_a_stop_that_raises_is_one_warning(one_lane):
     def boom():
         raise OSError("the process would not end")
 
-    first.stop = boom
+    real_stop, first.stop = first.stop, boom
     one_lane.conn.disconnect()
     assert any("WARNING" in line and "lane" in line for line in one_lane.lines)
     assert one_lane.conn._lanes_runner is None
+    real_stop()
 
 
 def test_a_replug_that_raises_is_one_warning(one_lane):
@@ -573,13 +574,14 @@ def test_a_disconnect_ends_the_lanes_of_an_app_that_crashed(one_lane, monkeypatc
     swept: list[str] = []
     monkeypatch.setattr(ovpnrun, "stop_leftovers", lambda: swept.append("s") or [])
     one_lane.conn.connect(MAIN)
-    one_lane.conn._lanes_runner = None
+    theirs, one_lane.conn._lanes_runner = one_lane.conn._lanes_runner, None
     one_lane.conn.state.set_lane_routes(["203.0.113.77"])
     one_lane.calls.clear()
     one_lane.conn.disconnect()
     assert swept == ["s"]
     assert ("remove_host_route", "203.0.113.77") in one_lane.calls
     assert one_lane.conn.state.lane_routes() == []
+    theirs.stop()
 
 
 def test_a_refused_reconnect_leaves_the_lanes_running(one_lane, monkeypatch):

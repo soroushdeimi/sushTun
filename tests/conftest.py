@@ -116,6 +116,17 @@ def _no_real_update_checks(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def _no_lane_thread_left():
+    # A runner nobody stopped goes on working inside the next tests, with
+    # their fakes instead of its own.
+    import threading
+
+    yield
+    left = [t for t in threading.enumerate() if t.name == "lanes" and t.is_alive()]
+    assert not left, "this test left a lane runner behind"
+
+
+@pytest.fixture(autouse=True)
 def _no_real_network_reads(monkeypatch, request):
     # The Routes page reads this computer's cards and routes on a worker
     # thread. A read that outlives its test ran `ip` in the middle of the next

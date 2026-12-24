@@ -914,6 +914,27 @@ def test_rp_filter_is_set_on_the_device_once_it_is_up(machine, monkeypatch):
     assert machine.net.sysctls == ["stl0"]
 
 
+def test_a_device_that_is_up_is_not_looked_up_again(machine, monkeypatch):
+    # The lookup is a command: twice a second for a whole session is a waste.
+    monkeypatch.setattr(ovpnrun, "IS_LINUX", True)
+    machine.net.ifaces = ["stl0"]
+    machine.scripts.extend([[UP_LOG], [UP_LOG]])
+    lane, _why, _notes = prepare(record(), ["10.77.0.0/16"], [], device="stl0")
+    lane.start()
+    for _turn in range(5):
+        lane.pump()
+    assert machine.net.sysctls == ["stl0"]
+    # openvpn restarted by itself: the same process, a new device.
+    lane._lines.put(UP_LOG)
+    lane.pump()
+    lane.pump()
+    assert machine.net.sysctls == ["stl0"] * 2
+    # So does a new run.
+    lane.restart()
+    lane.pump()
+    assert machine.net.sysctls == ["stl0"] * 3
+
+
 def test_rp_filter_is_left_alone_when_the_device_has_not_appeared(machine, monkeypatch):
     # Xray may start before the device exists, so "not yet" is not a failure:
     # the write happens on the next pass, once the device is there. The pump
@@ -1501,17 +1522,6 @@ def _start_child(machine, path,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _child_is_up(pid: int) -> bool:
-    """Has the child started? A pid that answers the signal has: a pid of a
-    process that has not exec'd yet would not, and the grace would then end on
-    a child that was never signalled."""
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
-
-
 def _reap(*procs) -> None:
     for proc_obj in procs:
         if proc_obj.poll() is None:
@@ -1613,16 +1623,18 @@ def test_a_real_child_that_ignores_sigterm_is_killed_after_the_grace(
         real_pids, machine):
     machine.state.mkdir(parents=True, exist_ok=True)
     ours = machine.state / "lane-lane1.conf"
-    script = ("import signal, time\n"
+    ready = machine.tmp / "ready"
+    script = ("import pathlib, signal, time\n"
               "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+              f"pathlib.Path({str(ready)!r}).touch()\n"
               "time.sleep(60)\n")
     mine = _start_child(machine, ours, script)
     lane, _why, _notes = prepare(record(), ["10.77.0.0/16"], [])
     lane.write()
     lane.pid_path.write_text(f"{mine.pid}\n", encoding="utf-8")
-    # The child has to be running before the signal is sent, or the grace
-    # would end on a process that had not started yet.
-    while mine.poll() is None and not _child_is_up(mine.pid):
+    # The child has to ignore the signal before it is sent: a pid alone only
+    # says that Python is starting.
+    while mine.poll() is None and not ready.exists():
         time.sleep(0.01)
     started = time.monotonic()
     lane.stop()
