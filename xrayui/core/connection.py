@@ -35,6 +35,7 @@ from . import settings as app_settings
 from . import (
     siteroutes as siteroutes_mod,
 )
+from . import telemetry as telemetry_mod
 from . import tun2socks as t2s
 from . import xray as xray_mod
 from .lanes import assemble as assemble_mod
@@ -108,6 +109,14 @@ def _wait_port(host: str, port: int, timeout: float = 15.0,
         finally:
             s.close()
     return False
+
+
+def _free_metrics_port() -> int:
+    """A free loopback port for Xray's metrics listener, the same way every
+    other local port here is chosen: bind 0 and keep what the OS handed out."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((SOCKS_HOST, 0))
+        return s.getsockname()[1]
 
 
 def _lane_server_ips(lane) -> list[str]:
@@ -269,6 +278,10 @@ class Connection:
         self.state = State()
         self.xray = xray_mod.XrayProcess()
         self.tun2socks = t2s.Tun2socks()
+        # The loopback port Xray's metrics listener takes, chosen once and
+        # kept for the whole session so the reader knows where to connect.
+        self.metrics_port = _free_metrics_port()
+        self.telemetry: telemetry_mod.Reader | None = None
         self._owned = False  # did this process establish the active connection?
         self._gateway_on = False
         # The interface the hotspot runs on, while it runs: a change made in
@@ -473,6 +486,7 @@ class Connection:
         # The lanes go first of the teardown: an openvpn still running would
         # outlive the tunnel it was started for.
         self._stop_lanes()
+        self._close_telemetry()
         # Each step runs even when the one before raised: a hung bridge must
         # not leave xray running with the server route still pinned.
         for step in (self.tun2socks.stop, self.xray.stop,
@@ -514,6 +528,23 @@ class Connection:
             self.xray.start(cfg_path)
         except OSError as exc:
             self._fail_connect(server_ip, f"Could not start Xray: {exc}")
+
+    def _open_telemetry(self) -> telemetry_mod.Reader:
+        """The reader for this connection's metrics listener, opened once.
+
+        A fresh Reader per connection: the old one's socket points at a
+        listener that is gone with the previous Xray process.
+        """
+        reader = self.telemetry
+        if reader is None:
+            reader = telemetry_mod.Reader(self.metrics_port)
+            self.telemetry = reader
+        return reader
+
+    def _close_telemetry(self) -> None:
+        reader, self.telemetry = self.telemetry, None
+        if reader is not None:
+            reader.close()
 
     def _exits(self, cfgs: dict) -> list[exits_mod.Exit]:
         # A bad or busy multi-exit setting is dropped here with a warning;
@@ -720,7 +751,7 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes)
+                                lanes=lanes, metrics_port=self.metrics_port)
 
         cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(cfgs.get("core") or {}, iface)
@@ -805,6 +836,7 @@ class Connection:
                       "lookups will leave unencrypted via the local network.")
         self._owned = True
         self._setup_gateway()
+        self._open_telemetry()
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
@@ -1226,7 +1258,7 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes)
+                                lanes=lanes, metrics_port=self.metrics_port)
 
         cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(core_cfg, iface)
@@ -1301,6 +1333,7 @@ class Connection:
                                iface_alias=iface.alias, others=others,
                                    lanes=lanes)
         self._owned = True
+        self._open_telemetry()
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
@@ -1594,6 +1627,7 @@ class Connection:
                 pass
             self._gateway_on = False
         cleanup_ok = True
+        self._close_telemetry()
         # The bridge exists only on macOS; its stale-process sweep uses pkill.
         actions = [self.xray.stop,
                    lambda: _remove_routes(server_ip, guarded)]
