@@ -205,7 +205,7 @@ def test_a_download_without_xhttp_settings_is_left_alone():
 
 def test_a_download_without_an_xmux_gets_one():
     out = _rendered(_downloaded_with_pasted_xmux(path="/down"))
-    assert _download_xhttp(out)["extra"]["xmux"] == {"maxConnections": 6}
+    assert _download_xhttp(out)["xmux"] == {"maxConnections": 6}
 
 
 def test_the_download_path_is_still_bound_to_the_interface():
@@ -213,6 +213,34 @@ def test_the_download_path_is_still_bound_to_the_interface():
         extra={"xmux": {"maxConcurrency": "16-32"}}))
     download = _extra(_proxy(out))["downloadSettings"]
     assert download["sockopt"]["interface"] == "lo"
+
+
+def test_the_number_goes_into_a_download_extra_that_is_already_there():
+    # Xray reads only that extra (all but path/host/mode), so a headers block
+    # beside it would be dropped; the number has to go inside it.
+    out = _rendered(_downloaded_with_pasted_xmux(
+        extra={"headers": {"X-Down": "1"}, "xmux": {"maxConcurrency": "16-32"}}))
+    download_xhttp = _download_xhttp(out)
+    assert download_xhttp["extra"] == {"headers": {"X-Down": "1"},
+                                       "xmux": {"maxConnections": 6}}
+
+
+def test_a_download_without_an_extra_keeps_its_own_settings():
+    # An empty extra would hide everything else on that path, so with none at
+    # all the number goes on the settings themselves and no extra is invented.
+    out = _rendered(_downloaded_with_pasted_xmux(
+        headers={"X-Down": "1"}, xmux={"hKeepAlivePeriod": 16}))
+    download_xhttp = _download_xhttp(out)
+    assert download_xhttp == {"path": "/down", "headers": {"X-Down": "1"},
+                              "xmux": {"hKeepAlivePeriod": 16, "maxConnections": 6}}
+    assert "extra" not in download_xhttp
+
+
+@pytest.mark.parametrize("pasted_extra", ["not-an-object", 7, ["a"], True])
+def test_a_download_extra_that_is_neither_an_object_nor_missing_is_left_alone(pasted_extra):
+    # Not ours to write into, and not ours to replace either.
+    out = _rendered(_downloaded_with_pasted_xmux(extra=pasted_extra))
+    assert _download_xhttp(out) == {"path": "/down", "extra": pasted_extra}
 
 
 # -- other networks and other paths -------------------------------------------

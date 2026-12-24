@@ -171,12 +171,17 @@ def stream_settings(p: Profile) -> dict:
                 # its own xhttpSettings, not only inside extra.
                 _mirror_session_keys(download_xhttp)
                 # Downloads run through that path, so the number must reach
-                # the xmux Xray reads there too.
+                # the xmux Xray reads there too. With an extra present Xray
+                # reads only that (all but path/host/mode), so the number goes
+                # inside it; with none, an empty extra would hide everything
+                # else this path carries, so the number goes on the settings
+                # themselves instead.
                 if connections:
                     download_extra = download_xhttp.get("extra")
-                    if not isinstance(download_extra, dict):
-                        download_extra = download_xhttp["extra"] = {}
-                    _apply_xhttp_connections(download_extra, connections)
+                    if isinstance(download_extra, dict):
+                        _apply_xhttp_connections(download_extra, connections)
+                    elif download_extra is None:
+                        _apply_xhttp_connections(download_xhttp, connections)
         if extra:
             xhttp["extra"] = _mirror_session_keys(extra)
         stream["xhttpSettings"] = xhttp
