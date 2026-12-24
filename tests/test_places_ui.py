@@ -140,7 +140,8 @@ def test_an_empty_page_says_so_and_offers_the_one_button(qapp):
     page.show()
     qapp.processEvents()
     try:
-        assert page.empty.text() == "No places yet."
+        assert page.empty.text().startswith("No places yet.")
+        assert "which server to use" in page.empty.text()  # what places are for
         assert page.empty.isVisible()
         assert page.btn_add.text() == "Add where I am now"
         assert is_help(page.btn_add.toolTip())
@@ -167,7 +168,7 @@ def test_the_empty_state_disappears_once_a_place_exists(qapp):
 
 
 # -- PlacesPage: one card per place -----------------------------------------
-def test_a_card_shows_the_name_the_kind_and_the_three_switches(qapp):
+def test_a_card_shows_the_name_and_the_three_switches(qapp):
     page = PlacesPage([HOME, CAFE])
     page.set_places([dict(SAVED, name="Home", killswitch=True, firewall=True)])
     try:
@@ -176,11 +177,51 @@ def test_a_card_shows_the_name_the_kind_and_the_three_switches(qapp):
         assert card.auto_connect.isChecked() is False
         assert card.killswitch.isChecked() is True
         assert card.firewall.isChecked() is True
-        # The kind's own line is on the card, in the user's words.
-        assert card.findChild(QLabel) is not None
-        what = [w.text() for w in card.findChildren(QLabel)
-                if w.objectName() == "Muted"]
-        assert what == ["Nothing changes: your own settings stay as they are."]
+        # The line names what is on -- not the kind, which would say
+        # "nothing changes" with two switches on.
+        assert card.what.text() == ("Here: Blocks the internet if the tunnel "
+                                    "drops, Puts the firewall on here.")
+    finally:
+        page.close()
+
+
+def test_a_place_with_nothing_on_says_nothing_changes(qapp):
+    page = PlacesPage([HOME])
+    page.set_places([dict(SAVED)])
+    try:
+        assert page._cards[0].what.text() == \
+            "Nothing changes: your own settings stay as they are."
+    finally:
+        page.close()
+
+
+def test_the_line_follows_the_switches(qapp):
+    page = PlacesPage([HOME])
+    page.set_places([dict(SAVED)])
+    try:
+        card = page._cards[0]
+        card.auto_connect.setChecked(True)
+        assert card.what.text() == "Here: Connects by itself here."
+        card.auto_connect.setChecked(False)
+        assert card.what.text() == "Nothing changes: your own settings stay as they are."
+    finally:
+        page.close()
+
+
+def test_a_switch_already_on_in_settings_is_on_and_greyed(qapp):
+    page = PlacesPage([HOME], user_killswitch=True, user_firewall=True)
+    page.set_places([dict(SAVED, killswitch=False, firewall=False)])
+    try:
+        card = page._cards[0]
+        # A place can never turn one of these off.
+        assert card.killswitch.isChecked() and not card.killswitch.isEnabled()
+        assert card.firewall.isChecked() and not card.firewall.isEnabled()
+        assert "Already on in Settings." in card.findChild(QLabel, "GroupRowFootnote").text() \
+            or any("Already on in Settings." in w.text()
+                   for w in card.findChildren(QLabel))
+        # And the place still reports them on.
+        assert page.places()[0]["killswitch"] is True
+        assert page.places()[0]["firewall"] is True
     finally:
         page.close()
 
@@ -275,14 +316,16 @@ def test_the_page_builds_in_persian_right_to_left(qapp):
         qapp.processEvents()
         try:
             assert page.layoutDirection() == Qt.RightToLeft
-            assert page.empty.text() == "هنوز مکانی نیست."
-            assert page.btn_add.text() == "افزودن همان‌جایی که هستم"
+            assert page.empty.text().startswith("هنوز مکانی نیست.")
+            assert page.btn_add.text() == "همین‌جایی که هستم رو اضافه کن"
             page.set_places([dict(SAVED, name="خانه")])
             qapp.processEvents()
             card = page._cards[0]
             assert card.name_edit.text() == "خانه"
             assert card.killswitch.accessibleName() == \
-                "بستن اینترنت اگر تونل قطع شد"
+                "اگه تونل قطع شد، اینترنت بسته شه"
+            assert card.auto_connect.accessibleName() == "اینجا خودش وصل شه"
+            assert card.firewall.accessibleName() == "اینجا فایروال روشن باشه"
         finally:
             page.close()
     finally:

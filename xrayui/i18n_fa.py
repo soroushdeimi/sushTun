@@ -2725,54 +2725,61 @@ TRANSLATIONS_FA: dict[str, str] = {
     "You can change it later on the Places page.":
         "بعداً می‌تونی توی صفحهٔ مکان‌ها عوضش کنی.",
     "Skips this network: sushTun will not ask about it again.":
-        "این شبکه را رد می‌کند؛ ساش‌تان دیگر نمی‌پرسد.",
+        "این شبکه را رد می‌کنه؛ ساش‌تان دیگه نمی‌پرسه.",
     "Change your mind later on the Places page.":
-        "بعداً نظرت را توی صفحهٔ مکان‌ها عوض کن.",
+        "بعداً نظرت رو توی صفحهٔ مکان‌ها عوض کن.",
     "Places": "مکان‌ها",
     "What should happen on each network you use.":
-        "روی هر شبکه‌ای که استفاده می‌کنی چه اتفاقی بیفتد.",
-    "Add where I am now": "افزودن همان‌جایی که هستم",
+        "روی هر شبکه‌ای که استفاده می‌کنی چه اتفاقی بیفته.",
+    "Add where I am now": "همین‌جایی که هستم رو اضافه کن",
     "Remembers the network you are on right now as a place.":
-        "شبکه‌ای که همین حالا روی آنی را به‌عنوان یک مکان به یاد می‌سپارد.",
+        "شبکه‌ای که همین حالا روی آنی رو به‌عنوان یک مکان به یاد می‌سپاره.",
     "Sit down at a new Wi-Fi and press this once.":
-        "پشت یک وای‌فای جدید بنشین و یک بار این را بزن.",
-    "No places yet.": "هنوز مکانی نیست.",
-    "A place you named yourself.": "مکانی که خودت نامیدی.",
+        "پشت یک وای‌فای جدید بنشین و یک بار این رو بزن.",
     "Place name": "نام مکان",
     "How this place is named in your list. Just for you.":
-        "این مکان در فهرست تو چطور نامیده شود. فقط برای خودت.",
+        "این مکان توی فهرستت چطور نامیده بشه. فقط برای خودت.",
     "\"Home\" and \"Office\" are easier to find than a network name.":
-        "«خانه» و «دفتر» پیدا کردنشان از نام شبکه راحت‌تر است.",
+        "«خانه» و «دفتر» پیدا کردنشون از نام شبکه راحت‌تره.",
     "My usual server": "سرور همیشگی من",
-    "(server no longer there)": "(سرور دیگر آنجا نیست)",
+    "(server no longer there)": "(سرور دیگه آنجا نیست)",
     "The server this place uses. Leave it on your usual server to keep whatever "
     "you pick yourself.":
-        "سروری که این مکان از آن استفاده می‌کند. روی سرور همیشگی خودت بگذار تا هر "
-        "چیزی که خودت انتخاب می‌کنی حفظ شود.",
+        "سروری که این مکان ازش استفاده می‌کنه. روی سرور همیشگی خودت بذار تا هر "
+        "چیزی که خودت انتخاب می‌کنی حفظ بشه.",
     "A slower server at home, a faster one at work?":
-        "سرور کندتر در خانه و سریع‌تر در محل کار؟",
+        "سرور کندتر توی خانه و سریع‌تر توی محل کار؟",
     "Choose another server": "انتخاب سرور دیگر",
     "The server this place used is gone. Pick another one.":
-        "سروری که این مکان از آن استفاده می‌کرد رفته است. یکی دیگر انتخاب کن.",
+        "سروری که این مکان ازش استفاده می‌کرد رفته. یکی دیگه انتخاب کن.",
     "Deleted a server? Its place still needs one.":
-        "سروری را پاک کردی؟ مکان آن هنوز به یکی نیاز دارد.",
-    "Connect by itself here": "اینجا خودکار وصل شود",
+        "سروری رو پاک کردی؟ مکان اون هنوز به یکی نیاز داره.",
+    "Connect by itself here": "اینجا خودش وصل شه",
     "Connects as soon as this network appears.":
-        "به‌محض ظاهر شدن این شبکه وصل می‌شود.",
+        "به‌محض این‌که این شبکه پیدا شد وصل می‌شه.",
     "Handy at home: no button to press.":
-        "در خانه کاربردی است: دکمه‌ای نیست که بفشاری.",
-    "Block the internet if the tunnel drops": "بستن اینترنت اگر تونل قطع شد",
+        "توی خانه کاربردی‌ه: دکمه‌ای نیست که بفشاری.",
+    "Block the internet if the tunnel drops": "اگه تونل قطع شد، اینترنت بسته شه",
     "Nothing leaves this computer except through the tunnel.":
-        "چیزی از این کامپیوتر بیرون نمی‌رود مگر از تونل.",
+        "هیچ‌چیز بیرون از تونل از این کامپیوتر رد نمی‌شه.",
     "A dropped tunnel must not show your real address.":
-        "تونلِ قطع‌شده نباید آدرس واقعی‌ات را نشان دهد.",
-    "Put the firewall on here": "فایروال اینجا روشن باشد",
+        "تونلی که قطع شده نباید آدرس واقعی‌ات رو نشون بده.",
+    "Put the firewall on here": "اینجا فایروال روشن باشه",
     "The system itself drops anything that is not on the tunnel.":
-        "خودِ سیستم هر چیزی که روی تونل نباشد را می‌بندد.",
+        "خود سیستم هر چیزی رو که توی تونل نباشه می‌بنده.",
     "The strongest guard against a leak.": "قوی‌ترین نگهبان در برابر نشتی.",
-    "Forget": "فراموش کردن",
+    "Forget": "حذف این مکان",
     "Removes this place. The network becomes new again.":
-        "این مکان را برمی‌دارد. شبکه دوباره جدید می‌شود.",
+        "این مکان رو برمی‌داره. شبکه دوباره جدید می‌شه.",
     "Moving router? Forget the old place and add the new one.":
-        "روتر را عوض کردی؟ مکان قدیمی را فراموش کن و جدید را اضافه کن.",
+        "روتر رو عوض کردی؟ مکان قدیمی رو فراموش کن و جدید رو اضافه کن.",
+    "Already on in Settings.": "توی تنظیمات همین حالا روشنِه.",
+    "Connects by itself here": "اینجا خودش وصل می‌شه",
+    "Blocks the internet if the tunnel drops": "اگه تونل قطع شد، اینترنت بسته می‌شه",
+    "Puts the firewall on here": "اینجا فایروال روشن می‌شه",
+    "Here: {what}.": "اینجا: {what}.",
+    "No places yet.\n\nA place remembers one network and what should happen "
+    "there: which server to use, and whether to connect by itself.":
+        "هنوز مکانی نیست.\n\nهر مکان یک شبکه رو به یاد می‌سپاره و می‌دونه اونجا "
+        "چه اتفاقی بیفته: از کدوم سرور استفاده بشه، و خودش وصل بشه یا نه.",
 }

@@ -100,11 +100,15 @@ class _PlaceCard(QFrame):
     changed = Signal(dict)
     forgotten = Signal(str)
 
-    def __init__(self, place: dict, profiles: list[Profile], parent=None) -> None:
+    def __init__(self, place: dict, profiles: list[Profile],
+                 user_killswitch: bool = False, user_firewall: bool = False,
+                 parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
         self.place = dict(place)
         self._profiles = list(profiles or [])
+        self._user_killswitch = bool(user_killswitch)
+        self._user_firewall = bool(user_firewall)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 12, 14, 12)
@@ -118,10 +122,10 @@ class _PlaceCard(QFrame):
         self.name_edit.editingFinished.connect(self._emit)
         outer.addWidget(self.name_edit)
 
-        what = QLabel(_kind_sentence(place.get("kind") or ""))
-        what.setObjectName("Muted")
-        what.setWordWrap(True)
-        outer.addWidget(what)
+        # Filled in after the switches exist: the line names what is on.
+        self.what = QLabel("")
+        self.what.setObjectName("Muted")
+        self.what.setWordWrap(True)
 
         self.server = QComboBox()
         self.server.addItem(tr("My usual server"), "")
@@ -150,19 +154,34 @@ class _PlaceCard(QFrame):
         self.auto_connect = _switch(tr("Connect by itself here"), place.get("auto_connect"))
         self.auto_connect.toggled.connect(self._emit)
         outer.addWidget(_row(self.auto_connect,
+                             tr("Connect by itself here"),
                              tr("Connects as soon as this network appears."),
                              tr("Handy at home: no button to press.")))
+        # The user's own Settings already on: a place can never turn one off,
+        # so it is shown on and greyed out instead of offering a switch that
+        # would do nothing.
         self.killswitch = _switch(tr("Block the internet if the tunnel drops"),
-                                  place.get("killswitch"))
+                                  place.get("killswitch") or self._user_killswitch,
+                                  locked=self._user_killswitch)
         self.killswitch.toggled.connect(self._emit)
         outer.addWidget(_row(self.killswitch,
+                             tr("Block the internet if the tunnel drops"),
                              tr("Nothing leaves this computer except through the tunnel."),
-                             tr("A dropped tunnel must not show your real address.")))
-        self.firewall = _switch(tr("Put the firewall on here"), place.get("firewall"))
+                             tr("A dropped tunnel must not show your real address."),
+                             locked=self._user_killswitch))
+        self.firewall = _switch(tr("Put the firewall on here"),
+                                place.get("firewall") or self._user_firewall,
+                                locked=self._user_firewall)
         self.firewall.toggled.connect(self._emit)
         outer.addWidget(_row(self.firewall,
+                             tr("Put the firewall on here"),
                              tr("The system itself drops anything that is not on the tunnel."),
-                             tr("The strongest guard against a leak.")))
+                             tr("The strongest guard against a leak."),
+                             locked=self._user_firewall))
+
+        # After the switches: the line names what is on.
+        outer.insertWidget(2, self.what)
+        self._update_what()
 
         self.forget = QPushButton(tr("Forget"))
         self.forget.clicked.connect(lambda: self.forgotten.emit(str(self.place.get("id"))))
@@ -180,12 +199,22 @@ class _PlaceCard(QFrame):
         self.server.setFocus()
         self.server.showPopup()
 
+    def _update_what(self) -> None:
+        """What this place does, named from its own switches."""
+        on = [name for name, switch in (
+            (tr("Connects by itself here"), self.auto_connect),
+            (tr("Blocks the internet if the tunnel drops"), self.killswitch),
+            (tr("Puts the firewall on here"), self.firewall)) if switch.isChecked()]
+        self.what.setText(tr("Nothing changes: your own settings stay as they are.")
+                          if not on else tr("Here: {what}.", what=", ".join(on)))
+
     def _emit(self) -> None:
         self.place = {**self.place, "name": self.name_edit.text().strip(),
                       "profile_uid": str(self.server.currentData() or ""),
                       "auto_connect": self.auto_connect.isChecked(),
                       "killswitch": self.killswitch.isChecked(),
                       "firewall": self.firewall.isChecked()}
+        self._update_what()
         self.changed.emit(dict(self.place))
 
     def collect(self) -> dict:
@@ -198,35 +227,47 @@ class _PlaceCard(QFrame):
                 "firewall": self.firewall.isChecked()}
 
 
-def _switch(label: str, value) -> Switch:
+def _switch(label: str, value, locked: bool = False) -> Switch:
     switch = Switch()
     switch.setChecked(value is True)
     switch.setAccessibleName(label)
+    if locked:
+        # On and greyed out: the user's own Settings already has it on, and a
+        # place can never turn one of these off.
+        switch.setEnabled(False)
     return switch
 
 
-def _row(switch: Switch, what: str, example: str) -> QWidget:
-    """One switch with its own words beside it: a screen reader and a hover
-    read the same sentence, and nothing has to be guessed from a bare toggle."""
+def _row(switch: Switch, name: str, what: str, example: str,
+         locked: bool = False) -> QWidget:
+    """One switch with its name in normal text and the explanation under it in
+    muted text, exactly like an InsetGroup row: nothing has to be hovered or
+    guessed from a bare toggle, and a screen reader reads the same words.
+
+    The row has no background of its own -- the theme's generic QWidget rule
+    paints BG over the card's SURFACE, so the strip would show."""
     row = QWidget()
+    row.setAttribute(Qt.WA_TranslucentBackground, True)
+    row.setStyleSheet("background: transparent;")
     box = QHBoxLayout(row)
     box.setContentsMargins(0, 0, 0, 0)
     box.setSpacing(10)
-    text = QLabel(tr(what))
-    text.setWordWrap(True)
-    box.addWidget(text, 1)
+    text = QVBoxLayout()
+    text.setSpacing(2)
+    title = QLabel(tr(name))
+    title.setObjectName("GroupRowLabel")
+    title.setWordWrap(True)
+    text.addWidget(title)
+    note = QLabel(tr(what) + ("" if not locked else "  " + tr("Already on in Settings.")))
+    note.setObjectName("GroupRowFootnote")
+    note.setWordWrap(True)
+    text.addWidget(note)
+    box.addLayout(text, 1)
     box.addWidget(switch, 0, Qt.AlignVCenter)
-    set_help(switch, what, example, title=tr(what))
-    set_help(text, what, example, title=tr(what))
+    set_help(switch, what, example, title=tr(name))
+    set_help(title, what, example, title=tr(name))
+    set_help(note, what, example, title=tr(name))
     return row
-
-
-def _kind_sentence(kind: str) -> str:
-    """One plain line saying what this kind of place does."""
-    for key, _title, changes in _KIND_CHOICES:
-        if key == kind:
-            return tr(changes)
-    return tr("A place you named yourself.")
 
 
 class PlacesPage(QWidget):
@@ -234,9 +275,12 @@ class PlacesPage(QWidget):
 
     changed = Signal(list)
 
-    def __init__(self, profiles: list[Profile] | None = None, parent=None) -> None:
+    def __init__(self, profiles: list[Profile] | None = None, parent=None,
+                 user_killswitch: bool = False, user_firewall: bool = False) -> None:
         super().__init__()
         self._profiles = list(profiles or [])
+        self._user_killswitch = bool(user_killswitch)
+        self._user_firewall = bool(user_firewall)
         self._cards: list[_PlaceCard] = []
         self.setLayoutDirection(Qt.RightToLeft if current() == "fa" else Qt.LeftToRight)
 
@@ -262,21 +306,26 @@ class PlacesPage(QWidget):
                  tr("Sit down at a new Wi-Fi and press this once."))
         outer.addWidget(self.btn_add, 0, Qt.AlignLeading)
 
+        # The empty state sits right under the button: one sentence saying
+        # what places are for, then nothing else but empty space.
+        self.empty = QLabel(tr(
+            "No places yet.\n\nA place remembers one network and what should "
+            "happen there: which server to use, and whether to connect by "
+            "itself."))
+        self.empty.setObjectName("Muted")
+        self.empty.setWordWrap(True)
+        outer.addWidget(self.empty)
+
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
         host = QWidget()
+        host.setAttribute(Qt.WA_TranslucentBackground, True)
         self._rows = QVBoxLayout(host)
         self._rows.setContentsMargins(0, 0, 0, 0)
         self._rows.setSpacing(12)
         area.setWidget(host)
         outer.addWidget(area, 1)
-
-        self.empty = QLabel(tr("No places yet."))
-        self.empty.setObjectName("Muted")
-        self.empty.setWordWrap(True)
-        outer.addWidget(self.empty)
-        outer.addStretch(1)
 
     # -- signals the window wires ----------------------------------------
     addRequested = Signal()
@@ -301,7 +350,8 @@ class PlacesPage(QWidget):
         self._cards = []
         good = [item for item in (items or []) if isinstance(item, dict)]
         for item in good:
-            card = _PlaceCard(item, self._profiles)
+            card = _PlaceCard(item, self._profiles, self._user_killswitch,
+                              self._user_firewall)
             card.changed.connect(self._on_changed)
             card.forgotten.connect(self._on_forgotten)
             self._cards.append(card)
