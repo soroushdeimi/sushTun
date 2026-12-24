@@ -150,6 +150,20 @@ def test_macos_safari_says_why_its_folder_cannot_recognise_it(tmp_path):
     assert app.matchers  # the folder is still named; only the note says why
 
 
+def test_macos_running_apps_are_matched_by_their_program_name(monkeypatch, tmp_path):
+    # ps prints "pid <path to the program>"; only the last part is the name
+    # an app's CFBundleExecutable holds.
+    root = tmp_path / "Applications"
+    _bundle(root, "Chrome", display="Google Chrome", exe="Google Chrome")
+    monkeypatch.setattr(apps.proc, "run", lambda args, **_kw: types.SimpleNamespace(
+        returncode=0,
+        stdout="  123 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+               "  456 /sbin/launchd\n",
+        stderr=""))
+    found = apps._macos_apps([root], running=apps._running_basenames())
+    assert [a.running for a in found] == [True]
+
+
 def test_macos_a_failing_ps_leaves_running_false(monkeypatch):
     def fail(args, **_kw):
         return types.SimpleNamespace(returncode=1, stdout="", stderr="boom")
@@ -409,6 +423,23 @@ def test_the_rule_of_the_real_apps_passes_the_real_xray(tmp_path, monkeypatch):
     rule = apps.process_rule(apps.list_apps(), "direct")
     assert rule is not None
     assert xraycheck.check_rules([rule]) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs the real xray binary")
+def test_the_rule_of_the_real_apps_passes_the_real_xray_twice_over(tmp_path,
+                                                                    monkeypatch):
+    # The rule must not depend on the order list_apps() happened to return:
+    # reversing the apps must give the same rule with the names reversed.
+    from xrayui.core import xraycheck
+
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    found = apps.list_apps()
+    rule = apps.process_rule(found, "direct")
+    assert rule is not None
+    again = apps.process_rule(list(reversed(found)), "direct")
+    assert again is not None
+    assert again["process"] == list(reversed(rule["process"]))
+    assert xraycheck.check_rules([again]) is None
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs real /Applications")
