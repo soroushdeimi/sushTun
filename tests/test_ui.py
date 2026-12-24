@@ -2004,9 +2004,12 @@ def test_a_read_moves_the_smoothed_rate(window, monkeypatch):
     reader = _FakeReader(answers)
     monkeypatch.setattr(window.conn, "telemetry", reader)
     monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    window._telemetry_due = False  # only the reads made here count
     window._last_counters = None
     window._smooth_down.reset()
     window._smooth_up.reset()
+    shown = {}
+    monkeypatch.setattr(window.status_card, "set", shown.__setitem__)
     seen = []
     for _ in answers:
         clock[0] += 1
@@ -2018,7 +2021,7 @@ def test_a_read_moves_the_smoothed_rate(window, monkeypatch):
     assert seen == [(0, 0), (250_000, 2_500_000), (500_000, 5_000_000)]
     # Each second moved 2.5 MB down and 0.25 MB up: 20 and 2 Mbit/s. Both are
     # shown as measured, never one total split between them.
-    assert "↓ 20.0  ↑ 2.0 Mbit/s" in window.status_card._vals["throughput"].text()
+    assert shown["throughput"] == "↓ 20.0  ↑ 2.0 Mbit/s"
 
 
 def test_a_read_that_answers_nothing_keeps_the_last_figures(window, monkeypatch):
