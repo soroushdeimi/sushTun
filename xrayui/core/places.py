@@ -72,12 +72,13 @@ def current() -> Network | None:
 
 
 def _text(cmd: list[str]) -> str:
-    """A read-only command's output; anything that fails gives "" instead."""
+    """A read-only command's output, whatever its exit code: macOS' `arp`
+    prints what it found on stdout and still exits 1 for a missing entry.
+    A timeout or a missing tool gives "" instead."""
     try:
-        result = proc.run(cmd, timeout=_TIMEOUT_S)
+        return proc.run(cmd, timeout=_TIMEOUT_S).stdout
     except (subprocess.TimeoutExpired, OSError):
         return ""
-    return result.stdout if result.returncode == 0 else ""
 
 
 def _current_mac() -> Network | None:
@@ -119,15 +120,21 @@ def _mac_ssid(iface: str) -> str:
 
 
 def _mac_neighbor_mac(gateway: str) -> str:
-    """The gateway's own MAC. `arp -an` prints one line per neighbor:
-    "? (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0 ifscope [ethernet]" -- the
-    address asked for is the first token, and a table with no entry says so
-    in words ("-- no entry"), which is not a MAC."""
-    out = _text(["arp", "-an"])
+    """The gateway's own MAC, from the neighbor table.
+
+    macOS' `arp` answers either way: `arp -an` for the whole table
+    ("? (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0 ifscope [ethernet]") or
+    `arp -n <address>` for one entry ("192.168.1.1 (192.168.1.1) at
+    aa:bb:cc:dd:ee:ff on en0"). A missing entry is the words "-- no entry",
+    which is not a MAC. Both forms carry the MAC after the word "at"."""
+    out = _text(["arp", "-an"]) or _text(["arp", "-n", gateway])
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 4 and parts[0].startswith(gateway):
-            return parts[3] if parts[2] == "at" else ""
+        if "at" not in parts:
+            continue
+        at = parts.index("at")
+        if at + 1 < len(parts) and parts[0].startswith(gateway or "\0"):
+            return parts[at + 1]
     return ""
 
 
@@ -146,6 +153,7 @@ $profile = (Get-NetConnectionProfile -InterfaceAlias $iface -ErrorAction Silentl
             Select-Object -First 1).Name
 '{0}|{1}|{2}' -f $mac, $profile, $iface
 """
+
 
 def _current_windows() -> Network | None:
     """Get-NetNeighbor and the connection profile name in ONE PowerShell
