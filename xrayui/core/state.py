@@ -12,7 +12,7 @@ _FILES = (
     "active_if.txt", "active_ip.txt", "gateway.txt", "relay_ip.txt",
     "tunidx.txt", "connected.flag", "dns-mode.txt", "dns-servers.txt",
     "gateway.flag", "tethering.txt", "profile.txt", "chain.txt",
-    "lane-routes.txt",
+    "lane-routes.txt", "metrics-port.txt",
 )
 
 
@@ -39,6 +39,15 @@ class State:
 
     def _write(self, name: str, value: object) -> None:
         fsio.write_private(self._p(name), str(value))
+
+    @property
+    def metrics_port(self) -> int:
+        """The loopback port of the running Xray's counters, 0 when unknown."""
+        text = self._read("metrics-port.txt")
+        return int(text) if text.isdecimal() else 0
+
+    def save_metrics_port(self, port: int) -> None:
+        self._write("metrics-port.txt", port)
 
     def save(self, iface: Interface, server_ip: str, tun_index: int, dns: DnsState,
              profile_uid: str = "", chain_uid: str = "") -> None:

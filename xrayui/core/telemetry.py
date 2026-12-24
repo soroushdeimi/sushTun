@@ -15,7 +15,6 @@ Qt-free and English. Thread safe: the caller reads it from a pool thread.
 """
 from __future__ import annotations
 
-import http.client
 import json
 import math
 import threading
@@ -35,14 +34,14 @@ MAX_HIDDEN_S = 30  # the cap while the window is hidden
 class Sample:
     """One reading of Xray's counters.
 
-    `inbound` and `outbound` are (uplink, downlink) bytes summed over every
-    tag of that side, which is what the stats API reported before.
+    `inbound` is (uplink, downlink) bytes over every tag, the tunnel's total;
+    `outbound` keeps them apart by tag, because each line of the map has its own.
     `observatory` maps an outbound tag to
     (alive, delay_ms, last_seen_s, last_try_s); a missing "alive" is false.
     """
 
     inbound: tuple[int, int]
-    outbound: tuple[int, int]
+    outbound: dict[str, tuple[int, int]]
     observatory: dict[str, tuple[bool, int, int, int]]
 
 
@@ -60,7 +59,7 @@ class Reader:
         self._host = host
         self._port = port
         self._timeout = timeout
-        self._conn: http.client.HTTPConnection | None = None
+        self._conn = None
         self._lock = threading.Lock()
 
     def read(self) -> Sample | None:
@@ -75,8 +74,8 @@ class Reader:
             return None
         if not isinstance(data, dict):
             return None
-        stats = data.get("stats") or {}
-        return Sample(_sum(stats.get("inbound")), _sum(stats.get("outbound")),
+        stats = _dict(data.get("stats"))
+        return Sample(_sum(stats.get("inbound")), _by_tag(stats.get("outbound")),
                       _observatory(data.get("observatory")))
 
     def close(self) -> None:
@@ -87,6 +86,8 @@ class Reader:
 
     def _get(self) -> bytes | None:
         """The answer body, opening or reopening the connection as needed."""
+        import http.client  # only the reader needs it, and launch must stay light
+
         for attempt in range(2):
             conn = self._conn
             if conn is None:
@@ -118,19 +119,26 @@ class Reader:
                 pass
 
 
+def _dict(value) -> dict:
+    """*value* itself, or an empty dict for anything that is not one."""
+    return value if isinstance(value, dict) else {}
+
+
 def _sum(side) -> tuple[int, int]:
     """(uplink, downlink) bytes of one side of the stats block."""
-    up = down = 0
-    for entry in (side or {}).values():
-        if isinstance(entry, dict):
-            up += entry.get("uplink") or 0
-            down += entry.get("downlink") or 0
-    return up, down
+    tags = _by_tag(side).values()
+    return sum(up for up, _ in tags), sum(down for _, down in tags)
+
+
+def _by_tag(side) -> dict[str, tuple[int, int]]:
+    """tag -> (uplink, downlink) bytes of one side of the stats block."""
+    return {tag: (entry.get("uplink") or 0, entry.get("downlink") or 0)
+            for tag, entry in _dict(side).items() if isinstance(entry, dict)}
 
 
 def _observatory(block) -> dict[str, tuple[bool, int, int, int]]:
     out: dict[str, tuple[bool, int, int, int]] = {}
-    for tag, entry in (block or {}).items():
+    for tag, entry in _dict(block).items():
         if isinstance(entry, dict):
             out[tag] = (bool(entry.get("alive")), entry.get("delay") or 0,
                         entry.get("last_seen_time") or 0,
@@ -156,6 +164,10 @@ class Smoother:
         self._rate = 0.0
         self._at: float | None = None
         self._still = 0
+
+    @property
+    def rate(self) -> float:
+        return self._rate
 
     @property
     def moving(self) -> bool:

@@ -278,10 +278,12 @@ class Connection:
         self.state = State()
         self.xray = xray_mod.XrayProcess()
         self.tun2socks = t2s.Tun2socks()
-        # The loopback port Xray's metrics listener takes, chosen once and
-        # kept for the whole session so the reader knows where to connect.
-        self.metrics_port = _free_metrics_port()
-        self.telemetry: telemetry_mod.Reader | None = None
+        # The loopback port of Xray's counters: a new one for every connect,
+        # because a port free at launch may be taken hours later. A tunnel that
+        # outlived the last window is read on the port saved with it.
+        self.metrics_port = self.state.metrics_port
+        self.telemetry = (telemetry_mod.Reader(self.metrics_port)
+                          if self.metrics_port else None)
         self._owned = False  # did this process establish the active connection?
         self._gateway_on = False
         # The interface the hotspot runs on, while it runs: a change made in
@@ -539,6 +541,7 @@ class Connection:
         if reader is None:
             reader = telemetry_mod.Reader(self.metrics_port)
             self.telemetry = reader
+            self.state.save_metrics_port(self.metrics_port)
         return reader
 
     def _close_telemetry(self) -> None:
@@ -738,6 +741,8 @@ class Connection:
         dns_cfg = cfgs.get("dns") or {}
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
+
+        self.metrics_port = _free_metrics_port()
 
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
@@ -1244,6 +1249,8 @@ class Connection:
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
         native = True
+
+        self.metrics_port = _free_metrics_port()
 
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,

@@ -38,6 +38,7 @@ from xrayui.core import hotspot as hotspot_mod  # noqa: E402
 from xrayui.core import network as network_mod  # noqa: E402
 from xrayui.core import settings as app_settings  # noqa: E402
 from xrayui.core import speedtest as speedtest_mod  # noqa: E402
+from xrayui.core import telemetry  # noqa: E402
 from xrayui.core import updates as updates_mod  # noqa: E402
 from xrayui.core.profiles import Profile  # noqa: E402
 from xrayui.core.subscription import Subscription  # noqa: E402
@@ -777,9 +778,7 @@ class _FakeReader:
         if not self._answers:
             return None
         answer = self._answers.pop(0)
-        up, down = answer["up"], answer["down"]
-        return SimpleNamespace(inbound=(up, down), outbound=(0, 0),
-                               observatory={})
+        return telemetry.Sample((answer["up"], answer["down"]), {}, {})
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS keeps its native title bar")
@@ -1972,7 +1971,8 @@ def test_the_traffic_readout_slows_down_while_hidden(window, monkeypatch):
     # nobody is watching. Hiding it must not stop the tunnel's supervision.
     monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     window._last_counters = (0, 0)
-    window._smoother.update(0.0, 0.0)  # one quiet reading, so it is "moving"
+    window._smooth_down.update(0.0, 0.0)
+    window._smooth_up.update(0.0, 0.0)  # one quiet reading each way
     window.show()
     window._sync_telemetry(True)
     assert window._telemetry_timer.isActive()
@@ -1995,24 +1995,30 @@ def test_a_read_moves_the_smoothed_rate(window, monkeypatch):
     # interval it was actually given and averages over it.
     # One reading per second, so the interval the smoother is given is the
     # one it must average over.
-    clock = iter([float(i) for i in range(20)])
-    monkeypatch.setattr("xrayui.ui.main_window.time.monotonic", lambda: next(clock))
+    clock = [0.0]
+    monkeypatch.setattr("xrayui.ui.main_window.time",
+                        SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     answers = [{"up": 0, "down": 0},
                {"up": 250_000, "down": 2_500_000},
                {"up": 500_000, "down": 5_000_000}]
     reader = _FakeReader(answers)
     monkeypatch.setattr(window.conn, "telemetry", reader)
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     window._last_counters = None
-    window._smoother.reset()
+    window._smooth_down.reset()
+    window._smooth_up.reset()
     seen = []
-    while reader._answers:
+    for _ in answers:
+        clock[0] += 1
         window._sample_live()
+        # A worker's answer arrives as an event, so pump until the read is
+        # finished before looking at what it left behind.
         _pump(lambda: not window._sampling)
         seen.append(window._last_counters)
     assert seen == [(0, 0), (250_000, 2_500_000), (500_000, 5_000_000)]
-    # 2.75 MB more in the second second is 22 Mbit/s of traffic, and the
-    # smoothed rate is what the card shows: it must be above zero.
-    assert window._smoother.moving
+    # Each second moved 2.5 MB down and 0.25 MB up: 20 and 2 Mbit/s. Both are
+    # shown as measured, never one total split between them.
+    assert "↓ 20.0  ↑ 2.0 Mbit/s" in window.status_card._vals["throughput"].text()
 
 
 def test_a_read_that_answers_nothing_keeps_the_last_figures(window, monkeypatch):

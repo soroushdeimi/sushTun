@@ -213,7 +213,8 @@ def query_stats(reader=None, port: int = STATS_API_PORT) -> dict | None:
         if sample is not None:
             _STATE["fails"] = 0
             _STATE["at"] = time.monotonic()
-            return {"up": sample.inbound[0], "down": sample.inbound[1]}
+            return {"up": sample.inbound[0], "down": sample.inbound[1],
+                    "outbounds": sample.outbound}
         _STATE["fails"] += 1
         now = time.monotonic()
         if (_STATE["fails"] < FALLBACK_AFTER

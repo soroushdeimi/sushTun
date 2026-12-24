@@ -475,7 +475,8 @@ class MainWindow(QMainWindow):
         # they give, and how many reads landed while the window stayed hidden.
         self._last_counters: tuple[int, int] | None = None
         self._last_sample_at = 0.0
-        self._smoother = telemetry_mod.Smoother()
+        self._smooth_down = telemetry_mod.Smoother()
+        self._smooth_up = telemetry_mod.Smoother()
         self._idle_reads = 0
         self._telemetry_due = True
         self._orphan_running = False
@@ -3093,7 +3094,10 @@ class MainWindow(QMainWindow):
         follow_lanes = getattr(self, "_follow_lanes", None)
         if callable(follow_lanes):
             follow_lanes()
-        self._sync_telemetry(connected)
+        # Same defensiveness: a headless namespace stub stands in here too.
+        sync_telemetry = getattr(self, "_sync_telemetry", None)
+        if callable(sync_telemetry):
+            sync_telemetry(connected)
 
     def _check_route_health(self) -> None:
         if self._repairing or not self.conn.is_connected():
@@ -3159,6 +3163,10 @@ class MainWindow(QMainWindow):
         if not connected or self._quitting:
             self._telemetry_timer.stop()
             self._idle_reads = 0
+            # The next tunnel counts from its own zero.
+            self._last_counters = None
+            self._smooth_down.reset()
+            self._smooth_up.reset()
             return
         hidden = not self._ui_visible()
         if hidden and self._idle_reads == 0:
@@ -3175,7 +3183,8 @@ class MainWindow(QMainWindow):
 
     def _moving(self) -> bool:
         """Whether the last two readings moved any byte at all."""
-        return bool(self._last_counters and self._smoother.moving)
+        return bool(self._last_counters
+                    and (self._smooth_down.moving or self._smooth_up.moving))
 
     def _telemetry_tick(self) -> None:
         """One read is due now; never stack a second one on a slow read."""
@@ -3202,18 +3211,16 @@ class MainWindow(QMainWindow):
             counters = (result["up"], result["down"])
             seconds = now - self._last_sample_at
             self._last_sample_at = now
-            rate = 0.0
-            if self._last_counters is not None and seconds > 0:
-                moved_up = max(0, counters[0] - self._last_counters[0])
-                moved_down = max(0, counters[1] - self._last_counters[1])
-                rate = (moved_up + moved_down) * 8 / seconds  # bits per second
-            self._last_counters = counters
-            smoothed = self._smoother.update(rate, now)
-            self._idle_reads = 0 if self._ui_visible() else self._idle_reads + 1
-            if smoothed > 0:
+            last, self._last_counters = self._last_counters, counters
+            if last is not None and seconds > 0:
+                # Bits per second, each direction on its own.
+                up, down = (self._smooth_up, self._smooth_down)
+                up.update(max(0, counters[0] - last[0]) * 8 / seconds, now)
+                down.update(max(0, counters[1] - last[1]) * 8 / seconds, now)
                 self.status_card.set(
                     "throughput",
-                    f"↓ {_mbit_s(smoothed / 2)}  ↑ {_mbit_s(smoothed / 2)} Mbit/s")
+                    f"↓ {_mbit_s(down.rate)}  ↑ {_mbit_s(up.rate)} Mbit/s")
+            self._idle_reads = 0 if self._ui_visible() else self._idle_reads + 1
             self.status_card.set(
                 "used", f"↓ {human_bytes(result['down'])}  "
                         f"↑ {human_bytes(result['up'])}")
