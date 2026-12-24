@@ -49,6 +49,9 @@ from ..core import (
 )
 from ..core import settings as app_settings
 from ..core import subscription as sub_mod
+from ..core import (
+    telemetry as telemetry_mod,
+)
 from ..core.alerts import human_bytes
 from ..core.connection import Connection, _resolve
 from ..core.health import Policy
@@ -194,6 +197,11 @@ def _tunnel_device_label(conn) -> str:
     if conn.is_connected():
         return _tunnel_device_name()
     return "—"
+
+
+def _mbit_s(bits_per_second: float) -> str:
+    """Bits per second as the Mbit/s figure the status card shows."""
+    return f"{bits_per_second / 1e6:.1f}"
 
 
 # ── toolbar ──────────────────────────────────────────────────────────────
@@ -463,6 +471,13 @@ class MainWindow(QMainWindow):
         self.conn = Connection(on_step=self.stepReceived.emit)
         self._busy = False
         self._sampling = False
+        # The traffic readout: the last two byte counters, the smoothed rate
+        # they give, and how many reads landed while the window stayed hidden.
+        self._last_counters: tuple[int, int] | None = None
+        self._last_sample_at = 0.0
+        self._smoother = telemetry_mod.Smoother()
+        self._idle_reads = 0
+        self._telemetry_due = True
         self._orphan_running = False
         self._orphan_check_pending = False
         self._orphan_check_at = float("-inf")
@@ -539,6 +554,13 @@ class MainWindow(QMainWindow):
         self._health_timer = QTimer(self)
         self._health_timer.setTimerType(Qt.CoarseTimer)
         self._health_timer.timeout.connect(self._check_health)
+        # The traffic readout has its own timer, because its pace depends on
+        # whether the traffic moves and on whether anyone is watching (see
+        # core/telemetry.next_interval). Never started from here: _sync_telemetry
+        # owns it, so a window with no tunnel never polls.
+        self._telemetry_timer = QTimer(self)
+        self._telemetry_timer.setTimerType(Qt.CoarseTimer)
+        self._telemetry_timer.timeout.connect(self._telemetry_tick)
         self.update_check_timer = QTimer(self)
         self.update_check_timer.setTimerType(Qt.VeryCoarseTimer)
         self.update_check_timer.timeout.connect(self._maybe_check_updates)
@@ -2948,6 +2970,7 @@ class MainWindow(QMainWindow):
                     or self.route_timer.interval() != _ROUTE_MS):
                 self.route_timer.start(_ROUTE_MS)
             self._flush_pending_log()
+            self._telemetry_due = True  # shown again: read at once, then fast
         else:
             self.tailer.interval = LogTailer.IDLE_INTERVAL
             self.timer.stop()
@@ -3070,9 +3093,7 @@ class MainWindow(QMainWindow):
         follow_lanes = getattr(self, "_follow_lanes", None)
         if callable(follow_lanes):
             follow_lanes()
-        if (connected and not self._sampling
-                and st.tun_index is not None):
-            self._sample_live(st.tun_index)
+        self._sync_telemetry(connected)
 
     def _check_route_health(self) -> None:
         if self._repairing or not self.conn.is_connected():
@@ -3125,50 +3146,80 @@ class MainWindow(QMainWindow):
         # target is the connected server, never whichever row is selected.
         self._auto_reconnect("roam")
 
-    def _sample_live(self, tun: int) -> None:
+    # ── the traffic readout ------------------------------------------------
+
+    def _sync_telemetry(self, connected: bool) -> None:
+        """Start, stop and re-pace the traffic readout on its own timer.
+
+        The pace comes from core/telemetry.next_interval: fast while traffic
+        moves and someone is watching, slower while quiet, and slower still
+        while the window is hidden. Showing the window puts it back to fast
+        at once, which is why _apply_polling_policy also calls this.
+        """
+        if not connected or self._quitting:
+            self._telemetry_timer.stop()
+            self._idle_reads = 0
+            return
+        hidden = not self._ui_visible()
+        if hidden and self._idle_reads == 0:
+            # The first read after hiding: it has not earned a longer wait.
+            self._idle_reads = 1
+        interval = telemetry_mod.next_interval(
+            not hidden, self._moving(), self._idle_reads)
+        if (not self._telemetry_timer.isActive()
+                or self._telemetry_timer.interval() != interval * 1000):
+            self._telemetry_timer.start(interval * 1000)
+        if self._telemetry_due:
+            self._telemetry_due = False
+            self._sample_live()
+
+    def _moving(self) -> bool:
+        """Whether the last two readings moved any byte at all."""
+        return bool(self._last_counters and self._smoother.moving)
+
+    def _telemetry_tick(self) -> None:
+        """One read is due now; never stack a second one on a slow read."""
+        if not self._sampling:
+            self._sample_live()
+
+    def _sample_live(self) -> None:
+        """One read of Xray's counters, off the UI thread."""
         self._sampling = True
+        reader = getattr(self.conn, "telemetry", None)
 
         def work():
             from ..core import metrics
 
-            return {
-                # Only Windows has a cheap per-adapter counter; elsewhere
-                # done() derives the rate from the stats below instead.
-                "rate": metrics.throughput_sample(tun, 1) if sys.platform == "win32" else None,
-                "stats": metrics.query_stats()}
+            return metrics.query_stats(reader=reader)
 
         def done(result=None, error=None):
             self._sampling = False
-            if not result:
+            if error is not None or not result:
+                # A read that answered nothing keeps the last figures on
+                # screen: a blank would read as "no traffic at all".
                 return
-            rate = result.get("rate")
-            stats = result.get("stats")
-            if rate is None and stats:
-                # No per-adapter counter here (macOS, Linux): the stats the
-                # API returns anyway give the rate, with no extra process.
-                rate = self._rate_from_stats(stats)
-            if rate:
+            now = time.monotonic()
+            counters = (result["up"], result["down"])
+            seconds = now - self._last_sample_at
+            self._last_sample_at = now
+            rate = 0.0
+            if self._last_counters is not None and seconds > 0:
+                moved_up = max(0, counters[0] - self._last_counters[0])
+                moved_down = max(0, counters[1] - self._last_counters[1])
+                rate = (moved_up + moved_down) * 8 / seconds  # bits per second
+            self._last_counters = counters
+            smoothed = self._smoother.update(rate, now)
+            self._idle_reads = 0 if self._ui_visible() else self._idle_reads + 1
+            if smoothed > 0:
                 self.status_card.set(
                     "throughput",
-                    f"↓ {rate['rx_mbps']}  ↑ {rate['tx_mbps']} Mbit/s")
-            if stats:
-                self.status_card.set(
-                    "used",
-                    f"↓ {human_bytes(stats['down'])}  "
-                    f"↑ {human_bytes(stats['up'])}")
+                    f"↓ {_mbit_s(smoothed / 2)}  ↑ {_mbit_s(smoothed / 2)} Mbit/s")
+            self.status_card.set(
+                "used", f"↓ {human_bytes(result['down'])}  "
+                        f"↑ {human_bytes(result['up'])}")
+            self._sync_telemetry(self.conn.is_connected())
 
         self._run_async(work, done)
-
-    def _rate_from_stats(self, stats: dict) -> dict | None:
-        now = time.monotonic()
-        last, self._last_stats = getattr(self, "_last_stats", None), (now, stats)
-        if last is None or now - last[0] <= 0:
-            return None
-        seconds = now - last[0]
-        down = max(0, stats["down"] - last[1]["down"])
-        up = max(0, stats["up"] - last[1]["up"])
-        return {"rx_mbps": round(down * 8 / seconds / 1e6, 2),
-                "tx_mbps": round(up * 8 / seconds / 1e6, 2)}
 
     # ── settings / routing ------------------------------------------------
 

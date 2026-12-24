@@ -25,6 +25,10 @@ from dataclasses import dataclass
 TIMEOUT_S = 1.0
 # The whole answer is a few kilobytes; 1 MB is a ceiling, not a target.
 MAX_BYTES = 1024 * 1024
+# The pacing of the readout, in seconds (see next_interval).
+MOVING_S = 1      # on screen, traffic moving
+QUIET_S = 2       # on screen, nothing moving
+MAX_HIDDEN_S = 30  # the cap while the window is hidden
 
 
 @dataclass(frozen=True)
@@ -153,6 +157,11 @@ class Smoother:
         self._at: float | None = None
         self._still = 0
 
+    @property
+    def moving(self) -> bool:
+        """Whether the last reading carried any traffic at all."""
+        return self._still == 0
+
     def update(self, rate: float, now: float) -> float:
         """Feed one instantaneous *rate* (bytes per second) taken at *now*."""
         if self._at is None:
@@ -178,17 +187,12 @@ def next_interval(visible: bool, moving: bool, idle_reads: int) -> int:
     """How long to wait before the next read, in seconds.
 
     1 s while the window is on screen and traffic moves, 2 s on screen and
-    quiet; while the window is hidden the wait doubles from there up to 30 s,
-    and comes straight back to 1 s the moment the window is shown again.
-    `idle_reads` is how many reads have landed while the window stayed hidden.
-    Pure: it reads nothing and keeps nothing.
+    quiet; while the window is hidden the wait doubles from there, up to
+    MAX_HIDDEN_S, and comes straight back to 1 s the moment the window is
+    shown again. `idle_reads` is how many reads have landed while the window
+    stayed hidden. Pure: it reads nothing and keeps nothing.
     """
     if visible:
-        return 1 if moving else 2
-    wait = 2 * (2 ** max(0, idle_reads))
-    return min(wait, 30)
-
-
-def poll(now: float, last: float, interval: int) -> bool:
-    """Whether a read is due at *now*, given the last one at *last*."""
-    return now - last >= interval
+        return MOVING_S if moving else QUIET_S
+    wait = QUIET_S * (2 ** max(0, idle_reads))
+    return min(wait, MAX_HIDDEN_S)

@@ -763,6 +763,25 @@ class _FakeTray:
         self.messages.append(args[1])
 
 
+class _FakeReader:
+    """A telemetry.Reader that answers with the readings the test lists.
+
+    An empty list means "the listener stopped answering": every later read
+    is None, which is what a dead listener reads like.
+    """
+
+    def __init__(self, answers: list[dict]):
+        self._answers = list(answers)
+
+    def read(self):
+        if not self._answers:
+            return None
+        answer = self._answers.pop(0)
+        up, down = answer["up"], answer["down"]
+        return SimpleNamespace(inbound=(up, down), outbound=(0, 0),
+                               observatory={})
+
+
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS keeps its native title bar")
 def test_title_bar_has_the_three_traffic_lights(window):
     kinds = [light.kind for light in window.titlebar.lights.lights]
@@ -1929,10 +1948,12 @@ def test_a_hidden_window_polls_no_processes(window, monkeypatch):
 
     polled = []
     monkeypatch.setattr(mw, "is_xray_running", lambda: polled.append("pgrep") or False)
-    monkeypatch.setattr(window, "_sample_live", lambda _t: polled.append("sample"))
+    monkeypatch.setattr(window, "_sample_live", lambda: polled.append("sample"))
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     window.hide()
     window._refresh_status()
-    assert polled == []
+    assert polled == [], "a hidden window must not read the counters either"
+    assert not window._telemetry_timer.isActive()
     assert window.tailer.interval == LogTailer.IDLE_INTERVAL
     window.show()
     # The process check runs off the UI thread at most every 10 s; clear the
@@ -1942,16 +1963,66 @@ def test_a_hidden_window_polls_no_processes(window, monkeypatch):
     window._refresh_status()
     window.pool.waitForDone(5000)
     assert "pgrep" in polled
+    assert "sample" in polled, "showing the window must read the counters at once"
     assert window.tailer.interval == LogTailer.INTERVAL
 
 
-def test_live_speed_comes_from_the_stats_counters(window, monkeypatch):
-    # macOS and Linux have no per-adapter counter call; the speed was blank.
-    clock = iter([100.0, 102.0])
+def test_the_traffic_readout_slows_down_while_hidden(window, monkeypatch):
+    # The readout has its own timer: fast while traffic moves, and slow while
+    # nobody is watching. Hiding it must not stop the tunnel's supervision.
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    window._last_counters = (0, 0)
+    window._smoother.update(0.0, 0.0)  # one quiet reading, so it is "moving"
+    window.show()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.isActive()
+    assert window._telemetry_timer.interval() == 2000, "quiet and visible: 2 s"
+    window.hide()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.isActive(), "hidden still reads, more slowly"
+    assert window._telemetry_timer.interval() == 4000  # 2 s doubled, once
+    window._idle_reads = 10
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.interval() == 30_000, "capped at 30 s"
+    window.show()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.interval() == 2000, "shown again: back to fast"
+
+
+def test_a_read_moves_the_smoothed_rate(window, monkeypatch):
+    # The old path divided two raw counter readings by the wall clock of the
+    # call, so a slow read understated the speed. The smoother takes the
+    # interval it was actually given and averages over it.
+    # One reading per second, so the interval the smoother is given is the
+    # one it must average over.
+    clock = iter([float(i) for i in range(20)])
     monkeypatch.setattr("xrayui.ui.main_window.time.monotonic", lambda: next(clock))
-    assert window._rate_from_stats({"up": 0, "down": 0}) is None
-    rate = window._rate_from_stats({"up": 250_000, "down": 2_500_000})
-    assert rate == {"rx_mbps": 10.0, "tx_mbps": 1.0}
+    answers = [{"up": 0, "down": 0},
+               {"up": 250_000, "down": 2_500_000},
+               {"up": 500_000, "down": 5_000_000}]
+    reader = _FakeReader(answers)
+    monkeypatch.setattr(window.conn, "telemetry", reader)
+    window._last_counters = None
+    window._smoother.reset()
+    seen = []
+    while reader._answers:
+        window._sample_live()
+        _pump(lambda: not window._sampling)
+        seen.append(window._last_counters)
+    assert seen == [(0, 0), (250_000, 2_500_000), (500_000, 5_000_000)]
+    # 2.75 MB more in the second second is 22 Mbit/s of traffic, and the
+    # smoothed rate is what the card shows: it must be above zero.
+    assert window._smoother.moving
+
+
+def test_a_read_that_answers_nothing_keeps_the_last_figures(window, monkeypatch):
+    # A dead listener must not blank the card: "no traffic at all" and "could
+    # not read" look the same on screen otherwise.
+    monkeypatch.setattr(window.conn, "telemetry", _FakeReader([]))
+    window._last_counters = (10, 20)
+    window._sample_live()
+    _pump(lambda: not window._sampling)
+    assert window._last_counters == (10, 20)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the macOS app menu")
