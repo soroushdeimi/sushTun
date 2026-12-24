@@ -90,6 +90,8 @@ def qapp():
 @pytest.fixture(autouse=True)
 def linux(monkeypatch):
     monkeypatch.setattr(sw.sys, "platform", "linux")
+    # Done validates with the bundled Xray, which a plain checkout has not.
+    monkeypatch.setattr(sw.xraycheck, "check_config", lambda *a, **k: None)
 
 
 @pytest.fixture

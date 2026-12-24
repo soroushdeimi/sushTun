@@ -233,7 +233,7 @@ QToolButton#IconButton:disabled {{ background: transparent; }}
 QToolButton#IconButton::menu-indicator {{ image: none; width: 0px; }}
 /* The Routes page's two small actions, at the trailing end of its row. */
 QPushButton#SmallAction, QToolButton#SmallAction {{
-    font-size: 12px; padding: 0 12px; min-height: 0;
+    font-size: 12px; padding: 0 12px; min-height: 26px; max-height: 26px;
 }}
 QToolButton#SmallAction::menu-indicator {{ image: none; width: 0px; }}
 QPushButton#HeaderAction {{

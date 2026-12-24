@@ -842,8 +842,13 @@ def test_the_panel_keeps_its_width_when_the_window_shrinks(qapp):
     page.close()
 
 
-def test_a_map_taller_than_the_window_scrolls_and_the_buttons_stay(qapp):
+@pytest.mark.parametrize("styled", [False, True])
+def test_a_map_taller_than_the_window_scrolls_and_the_buttons_stay(qapp, styled):
+    from xrayui.ui import theme
+
     page = RoutesPage()
+    if styled:  # a min-height in the stylesheet overrides setFixedHeight()
+        page.setStyleSheet(theme.STYLESHEET)
     page.set_state(MapState(phase="connected", lines=tuple(
         RouteLine(key=str(i), role="main" if i == 4 else "lane", name=f"n{i}",
                   caption="") for i in range(9))))

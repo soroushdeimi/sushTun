@@ -115,6 +115,19 @@ def _no_real_update_checks(monkeypatch, request):
     monkeypatch.setattr(updates, "_default_fetch", disabled_fetch)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_network_reads(monkeypatch, request):
+    # The Routes page reads this computer's cards and routes on a worker
+    # thread. A read that outlives its test ran `ip` in the middle of the next
+    # one, inside that test's fake subprocess.
+    from xrayui.core import netview
+
+    if request.module.__name__.rpartition(".")[2] in ("test_netview", "test_lanes_machine"):
+        return  # these are about the read itself, and fake its commands
+    monkeypatch.setattr(netview, "snapshot", lambda *a, **k: netview.Snapshot(
+        ifaces=[], routes=[], default_iface="", warnings=[], errors=[]))
+
+
 def _flush_qt_widgets() -> None:
     """Destroy every leftover top-level widget now.
 

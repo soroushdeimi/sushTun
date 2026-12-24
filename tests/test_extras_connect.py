@@ -181,6 +181,9 @@ def test_a_masque_extra_goes_when_the_older_core_runs_the_connection(rig, monkey
     """A plaintext main server puts the whole config on the legacy core, which
     has no MASQUE transport -- so the extra goes, with its reason said once."""
     conn, _calls, cfg, _started = rig
+    old_core = paths.base_dir() / "old-xray"
+    old_core.write_text("")
+    monkeypatch.setattr(paths, "legacy_xray_exe", lambda: old_core)
     cfg["local_proxies"] = [{"port": 10820, "profile_uid": "mq1", "enabled": True}]
     logged: list[str] = []
     monkeypatch.setattr(render.logger, "warning",

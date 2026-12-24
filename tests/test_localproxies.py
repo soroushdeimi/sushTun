@@ -374,7 +374,10 @@ def test_a_plaintext_main_server_keeps_the_extras_that_work_there():
     assert "local-de1" in [o["tag"] for o in out["outbounds"]]
 
 
-def test_a_masque_extra_goes_when_the_older_core_runs_the_connection():
+def test_a_masque_extra_goes_when_the_older_core_runs_the_connection(tmp_path, monkeypatch):
+    old_core = tmp_path / "old-xray"
+    old_core.write_text("")
+    monkeypatch.setattr(paths, "legacy_xray_exe", lambda: old_core)
     out, _dropped, warnings = _render(profile=PLAIN,
                                        items=[{"port": 10820, "profile_uid": "mq1"}])
     assert [o["tag"] for o in out["outbounds"]].count("local-mq1") == 0
