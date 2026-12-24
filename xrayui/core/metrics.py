@@ -13,6 +13,13 @@ STATS_API_PORT = 10085
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
+# The metrics listener is this machine, so a failed read costs nothing to
+# retry; the process fallback is the expensive one and is spaced out.
+FALLBACK_AFTER = 3      # failed reads in a row before the process is asked
+FALLBACK_EVERY_S = 10.0  # and at most this often afterwards
+# Reads that failed in a row, and when the last process fallback ran.
+_STATE = {"fails": 0, "at": float("-inf")}
+
 _THROUGHPUT_PS = """
 $idx = [int]$env:IDX; $sec = [int]$env:SECS
 $a = Get-NetAdapter -InterfaceIndex $idx -ErrorAction Stop
@@ -171,8 +178,8 @@ def format_baseline(s: dict) -> str:
     return "\n".join(lines)
 
 
-def query_stats(port: int = STATS_API_PORT) -> dict | None:
-    """Total inbound traffic since connect, via the Xray stats API. up/down bytes."""
+def _query_stats_process(port: int) -> dict | None:
+    """The old way: one `xray api statsquery` process per read."""
     out = proc.run(
         [str(paths.xray_exe()), "api", "statsquery", f"--server=127.0.0.1:{port}"],
         timeout=5,
@@ -192,6 +199,28 @@ def query_stats(port: int = STATS_API_PORT) -> dict | None:
         elif name.endswith(">>>downlink"):
             down += value
     return {"up": up, "down": down}
+
+
+def query_stats(reader=None, port: int = STATS_API_PORT) -> dict | None:
+    """Total inbound traffic since connect, in up/down bytes.
+
+    Reads the metrics listener through *reader* while it answers; the process
+    call is the fallback, and only after FALLBACK_AFTER reads in a row failed
+    and at most once every FALLBACK_EVERY_S seconds.
+    """
+    if reader is not None:
+        sample = reader.read()
+        if sample is not None:
+            _STATE["fails"] = 0
+            _STATE["at"] = time.monotonic()
+            return {"up": sample.inbound[0], "down": sample.inbound[1]}
+        _STATE["fails"] += 1
+        now = time.monotonic()
+        if (_STATE["fails"] < FALLBACK_AFTER
+                or now - _STATE["at"] < FALLBACK_EVERY_S):
+            return None
+        _STATE["at"] = now  # the process is the expensive one: rate-limit it
+    return _query_stats_process(port)
 
 
 def diagnostics(server_ip: str | None, alias: str | None, tun_index: int | None) -> str:
