@@ -2693,4 +2693,12 @@ TRANSLATIONS_FA: dict[str, str] = {
         "سرور جواب نمی‌ده؛ دوباره دارم امتحان می‌کنم.",
     "It did not start. The Activity page says why.":
         "این تونل شروع نشد؛ دلیلش توی صفحهٔ فعالیته.",
+
+    # -- core/apps.py: why an app cannot be recognised ----------------------
+    "Safari's traffic comes from a system process other apps share.":
+        "ترافیک Safari از فرایندی می‌آد که بقیهٔ برنامه‌ها هم ازش استفاده می‌کنن.",
+    "A {kind} app starts through a wrapper, so the program that makes the "
+    "connection cannot be named.":
+        "برنامهٔ {kind} از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
+        "کدوم برنامه اتصال رو برقرار می‌کنه.",
 }
