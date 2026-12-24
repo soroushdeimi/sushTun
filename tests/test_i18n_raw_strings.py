@@ -30,6 +30,8 @@ _ALLOWLIST = {
     "sushTun",
     "English", "فارسی",
     "↑", "↓", "✎", "↻", "✕", "⋯", "—",
+    # The strip's paging arrows: the design's own glyphs, not prose.
+    "‹", "›",
     "20000-30000",
     '{"headers": {"X-Extra": "1"}}',
     "example.com = 93.184.216.34\ncdn.example.com = 1.2.3.4, 5.6.7.8",

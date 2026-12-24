@@ -1,9 +1,10 @@
-"""The Routes page: the connection card, the map of every line that leaves
-this computer, the two small ways in, and the 310 px detail panel beside the
-map.
+"""The Routes page: the connection card, the row of site tickets, the map of
+every line that leaves this computer, the two small ways in, and the 310 px
+detail panel beside the map.
 
 The map is its own widget, `ui/route_map.py`; `map_factory` lets a test put a
-probe with the same signals in its place."""
+probe with the same signals in its place. The tickets are `ui/tickets.py`'s
+and the drag that follows one is `ui/route_drag.py`'s."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -21,10 +22,12 @@ from PySide6.QtWidgets import (
 
 from ...i18n import tr
 from ..help import set_help
+from ..route_drag import ANOTHER_KEY, PickBar, RouteDrag, item_of, offers
 from ..route_map import RouteMap
 from ..routes_model import MapState, RouteLine
 from ..routes_panel import RoutePanel
 from ..theme import LINE, MUTED, SUNKEN, SURFACE
+from ..tickets import TicketStrip
 
 # The panel's width, from the design: 310 px on the trailing side.
 PANEL_WIDTH = 310
@@ -43,6 +46,14 @@ class RoutesPage(QWidget):
     networkDetailsRequested = Signal()
     openPageRequested = Signal(str)
     reconnectRequested = Signal()   # the quiet bar's button
+    # A saved site route changed, by the drag: the window saves the list,
+    # refreshes the map and the badges, and offers the reconnect.
+    siteRoutesChanged = Signal(list, str)  # the list, what the receipt says
+    # The receipt's Undo: the window puts the exact list back.
+    undoRequested = Signal()
+    # The first-use hint was dismissed (a pick, or its close button): the
+    # window remembers it in settings.
+    firstUseSeen = Signal()
 
     def __init__(self, map_factory=None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -50,6 +61,9 @@ class RoutesPage(QWidget):
         # The lines of the last state drawn, so `select()` can show a line's
         # own name without the window handing them over again.
         self._lines: list[RouteLine] = []
+        # Whether the first-use hint is on screen: a pick turns it off and
+        # reports it once, so the window never shows it twice.
+        self._first_use = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(10)
@@ -94,6 +108,22 @@ class RoutesPage(QWidget):
         top.addWidget(self.btn_add)
         outer.addLayout(top)
 
+        # -- the row of site tickets, pinned above the map: the ready-made
+        # groups, the user's own typed sites, then "+ Site address".
+        self.tickets = TicketStrip(self)
+        outer.addWidget(self.tickets)
+
+        # -- the drag that follows a picked ticket, over this page's map.
+        self._facts = None
+        self._servers = lambda: ()
+        self.pick_bar = PickBar(self)
+        self._drag = RouteDrag(self.tickets, self._map, self.pick_bar,
+                               self._judge, parent=self)
+        self._drag.dropped.connect(self._site_dropped)
+        self._drag.anotherRequested.connect(self._choose_server)
+        self._drag.started.connect(self._first_picked)
+        self.tickets.addressEntered.connect(lambda host: self._drag.pick(f"site:{host}"))
+
         # A file dropped anywhere on the page. AcceptDrops is on the page, not
         # on the map: the map draws the file, it does not take it.
         self.setAcceptDrops(True)
@@ -127,6 +157,36 @@ class RoutesPage(QWidget):
         bar_row.addWidget(self.btn_reconnect)
         outer.addWidget(self.bar)
 
+        # -- the receipt bar: what a drop saved, with Undo and the existing
+        # Reconnect. The clock means saved; only the check means applied, and
+        # the page never decides that on its own -- the window tells it.
+        self.receipt = QFrame()
+        self.receipt.setObjectName("SiteReceipt")
+        self.receipt.setStyleSheet(
+            f"QFrame#SiteReceipt{{background:{SURFACE};"
+            f"border:1px solid {LINE};border-radius:10px;}}"
+            f"QFrame#SiteReceipt QLabel{{background:transparent;}}"
+        )
+        self.receipt.setVisible(False)
+        receipt_row = QHBoxLayout(self.receipt)
+        receipt_row.setContentsMargins(12, 8, 12, 8)
+        receipt_row.setSpacing(10)
+        self.receipt_label = QLabel("")
+        self.receipt_label.setWordWrap(True)
+        receipt_row.addWidget(self.receipt_label, 1)
+        self.btn_undo = QPushButton(tr("Undo"))
+        self.btn_undo.clicked.connect(self.undoRequested)
+        set_help(self.btn_undo,
+                 tr("Puts the site back where it was before this drop."),
+                 tr("Dropped a site on the wrong line? Undo and drop it "
+                    "again."))
+        receipt_row.addWidget(self.btn_undo)
+        self.btn_receipt_reconnect = QPushButton(tr("Reconnect"))
+        self.btn_receipt_reconnect.setObjectName("Primary")
+        self.btn_receipt_reconnect.clicked.connect(self.reconnectRequested)
+        receipt_row.addWidget(self.btn_receipt_reconnect)
+        outer.addWidget(self.receipt)
+
         # -- the map in a sunken frame, like the Servers table's; the
         # four-pixel rim keeps the frame's corners clear of the map's edges.
         self.frame = QFrame()
@@ -159,6 +219,8 @@ class RoutesPage(QWidget):
 
         self.frame.installEventFilter(self)
         outer.addWidget(self.frame, 1)
+        # Last on the page, always in the same place under the map.
+        outer.addWidget(self.pick_bar)
 
         # The map's own signals, forwarded to the page's. A map that carries
         # none of them (another widget through `map_factory`) simply forwards
@@ -203,20 +265,92 @@ class RoutesPage(QWidget):
 
     def set_state(self, state: MapState) -> None:
         """Draw *state*, and keep its lines for `select()`."""
+        before = [line.key for line in self._lines]
         self._lines = list(state.lines)
         self._map.set_state(state)
+        if before != [line.key for line in self._lines]:
+            self._drag.lines_changed()
         shown = self.line_for(self.panel.key)
         if shown is not None:
             self.panel.show_state(shown)
+
+    def set_sites(self, items) -> None:
+        """The saved site routes for the ticket strip: the user's own typed
+        sites are tickets of their own, after the ready-made groups."""
+        self.tickets.set_items(items)
+
+    def set_facts(self, facts, servers) -> None:
+        """What the rules of a drop read. *servers* gives the saved servers as
+        (uid, name) and is only called when the user wants another one: it
+        reads files."""
+        self._facts, self._servers = facts, servers
+
+    def _judge(self, ticket: str, keys) -> dict:
+        return offers(self._facts, item_of(ticket), keys) if self._facts else {}
+
+    def _choose_server(self, ticket: str) -> None:
+        """The saved servers that may take the ticket, at the bar's place."""
+        menu = QMenu(self)
+        names = {f"sites:{uid}": name for uid, name in self._servers()}
+        for key, offer in self._judge(ticket, names).items():
+            if offer.allowed:
+                menu.addAction(names[key]).triggered.connect(
+                    lambda _on=False, key=key, offer=offer: self._site_dropped(
+                        ticket, key, offer.new_site_routes, offer.receipt))
+        if menu.isEmpty():
+            menu.addAction(tr("You have no other server.")).setEnabled(False)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        button = self.pick_bar.targets[ANOTHER_KEY]
+        menu.popup(button.mapToGlobal(button.rect().topLeft()))
 
     @property
     def map(self) -> QWidget:
         return self._map
 
+    @property
+    def drag(self) -> RouteDrag:
+        return self._drag
+
     def show_reconnect_bar(self, on: bool) -> None:
         """Show the quiet bar. The page never decides on its own when the
         change is applied: only `reconnectRequested` reaches the window."""
         self.bar.setVisible(bool(on))
+
+    def show_receipt(self, text: str, connected: bool = False,
+                     undo: bool = True) -> None:
+        """What a drop saved, and when it takes effect. "" hides the bar."""
+        self._receipt_text = text
+        when = tr("It takes effect after a reconnect.") if connected \
+            else tr("It applies the next time you connect.")
+        self.receipt_label.setText(f"{text} {when}")
+        self.btn_undo.setVisible(undo)
+        self.btn_receipt_reconnect.setVisible(connected)
+        self.receipt.setVisible(bool(text))
+
+    def receipt_applied(self) -> None:
+        """The running tunnel carries it now."""
+        if not self.receipt.isHidden():
+            self.receipt_label.setText(f"✓ {self._receipt_text} {tr('It is active now.')}")
+            self.btn_receipt_reconnect.setVisible(False)
+
+    def show_first_use_hint(self, on: bool) -> None:
+        """The one-line hint of the first-use frame, over the strip: shown
+        until the first pick or its close button, which the window decides."""
+        self.tickets.set_hint(tr("Grab a ticket and drag it onto a line.")
+                              if on else "")
+        self._first_use = bool(on)
+
+    def _first_picked(self, key: str) -> None:
+        """The first pick dismisses the hint for good, once: the window
+        remembers it in settings."""
+        if self._first_use:
+            self.show_first_use_hint(False)
+            self.firstUseSeen.emit()
+
+    def _site_dropped(self, _ticket: str, _line: str, items: list,
+                      receipt: str) -> None:
+        """The window owns the save; the page only passes the list on."""
+        self.siteRoutesChanged.emit(items, receipt)
 
     # -- internals -----------------------------------------------------------
 

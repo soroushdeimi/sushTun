@@ -1741,3 +1741,174 @@ def test_the_cards_connect_button_is_the_one_the_window_wires(window, qapp,
         window.status_card.btn_reconnect.click()
     qapp.processEvents()
     assert asked == ["_connect", "_reconnect_now"] * 2
+
+
+# -- the ticket strip, the drop and the receipt ------------------------------
+
+def _sites_of(window) -> list:
+    """The saved site route list, read straight off the settings."""
+    return list(window.settings.get("site_routes") or [])
+
+
+def test_the_page_draws_the_saved_sites_as_tickets(window, qapp):
+    """The strip holds the saved sites: the window hands the list over when
+    it draws the map."""
+    from xrayui.core.profiles import Profile
+
+    window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                              port=443, id="u", uid="srv"))
+    window.settings["site_routes"] = [
+        {"profile_uid": "srv", "domains": ["example.com"], "enabled": True}]
+    window._show_page(main_window.PAGE_ROUTES)
+    window._refresh_routes()
+    qapp.processEvents()
+    keys = [ticket.property("ticketKey")
+            for ticket in window.routes_page.tickets._tickets]
+    assert "site:example.com" in keys
+
+
+def test_a_drop_saves_the_list_and_shows_the_receipt(window, qapp, monkeypatch):
+    """A drop on a line: the window saves the list, keeps the old one for
+    Undo, refreshes the map and the badges, and shows the receipt."""
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+
+    page = window.routes_page
+    # The drop's own answer: the saved list with the ticket assigned.
+    items = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(items, "Saved.")
+    qapp.processEvents()
+
+    assert _sites_of(window) == items
+    assert not page.receipt.isHidden()
+    assert page.receipt_label.text()
+    assert not page.btn_undo.isHidden()
+    # Not connected: nothing to reconnect.
+    assert page.btn_receipt_reconnect.isHidden()
+    # The badges were refreshed: the server now carries one site.
+    uses = main_window.routes_state.server_uses(
+        window.settings.get("local_proxies") or [],
+        window.settings.get("site_routes") or [])
+    assert uses["srv"].sites == 1
+
+
+def test_undo_twice_walks_back_both_drops(window, qapp):
+    """Undo restores the exact list from before each drop, one press at a
+    time: two drops, two undos, back to the empty list."""
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+
+    first = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    second = [{"profile_uid": "srv", "domains": ["domain:youtube.com",
+                                                 "domain:instagram.com"],
+               "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(first, "Saved.")
+    qapp.processEvents()
+    assert _sites_of(window) == first
+    page.siteRoutesChanged.emit(second, "Saved.")
+    qapp.processEvents()
+    assert _sites_of(window) == second
+
+    # Undo once: the first list, exactly.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == first
+    # Undo twice: the empty list, exactly.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == []
+    # And no third undo: nothing left to walk back.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == []
+
+
+def test_undo_never_overwrites_a_later_change(window, qapp):
+    window.settings["site_routes"] = []
+    dropped = [{"profile_uid": "", "domains": ["domain:a.example"],
+                "enabled": True, "target": "direct"}]
+    elsewhere = [{"profile_uid": "", "domains": ["domain:b.example"],
+                  "enabled": True, "target": "block"}]
+    window.routes_page.siteRoutesChanged.emit(dropped, "Saved.")
+    window.settings["site_routes"] = elsewhere
+    window.routes_page.btn_undo.click()
+    assert _sites_of(window) == elsewhere
+    assert window.routes_page.btn_undo.isHidden()
+
+
+def test_the_receipt_asks_for_a_reconnect_and_then_says_it_is_active(
+        window, qapp, monkeypatch):
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    page = window.routes_page
+    asked = []
+    monkeypatch.setattr(window, "_reconnect", lambda *a: asked.append(1),
+                        raising=False)
+    page.siteRoutesChanged.emit([], "Saved.")
+    assert not page.btn_receipt_reconnect.isHidden() and not asked
+    page.receipt_applied()
+    assert page.btn_receipt_reconnect.isHidden()
+    assert tr("It is active now.") in page.receipt_label.text()
+
+
+def test_a_drop_renders_through_siteroutes_prepare_without_a_warning(
+        window, qapp):
+    """The saved settings after a drop: `siteroutes.prepare()` renders them
+    with no warning at all."""
+    from xrayui.core import siteroutes
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+    items = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(items, "Saved.")
+    qapp.processEvents()
+
+    routes, warnings = siteroutes.prepare(
+        window.settings["site_routes"], window.store.get)
+    assert warnings == []
+    assert len(routes) == 1
+    assert routes[0].profile is not None
+
+
+def test_the_first_use_hint_is_shown_once(window, qapp):
+    """The one-line hint of the first-use frame shows on the Routes page
+    until the first pick, and is remembered in settings."""
+    from xrayui.ui.main_window import PAGE_ROUTES
+
+    assert window.settings.get("site_hint_seen") is False
+    window._show_page(PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+    assert page.tickets.hint.text() == tr(
+        "Grab a ticket and drag it onto a line.")
+    # A pick dismisses it for good, and the setting says so.
+    page.set_facts(window._routes_facts(), list)
+    page.tickets.picked.emit("preset:youtube")
+    qapp.processEvents()
+    assert window.settings.get("site_hint_seen") is True
+    assert page.tickets.hint.text() != tr(
+        "Grab a ticket and drag it onto a line.")

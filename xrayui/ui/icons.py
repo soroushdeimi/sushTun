@@ -80,6 +80,29 @@ _PATHS: dict[str, str] = {
         '<path d="M3.5 10.4V9a3 3 0 0 1 3-3H9L11 4.6M6 6q2.4 0 3.5 2.5L11 11"/>'
         '<circle cx="12.5" cy="12" r="1.6"/>'
     ),
+    # -- the site tickets (the design's own marks at 16x16) ------------------
+    # Filled marks, drawn with fill/stroke of their own: the stroke-width 1.6
+    # of the line icons above would hollow them out.
+    "youtube": (
+        '<rect x="0" y="2.5" width="16" height="11" rx="3" fill="#ff453a"/>'
+        '<path d="M6 5v6l5-3Z" fill="#fff"/>'
+    ),
+    "instagram": (
+        '<rect x="1.5" y="1.5" width="13" height="13" rx="4" stroke="#ff375f"/>'
+        '<circle cx="8" cy="8" r="3" stroke="#ff375f"/>'
+        '<path d="M12 4h.1" stroke="#ff375f"/>'
+    ),
+    "telegram": (
+        '<path d="M1 7 15 1 12 15 6 10l6-6-8 5Z" stroke="#64d2ff" '
+        'fill="#64d2ff"/>'
+    ),
+    "github": (
+        '<path d="M5 4 1 8l4 4m6-8 4 4-4 4M9 2 7 14" stroke="#f5f5f7"/>'
+    ),
+    "grip": '<path d="M6 3h.1M10 3h.1M6 8h.1M10 8h.1M6 13h.1M10 13h.1" '
+            'stroke-width="2.2"/>',
+    "undo": '<path d="M6 3 2 7l4 4M2 7h7a5 5 0 0 1 5 5v1"/>',
+    "clock": '<circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/>',
 }
 
 # Backward-compat aliases so existing callers (e.g. connection_header.py)

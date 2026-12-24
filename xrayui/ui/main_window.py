@@ -442,6 +442,9 @@ class MainWindow(QMainWindow):
         # matches it. None until something connects.
         self._running_lanes = None
         self._routes_drawn: tuple = ()  # what the map last drew, see _routes_live()
+        # The site routes Undo: the exact saved list from before each drop,
+        # newest last, so repeated Undo walks back the edits one by one.
+        self._site_undo: list[tuple[list, list]] = []
         # Self-healing (core/health.py): the incident's decision state, what
         # the tunnel is built from, and the retry bookkeeping.
         #   _live_target   what the tunnel is built from now, or is being
@@ -790,6 +793,13 @@ class MainWindow(QMainWindow):
         self.routes_page.droppedFile.connect(self._add_line_file)
         # The quiet bar's button: the one existing reconnect, and nothing else.
         self.routes_page.reconnectRequested.connect(self._reconnect_now)
+        # A drop saved a site route: the window saves the list, refreshes
+        # the map and the badges, and shows the receipt.
+        self.routes_page.siteRoutesChanged.connect(self._save_site_routes)
+        # The receipt's Undo: the exact list from before the drop.
+        self.routes_page.undoRequested.connect(self._undo_site_routes)
+        # The first-use hint of the strip, dismissed once and remembered.
+        self.routes_page.firstUseSeen.connect(self._on_first_pick)
         self.chains_page = ChainsPage()
         self.chains_page.addRequested.connect(lambda: self._edit_chain())
         self.chains_page.editRequested.connect(self._edit_chain)
@@ -953,6 +963,7 @@ class MainWindow(QMainWindow):
         self._update_page_ui(self._current_page)
         if self._current_page == PAGE_ROUTES:
             self._refresh_routes()
+            self._maybe_show_first_use()
 
     # ── tray ──────────────────────────────────────────────────────────────
 
@@ -1580,6 +1591,7 @@ class MainWindow(QMainWindow):
             site_items=tuple(self.settings.get("site_routes") or []),
             get_profile=self.store.get,
             routing=copy.deepcopy(self.settings.get("routing") or {}),
+            strict=copy.deepcopy(self.settings.get("strict") or {}),
             lan_subnets=tuple(self._machine.lan_subnets),
             foreign_routes=tuple(self._machine.foreign_routes),
             server_ips=tuple(rec.server_ip for rec in lanes if rec.server_ip),
@@ -1610,6 +1622,9 @@ class MainWindow(QMainWindow):
         facts = self._routes_facts()
         self.routes_page.set_state(
             routes_state.build(facts, self._routes_snapshot))
+        self.routes_page.set_sites(self.settings.get("site_routes") or [])
+        self.routes_page.set_facts(
+            facts, lambda: [(p.uid, p.name or p.address) for p in self.store.list()])
         self._sync_reconnect_bar(facts)
         self._routes_drawn = self._routes_live()
         # The open lane learned its ranges meanwhile: the panel shows them.
@@ -1708,6 +1723,37 @@ class MainWindow(QMainWindow):
         """The panel's button to a page that owns the line."""
         self._show_page(_PAGE_NAMES[page])
 
+    # ── the site routes' drop ─────────────────────────────────────────────
+
+    def _save_site_routes(self, items: list, receipt: str) -> None:
+        """A drop on a line. The running tunnel is left alone: only the
+        receipt's own button reconnects."""
+        before = copy.deepcopy(self.settings.get("site_routes") or [])
+        self._site_undo = [*self._site_undo[-19:], (before, copy.deepcopy(items))]
+        self._store_site_routes(items, receipt)
+
+    def _undo_site_routes(self) -> None:
+        """Back to the list from before the last drop, one press at a time. A
+        list that was changed elsewhere since then is never overwritten."""
+        if not self._site_undo:
+            return
+        before, after = self._site_undo.pop()
+        if (self.settings.get("site_routes") or []) != after:
+            self._site_undo = []
+            self.routes_page.show_receipt(
+                tr("Your sites were changed since then, so nothing was put back."),
+                undo=False)
+            return
+        self._store_site_routes(before, tr("Put back."))
+
+    def _store_site_routes(self, items: list, receipt: str) -> None:
+        self.settings["site_routes"] = items
+        app_settings.save(self.settings)
+        self._reload_badges()
+        self._refresh_routes()
+        self.routes_page.show_receipt(receipt, self.conn.is_connected(),
+                                      undo=bool(self._site_undo))
+
     # ── adding a tunnel ───────────────────────────────────────────────────
 
     def _add_line(self, kind: str) -> None:
@@ -1794,6 +1840,7 @@ class MainWindow(QMainWindow):
             self.network_page.open()
         if index == PAGE_ROUTES:
             self._refresh_routes()
+            self._maybe_show_first_use()
 
     def _update_page_ui(self, index: int) -> None:
         titles = {
@@ -2837,6 +2884,7 @@ class MainWindow(QMainWindow):
             # target: fall back to what is connected, once.
             if self._live_target is None:
                 self._live_target = self._heal_target()
+            self.routes_page.receipt_applied()
             self._after_connect()
 
     def _retry_while_blocked(self) -> None:
@@ -3383,6 +3431,25 @@ class MainWindow(QMainWindow):
     def _on_tour_finished(self) -> None:
         self.settings["tour_seen"] = True
         app_settings.save(self.settings)
+
+    # ── the first-use hint of the ticket strip ------------------------------
+
+    def _maybe_show_first_use(self) -> None:
+        """The one-line hint of the design's first-use frame, shown until the
+        first pick or its close button, and remembered in settings: the page
+        draws it, and this only decides when it is shown."""
+        if self.settings.get("site_hint_seen"):
+            return
+        if self._current_page == PAGE_ROUTES:
+            self.routes_page.show_first_use_hint(True)
+
+    def _on_first_pick(self) -> None:
+        """The hint goes away for good on the first pick."""
+        if self.settings.get("site_hint_seen"):
+            return
+        self.settings["site_hint_seen"] = True
+        app_settings.save(self.settings)
+        self.routes_page.show_first_use_hint(False)
 
     # ── macOS password-free helper offer -----------------------------------
 

@@ -69,6 +69,9 @@ class Facts:
     get_profile: Callable[[str], Profile | None] | None = None
 
     routing: dict = field(default_factory=dict)
+    # The strict-mode settings (settings["strict"]), so the ticket drag can
+    # ask whether a protected site must stay on the main server.
+    strict: dict = field(default_factory=dict)
     # The planner's inputs, read off the UI thread by the caller so build()
     # stays pure: the machine's LAN subnets, the routes other VPNs own and
     # the server addresses that stay on the uplink.
@@ -346,7 +349,9 @@ def site_lines(facts: Facts) -> list[RouteLine]:
     for index, item in enumerate(facts.site_items):
         if not isinstance(item, dict):
             continue
-        domains = [str(d) for d in (item.get("domains") or []) if d]
+        # The matcher's own prefix is for Xray, not for reading.
+        domains = [str(d).removeprefix("domain:").removeprefix("full:")
+                   for d in (item.get("domains") or []) if d]
         groups = _preset_names(item)
         if not domains and not groups:
             continue

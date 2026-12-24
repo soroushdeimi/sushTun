@@ -139,6 +139,10 @@ COLORS: dict[str, str] = {
 # main role takes ACCENT instead, whatever colour is free.
 FREE_COLORS = ("purple", "pink", "indigo", "warn")
 
+# -- while a ticket is being dragged (the design's own numbers) --------------
+PICK_DIM = 0.32             # a not-allowed line's opacity while picking
+PICK_EXTRA = 2.0            # px: the hovered allowed line's extra width
+
 # The three first-run import paths, the design's own order, colour and wording:
 # "link" is the app's accent button, the other two are plain ones.
 IMPORTS = (("link", "accent", "Paste a link"),
@@ -446,6 +450,10 @@ class RouteMap(QWidget):
         self._imports: list[QPushButton] = []
         self._buttons: dict[str, QPushButton] = {}
         self._hover_key: str | None = None
+        # While a ticket is being dragged: {line key: "" allowed, else why},
+        # the hovered allowed line, and None when nothing is being dragged.
+        self._pick: dict[str, str] | None = None
+        self._pick_hover: str | None = None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMouseTracking(True)
 
@@ -505,6 +513,9 @@ class RouteMap(QWidget):
         self._selected = key
         self.update()
 
+    def selected(self) -> str | None:
+        return self._selected
+
     def focus_line(self, key: str) -> None:
         """Remember the line with *key* as focused, when there is one, and
         give its button the real focus so the ring shows on it."""
@@ -523,6 +534,65 @@ class RouteMap(QWidget):
 
     def sizeHint(self) -> QSize:
         return QSize(700, self.minimumHeight())
+
+    @property
+    def lines(self) -> tuple[RouteLine, ...]:
+        """The lines the map draws now, in drawing order."""
+        return self._state.lines
+
+    # -- while a ticket is being dragged ------------------------------------
+    def line_at(self, pos: QPointF) -> str | None:
+        """The key of the line under *pos* in this widget's own coordinates,
+        or None: the same union of the hit strip, the caption and the end box
+        a flat line button covers, and the hotspot station. A line under the
+        cursor wins over one beside it, so overlapping strips answer the one
+        whose exit is closest."""
+        map_layout = self._layout
+        if map_layout is None:
+            return None
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        best: tuple[float, str] | None = None
+        for track in map_layout.tracks:
+            if self._rect(map_layout, track.hit, rtl).contains(pos):
+                # The exit's y is the row's own: closest wins.
+                distance = abs(track.points_y[1] - pos.y())
+                if best is None or distance < best[0]:
+                    best = (distance, track.key)
+        if best is not None:
+            return best[1]
+        if self._state.lines:
+            guest = map_layout.hotspot
+            box = QRectF(guest.x() - SOURCE_RADIUS, guest.y() - SOURCE_RADIUS,
+                         2 * SOURCE_RADIUS, 2 * SOURCE_RADIUS)
+            if self._rect(map_layout, box, rtl).contains(pos):
+                return "__hotspot"
+        return None
+
+    def target_point(self, key: str) -> QPointF | None:
+        """Where the wire ends on the line *key*: the exit ring's own point,
+        in this widget's coordinates, mirrored with the map."""
+        map_layout = self._layout
+        track = next((t for t in map_layout.tracks if t.key == key), None) \
+            if map_layout is not None else None
+        if track is None:
+            return None
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        x = self._mx(map_layout, map_layout.end, rtl)
+        return QPointF(x, track.points_y[1])
+
+    def set_pick(self, eligible: dict[str, str] | None) -> None:
+        """While a ticket is being dragged: *eligible* maps every line's key
+        to "" when the ticket may go there, else to the reason it may not.
+        None ends the pick and every line paints as it always does."""
+        self._pick = dict(eligible) if eligible else None
+        self._pick_hover = None
+        self.update()
+
+    def set_pick_hover(self, key: str | None) -> None:
+        """The allowed line under the pointer, drawn thicker."""
+        if key != self._pick_hover:
+            self._pick_hover = key
+            self.update()
 
     # -- the geometry ------------------------------------------------------
     def _geometry_state(self) -> MapState:
@@ -884,6 +954,13 @@ class RouteMap(QWidget):
                 painter.drawRoundedRect(strip, HOVER_RADIUS, HOVER_RADIUS)
             path = track_path(map_layout, track)
             mirrored = _mirror(path, map_layout.width, rtl)
+            # While a ticket is being dragged the not-allowed lines go to 32
+            # % and the hovered allowed one gains 2 px (the design's own).
+            dimmed = self._pick is not None and \
+                self._pick.get(track.key, "") != ""
+            hovered_pick = self._pick_hover == track.key
+            if dimmed:
+                painter.setOpacity(PICK_DIM)
             if idle:
                 painter.setOpacity(IDLE_OPACITY)
                 pen = QPen(color, STROKE_IDLE)
@@ -896,6 +973,8 @@ class RouteMap(QWidget):
                 pen = QPen(color, STROKE_MAIN)
             else:
                 pen = QPen(color, STROKE_OTHER)
+            if hovered_pick and not dimmed:
+                pen.setWidth(pen.widthF() + PICK_EXTRA)
             if line.role == "direct" and not idle:
                 _dash(pen, DASH_DIRECT)
             elif line.role == "external" and not idle:
@@ -938,11 +1017,19 @@ class RouteMap(QWidget):
                             QPointF(self._mx(map_layout, start, rtl), y + 4)]))
             if idle:
                 painter.setOpacity(1.0)
+            if dimmed:
+                painter.setOpacity(1.0)
             if track.key == self._selected:
                 # The design's own `.stop.selected` box, behind the name.
                 box = self._rect(map_layout, track.end, rtl)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QColor(theme.LINE))
+                painter.drawRoundedRect(box, HOVER_RADIUS, HOVER_RADIUS)
+            if hovered_pick and not dimmed:
+                # The hovered allowed line's end box, the design's SURFACE.
+                box = self._rect(map_layout, track.end, rtl)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(theme.SURFACE))
                 painter.drawRoundedRect(box, HOVER_RADIUS, HOVER_RADIUS)
             self._paint_end(painter, map_layout, track, line, color,
                             primary, idle, rtl)
@@ -1073,6 +1160,13 @@ class RouteMap(QWidget):
         if state.hotspot_on or state.lines:
             self._paint_guest_label(painter, map_layout, rtl)
 
+    def _pick_reason(self, key: str) -> str:
+        """Why the ticket may not go on *key*, "" when it may or when
+        nothing is being dragged."""
+        if not self._pick:
+            return ""
+        return self._pick.get(key, "")
+
     def _paint_caption(self, painter: QPainter, map_layout: MapLayout,
                        track: Track, line: RouteLine, rtl: bool) -> None:
         if track.caption.isNull() or track.caption.width() < 4:
@@ -1080,10 +1174,19 @@ class RouteMap(QWidget):
         font = QFont(self.font())
         font.setPixelSize(TEXT_BODY)
         painter.setFont(font)
-        painter.setPen(QColor(MUTED if line.state == "off" else TEXT))
+        # A not-allowed line's caption is replaced by its reason, in MUTED
+        # (the design's own); every other line keeps its own.
+        reason = self._pick_reason(track.key)
+        caption = reason if reason else line.caption
+        painter.setPen(QColor(MUTED if reason or line.state == "off"
+                              else TEXT))
         metrics = QFontMetrics(font)
-        box = self._rect(map_layout, track.caption, rtl)
-        text = metrics.elidedText(line.caption, Qt.ElideRight,
+        room = QRectF(track.caption)
+        if reason:
+            # A reason is read whole: it may run on towards the exit.
+            room.setRight(max(room.right(), map_layout.end - 24))
+        box = self._rect(map_layout, room, rtl)
+        text = metrics.elidedText(caption, Qt.ElideRight,
                                   int(box.width()))
         align = Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter if rtl else Qt.AlignLeft | Qt.AlignAbsolute | Qt.AlignVCenter
         painter.drawText(box.adjusted(0, 0, 0, 0), align, text)

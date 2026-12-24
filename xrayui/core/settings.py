@@ -37,6 +37,9 @@ DEFAULTS: dict = {
     "schema_version": SCHEMA_VERSION,
     "language": "en",
     "tour_seen": False,
+    # The ticket strip's one-line first-use hint: shown until the first pick
+    # or its close button, then remembered. See ui/main_window.py.
+    "site_hint_seen": False,
     "ping_target": "1.1.1.1",
     "sample_seconds": 5,
     "log_level": "warning",

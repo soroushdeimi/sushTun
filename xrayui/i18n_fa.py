@@ -2851,4 +2851,55 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Open routes": "باز کردن مسیرها",
     "Send it through the tunnel": "از تونل ردش کن",
     "Run the speed test": "اجرای تست سرعت",
+    # -- tickets.py: the row of site tickets --------------------------------
+    "Previous tickets": "بلیت‌های قبلی",
+    "Next tickets": "بلیت‌های بعدی",
+    "Add site": "آدرس سایت",
+    "example.com or a full link": "example.com یا یه لینک کامل",
+    "A site address": "آدرس سایت",
+    "Drag to a line or click a site, then a line.":
+        "بلیت رو بکش روی یه خط، یا اول روی بلیت بزن بعد روی خط.",
+    "Type a site address, then press Enter.":
+        "آدرس سایت رو بنویس و Enter بزن.",
+    "That is not a site address.":
+        "این آدرس سایت نیست.",
+    "{group} ticket": "بلیت {group}",
+    "{site} ticket": "بلیت {site}",
+
+    # -- route_drag.py: the rules of one ticket on one line -----------------
+    "This line is only for networks.": "این خط فقط برای شبکه‌هاست.",
+    "It is already here.": "همین‌جاست.",
+    "It is in your blocked list. Remove it there first.":
+        "توی لیست مسدودهاته. اول از اونجا برش دار.",
+    "Strict mode keeps these on your main server.":
+        "حالت سخت‌گیرانه این‌ها رو روی سرور اصلی نگه می‌داره.",
+    "{name} goes through the main server.":
+        "{name} از سرور اصلی رد می‌شه.",
+    "{name} will not open at all.": "{name} دیگه اصلاً باز نمی‌شه.",
+    "{name} goes through {server}.": "{name} از {server} رد می‌شه.",
+
+    # -- pages/routes_page.py + main_window.py: the drop's receipt ---------
+    "Pick a line for it.": "یه خط براش انتخاب کن.",
+    "Block it": "مسدودش کن",
+    "Choose another of your servers.": "یکی دیگه از سرورهات رو انتخاب کن.",
+    "{name} follows the main server again.": "{name} دوباره از سرور اصلی می\u200cره.",
+    "{name} opens without the VPN.": "{name} بدون VPN باز می\u200cشه.",
+    "{name} is blocked.": "{name} مسدود شد.",
+    "{name} will open without the VPN.": "{name} از این به بعد بدون VPN باز می\u200cشه.",
+    "{name} is saved for {server}.": "{name} برای {server} ذخیره شد.",
+    "You have no other server.": "سرور دیگه\u200cای نداری.",
+    "It takes effect after a reconnect.": "با اتصال دوباره اعمال می\u200cشه.",
+    "It applies the next time you connect.": "دفعه\u200cی بعد که وصل شی اعمال می\u200cشه.",
+    "It is active now.": "الان فعاله.",
+    "Put back.": "برگشت سر جاش.",
+    "Your sites were changed since then, so nothing was put back.": "بعد از اون سایت\u200cها رو عوض کردی، برای همین چیزی برنگشت.",
+    "Undo": "برگردون",
+    "Puts the site back where it was before this drop.":
+        "سایت رو برمی‌گردونه جای قبلیش.",
+    "Dropped a site on the wrong line? Undo and drop it again.":
+        "روی خط اشتباه انداختیش؟ برگردون و دوباره بکش.",
+    "Grab a ticket and drag it onto a line.":
+        "یه بلیت رو بگیر و بکش روی یه خط.",
+    "This server no longer exists.": "این سرور دیگه وجود نداره.",
+    "Another server...": "یه سرور دیگه...",
 }
