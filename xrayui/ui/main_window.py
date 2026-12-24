@@ -415,6 +415,8 @@ class MainWindow(QMainWindow):
         self._chain_cancel = None
         self._connected_chain = None
         self._reconnect_to_active = False
+        # The status card's notice is the "internet is blocked" one.
+        self._blocked_notice = False
         # What the RUNNING tunnel carries, as the last connect or reconnect
         # left it: a snapshot of the saved lanes (uid, switch, ranges). The
         # quiet bar on the Routes page is shown while the store no longer
@@ -1790,7 +1792,9 @@ class MainWindow(QMainWindow):
         # Both are read defensively: the connection may be a stub and the
         # window may be a namespace without the retry bookkeeping.
         guard = bool(getattr(self.conn, "guard_held", False))
-        retry = bool(getattr(self, "_auto_pending", False)) or guard
+        pending = bool(getattr(self, "_auto_pending", False))
+        retry = pending or (guard and bool(getattr(self, "_busy", False)))
+        dropped = dropped or (guard and not retry)
         if retry:
             text = (tr("Reconnecting… internet is blocked until the VPN is back.")
                     if guard else tr("Connection lost. Reconnecting…"))
@@ -2762,6 +2766,7 @@ class MainWindow(QMainWindow):
             self.step_label.setText(
                 tr("Connection failed: {error}", error=ltr(error)))
             QMessageBox.warning(self, tr("Connection"), error)
+            self._retry_while_blocked()
         # The connection ended either way: nothing left to reconnect, so the
         # whole notice goes, not just its button.
         self.status_card.hide_reconnect()
@@ -2780,6 +2785,15 @@ class MainWindow(QMainWindow):
             if self._live_target is None:
                 self._live_target = self._heal_target()
             self._after_connect()
+
+    def _retry_while_blocked(self) -> None:
+        """A manual reconnect that failed left the internet blocked, and it
+        had cancelled the automatic retries: start them again."""
+        if (self._quitting or self._busy or not self._guard_held()
+                or not self._selfheal_on() or self._live_target is None):
+            return
+        self._policy.on_reconnect_failed(time.monotonic())
+        self._schedule_retry(self._retry_generation)
 
     def _after_connect(self) -> None:
         """Everything a freshly connected tunnel needs, whatever built it.
@@ -2957,10 +2971,6 @@ class MainWindow(QMainWindow):
         if not visible:
             return
         connected = self.conn.is_connected()
-        if not connected:
-            # A disconnect (or failed connect) leaves nothing to reconnect:
-            # clear any stale notice rather than stranding its text.
-            self.status_card.hide_reconnect()
         self.status_card.set_connected(connected)
         # Connected, this is the server carrying traffic -- not whichever row
         # happens to be selected.
@@ -2981,6 +2991,7 @@ class MainWindow(QMainWindow):
             self.status_card.set_chain(None)
         running = self.conn.xray.is_running()
         self._xray_running = running or self._orphan_running
+        self._sync_reconnect_notice(connected)
         if running:
             self._orphan_running = False
         elif (not self._orphan_check_pending
@@ -3166,10 +3177,27 @@ class MainWindow(QMainWindow):
         self.log.append_line("Connecting with Serverless only…")
         self._run_async(lambda: self.conn.connect(profile), self._on_conn_done)
 
+    def _sync_reconnect_notice(self, connected: bool) -> None:
+        """Offer Reconnect whenever the internet is blocked with no working
+        tunnel: Disconnect is the only other way out, and it shows the real IP."""
+        blocked = self._guard_held() or (
+            connected and self.conn.killswitch_active and not self._xray_running)
+        if blocked:
+            self._blocked_notice = True
+            self.status_card.show_reconnect(tr("Internet is blocked until the VPN is back."))
+        elif self._blocked_notice or not connected:
+            # Back up, or nothing left to reconnect: no stale notice stays.
+            self._blocked_notice = False
+            self.status_card.hide_reconnect()
+
     def _reconnect_now(self) -> None:
         if self._busy:
             return
-        if (not self.conn.state.chain_uid and not self._reconnect_to_active
+        if not self.conn.is_connected() and self._live_target is not None:
+            # The guard is held with no tunnel: go back to the server that
+            # dropped, not to whichever row is selected.
+            profile = self._live_target
+        elif (not self.conn.state.chain_uid and not self._reconnect_to_active
                 and self.conn.state.profile_uid == serverless.ONLY_UID):
             profile = serverless.only_profile()
         else:
@@ -3649,6 +3677,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.btn_connect.setEnabled(not busy)
+        self.btn_reconnect.setEnabled(not busy)
         # Disconnect stays reachable while an automatic reconnect runs: the
         # user must always be able to get their internet back. The click is
         # remembered (_auto_stop_requested) and runs when the attempt lands.

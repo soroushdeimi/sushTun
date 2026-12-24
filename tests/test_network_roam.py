@@ -28,6 +28,8 @@ def _conn(monkeypatch, current_alias, alias="en0"):
                         lambda: Interface(conn.current, "192.0.2.5", "192.0.2.1")
                         if conn.current else None)
     monkeypatch.setattr(connection.network, "repair_tun_routes", lambda: None)
+    monkeypatch.setattr(connection.network, "repair_server_route", lambda *a: None)
+    conn._killswitch_active = False
     return conn
 
 

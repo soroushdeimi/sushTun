@@ -1402,7 +1402,7 @@ class Connection:
             restored = f"Restored the missing default route scoped to {iface.alias}."
             self._log(restored)
         if iface.gateway == self.state.gateway:
-            return restored
+            return self._repair_after_flap(iface.gateway) or restored
         server_ip = self.state.server_ip
         if not server_ip:
             return None
@@ -1422,6 +1422,21 @@ class Connection:
             except (OSError, RuntimeError) as exc:
                 self._log(f"WARNING: kill switch could not be refreshed: {exc}")
         msg = f"Gateway changed ({old_gateway} -> {iface.gateway}) — route to server refreshed."
+        self._log(msg)
+        return msg
+
+    def _repair_after_flap(self, gateway: str) -> str | None:
+        """The link went down and came back with the same gateway: our own
+        routes on it are gone, and nothing else puts them back."""
+        lost = network.repair_server_route(self.state.server_ip or "", gateway)
+        if lost and self._lanes_runner is not None:
+            self._lanes_gateway = gateway
+            self._replug_lanes()
+        if self._killswitch_active and network.repair_killswitch_uplink():
+            lost = True
+        if not lost:
+            return None
+        msg = "The network came back: route to server restored."
         self._log(msg)
         return msg
 

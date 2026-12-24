@@ -141,3 +141,69 @@ def test_route_health_errors_reach_ui_and_allow_retry():
     MainWindow._check_route_health(window)
     assert not window._repairing
     assert any("denied" in message for message in messages)
+
+
+# -- the link went down and came back with the same gateway (issue 22) --------
+
+def _after_flap(monkeypatch, *, server_route, uplink):
+    """Answers `ip` as the kernel does after a flap; records what is run."""
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        out, code = [], 0
+        if "show" in args:
+            if SERVER in args:
+                out = [{"dst": SERVER, "gateway": GATEWAY}] if server_route else []
+            elif str(posix.KILLSWITCH_TABLE) in args:
+                out, code = ([{"dst": "default"}], 0) if uplink else ([], 2)
+            elif "dev" in args:
+                out = [{"dst": "192.0.2.0/24", "scope": "link"}]
+            else:
+                out = _healthy_routes()
+        return SimpleNamespace(returncode=code, stdout=json.dumps(out), stderr="")
+
+    monkeypatch.setattr(posix.proc, "run", run)
+    monkeypatch.setattr(posix, "_linux_detect",
+                        lambda: Interface("eth0", "192.0.2.2", GATEWAY))
+    return calls
+
+
+def _refills(calls):
+    return ["ip", "route", "add", "default", "via", GATEWAY, "dev", "eth0",
+            "table", str(posix.KILLSWITCH_TABLE)] in calls
+
+
+def test_a_flap_with_the_same_gateway_restores_our_routes(monkeypatch, tmp_path):
+    conn = _connected(monkeypatch, tmp_path)
+    conn._killswitch_active = True
+    calls = _after_flap(monkeypatch, server_route=False, uplink=False)
+    assert "restored" in conn.repair_route_if_needed()
+    assert ["ip", "route", "replace", SERVER, "via", GATEWAY] in calls
+    assert _refills(calls)
+    # The blackholes stay in all along: lifting them would show the real IP.
+    assert not any("blackhole" in call for call in calls)
+
+
+def test_an_empty_uplink_table_alone_is_refilled(monkeypatch, tmp_path):
+    conn = _connected(monkeypatch, tmp_path)
+    conn._killswitch_active = True
+    calls = _after_flap(monkeypatch, server_route=True, uplink=False)
+    assert "restored" in conn.repair_route_if_needed()
+    assert _refills(calls)
+    assert not any("replace" in call for call in calls)
+
+
+def test_without_the_kill_switch_no_uplink_table_is_made(monkeypatch, tmp_path):
+    conn = _connected(monkeypatch, tmp_path)
+    calls = _after_flap(monkeypatch, server_route=False, uplink=False)
+    assert "restored" in conn.repair_route_if_needed()
+    assert not _refills(calls)
+
+
+def test_intact_routes_are_left_alone(monkeypatch, tmp_path):
+    conn = _connected(monkeypatch, tmp_path)
+    conn._killswitch_active = True
+    calls = _after_flap(monkeypatch, server_route=True, uplink=True)
+    assert conn.repair_route_if_needed() is None
+    assert not any("add" in call or "replace" in call or "del" in call for call in calls)
