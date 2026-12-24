@@ -269,6 +269,7 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Keepalive (s)": "Keepalive (ثانیه)",
     "Header type": "نوع هدر",
     "xhttp extra (JSON)": "xhttp extra (JSON)",
+    "Connections to the server": "اتصال‌ها به سرور",
     "ECH config list": "فهرست تنظیمات ECH",
     "Verify cert name": "تأیید نام گواهی",
     "Port-hopping range": "بازه پورت‌پرشی",
@@ -693,6 +694,10 @@ TRANSLATIONS_FA: dict[str, str] = {
         "تنظیمات اضافه‌ی xhttp به شکل یک شیء JSON. برای پیکربندی‌های پیشرفته.",
     "Paste the extra block your provider's link carries.":
         "بخش اضافه‌ای را که لینک ارائه‌دهنده دارد همین‌جا بچسبانید.",
+    "How many connections xhttp may open to this server at once. Raise it when each connection is slow on its own but several together are fast. Too many can look unusual to the network.":
+        "xhttp هم‌زمان چند اتصال می‌تواند به این سرور باز کند. وقتی بالاترش کنید که هر اتصال به‌تنهایی کند است ولی چند اتصال با هم سریع‌اند. زیادش برای شبکه غیرعادی به نظر می‌رسد.",
+    "Each connection is slow on its own? Try 8 or 16.":
+        "هر اتصال به‌تنهایی کند است؟ 8 یا 16 را امتحان کنید.",
     "An Encrypted Client Hello config: hides the website name in the handshake when the server supports it.":
         "پیکربندی Encrypted Client Hello: اگر سرور پشتیبانی کند، نام سایت را در شروع اتصال پنهان می‌کند.",
     "Only fill this in when your provider supplied an ECH string.":
@@ -1165,8 +1170,8 @@ TRANSLATIONS_FA: dict[str, str] = {
         "حداکثر تعداد تکه‌هایی که یک پیام می‌تواند به آن‌ها بریده شود. صفر یعنی بدون محدودیت.",
     "Leave it at 0 unless a guide gives you a number.":
         "مگر راهنمایی عددی بدهد، روی صفر بگذارید.",
-    "Carries many connections inside one connection to the server, which saves set-up time. It is skipped for servers that use a flow such as Vision.":
-        "چندین اتصال را داخل یک اتصال به سرور می‌برد و در زمان برقراری صرفه‌جویی می‌کند. برای سرورهایی که flow دارند، مثل Vision، کنار گذاشته می‌شود.",
+    "Carries many connections inside one connection to the server, which saves set-up time. It is skipped for servers that use a flow such as Vision, and for xhttp servers, which already do this themselves.":
+        "چندین اتصال را داخل یک اتصال به سرور می‌برد و در زمان برقراری صرفه‌جویی می‌کند. برای سرورهایی که flow دارند، مثل Vision، و برای سرورهای xhttp که خودشان همین کار را می‌کنند، کنار گذاشته می‌شود.",
     "Pages with dozens of small files can open noticeably faster.":
         "صفحه‌هایی که ده‌ها فایل کوچک دارند می‌توانند محسوساً سریع‌تر باز شوند.",
     "How many connections may share one tunnel connection.":

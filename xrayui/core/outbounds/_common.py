@@ -30,6 +30,36 @@ _SESSION_TWIN = {"sessionPlacement": "sessionIDPlacement",
                  "sessionIDPlacement": "sessionPlacement",
                  "sessionIDKey": "sessionKey"}
 
+# The most connections the editor's spin box offers, so a hand-edited profile
+# can never write more than the UI itself could.
+_XHTTP_CONNECTIONS_MAX = 128
+
+
+def _xhttp_connections(p: Profile) -> int:
+    """p.xhttp_connections as a number of connections, or 0 for automatic:
+    anything that is not an int in 1..128 (a bool, a float, a string, out of
+    range) is not a choice the core can be given, so it renders as if unset.
+    """
+    value = getattr(p, "xhttp_connections", 0)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return value if 1 <= value <= _XHTTP_CONNECTIONS_MAX else 0
+
+
+def _apply_xhttp_connections(extra: dict, connections: int) -> None:
+    """Write the user's number into this extra's own xmux. The core refuses the
+    whole config when maxConnections and maxConcurrency are both present, so
+    the pasted maxConcurrency goes -- in whatever case it is spelled -- and the
+    other keys of that same xmux stay. An extra with no xmux, or one that is
+    not an object, gets one rather than crashing the render."""
+    xmux = extra.get("xmux")
+    if not isinstance(xmux, dict):
+        xmux = {}
+        extra["xmux"] = xmux
+    for key in [k for k in list(xmux) if str(k).lower() == "maxconcurrency"]:
+        del xmux[key]
+    xmux["maxConnections"] = connections
+
 
 def _mirror_session_keys(extra: dict) -> dict:
     """Write the twin of every session key the extra carries (case-
@@ -120,6 +150,9 @@ def stream_settings(p: Profile) -> dict:
         if p.xhttp_mode:
             xhttp["mode"] = p.xhttp_mode
         extra = _parse_extra(p.xhttp_extra)
+        connections = _xhttp_connections(p)
+        if connections:
+            _apply_xhttp_connections(extra, connections)
         download = extra.get("downloadSettings")
         if isinstance(download, dict):
             # Xray dials the download half with its own sockopt only
@@ -137,6 +170,13 @@ def stream_settings(p: Profile) -> dict:
                 # The download path can carry the session keys directly on
                 # its own xhttpSettings, not only inside extra.
                 _mirror_session_keys(download_xhttp)
+                # Downloads run through that path, so the number must reach
+                # the xmux Xray reads there too.
+                if connections:
+                    download_extra = download_xhttp.get("extra")
+                    if not isinstance(download_extra, dict):
+                        download_extra = download_xhttp["extra"] = {}
+                    _apply_xhttp_connections(download_extra, connections)
         if extra:
             xhttp["extra"] = _mirror_session_keys(extra)
         stream["xhttpSettings"] = xhttp

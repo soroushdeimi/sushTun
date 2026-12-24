@@ -105,6 +105,8 @@ def mux_eligible(profile: Profile) -> bool:
     protocol = (profile.protocol or "").lower()
     if protocol == "masque":
         return False  # the MASQUE outbound does not support Mux
+    if profile.network == "xhttp":
+        return False  # xhttp already carries many streams itself; Mux broke them
     if protocol in _MUX_ELIGIBLE_PROTOCOLS:
         return True
     # vless is mux-eligible only without a flow: XTLS Vision (the only flow

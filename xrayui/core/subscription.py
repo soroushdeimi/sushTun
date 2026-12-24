@@ -340,8 +340,12 @@ def refresh(sub: Subscription, profiles: ProfileStore, store: SubscriptionStore)
         candidates = old_by_key.get(_profile_key(p), [])
         if candidates:
             index = next((i for i, old in enumerate(candidates) if old.name == p.name), 0)
-            p.uid = candidates.pop(index).uid
+            old = candidates.pop(index)
+            p.uid = old.uid
             reused_uids.add(p.uid)
+            # A refresh must not reset it: this is a choice about this
+            # computer's network, and a sub never carries it.
+            p.xhttp_connections = old.xhttp_connections
         profiles.save(p)
         new_uids.append(p.uid)
 

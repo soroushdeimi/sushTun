@@ -477,7 +477,8 @@ class _AntiFilterPage(QWidget):
         set_help(self.mux_enabled,
                  tr("Carries many connections inside one connection to the server, "
                     "which saves set-up time. It is skipped for servers that use a "
-                    "flow such as Vision."),
+                    "flow such as Vision, and for xhttp servers, which already do "
+                    "this themselves."),
                  tr("Pages with dozens of small files can open noticeably faster."))
 
         self.mux_concurrency = QSpinBox()

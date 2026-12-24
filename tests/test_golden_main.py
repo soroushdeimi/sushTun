@@ -12,6 +12,11 @@ because Xray otherwise deadlocks resolving the name of the server it needs in
 order to resolve anything (see core/dns.build_dns_and_rules). That is the only
 difference from the v0.3.3 bytes, in 30 of the 44 cases; "generated_from" in
 the fixture records it.
+
+Edited once since, without regenerating: coreopts.mux_eligible() now skips
+xhttp servers, so the "mux" object is gone from the proxy outbound of
+"vless-xhttp/fragment-mux" alone -- the other 43 cases and the fixture's own
+metadata are byte for byte what they were.
 """
 from __future__ import annotations
 
