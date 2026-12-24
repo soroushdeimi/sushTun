@@ -695,7 +695,7 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Paste the extra block your provider's link carries.":
         "بخش اضافه‌ای را که لینک ارائه‌دهنده دارد همین‌جا بچسبانید.",
     "How many connections xhttp may open to this server at once. Raise it when each connection is slow on its own but several together are fast. Too many can look unusual to the network.":
-        "xhttp هم‌زمان چند اتصال می‌تواند به این سرور باز کند. وقتی بالاترش کنید که هر اتصال به‌تنهایی کند است ولی چند اتصال با هم سریع‌اند. زیادش برای شبکه غیرعادی به نظر می‌رسد.",
+        "xhttp هم‌زمان چند اتصال می‌تواند به این سرور باز کند. اگر هر اتصال به‌تنهایی کند است ولی چند اتصال با هم سریع‌اند، این عدد را بالا ببرید. عدد خیلی بزرگ ممکن است برای شبکه غیرعادی به نظر برسد.",
     "Each connection is slow on its own? Try 8 or 16.":
         "هر اتصال به‌تنهایی کند است؟ 8 یا 16 را امتحان کنید.",
     "An Encrypted Client Hello config: hides the website name in the handshake when the server supports it.":
