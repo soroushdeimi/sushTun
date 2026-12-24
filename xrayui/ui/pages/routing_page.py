@@ -53,8 +53,8 @@ from ..rule_editor import CollapsibleSection, RuleEditorDialog, default_rule
 from ..theme import ACCENT, ERR, OK
 from ..workers import Worker
 
-CHOCOLATE4U_URL = (
-    "https://raw.githubusercontent.com/Chocolate4U/Iran-v2ray-rules/main/v2rayN/template.json"
+IRAN_RULES_TEMPLATE_URL = (
+    "https://raw.githubusercontent.com/FDeghy/Iran-v2ray-rules/main/v2rayN/template.json"
 )
 
 _RULE_COLS = ["", "Remarks", "Action", "Match"]
@@ -756,7 +756,7 @@ class RoutingPage(QWidget):
             return
         self._set_busy(True)
         self.status_label.setText(tr("Fetching Chocolate4U Iran rules…"))
-        self._run_async(lambda: routing_io.import_url(CHOCOLATE4U_URL), self._on_chocolate4u_done)
+        self._run_async(lambda: routing_io.import_url(IRAN_RULES_TEMPLATE_URL), self._on_chocolate4u_done)
 
     def _on_chocolate4u_done(self, result=None, error=None) -> None:
         self._set_busy(False)
