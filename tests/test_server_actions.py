@@ -372,6 +372,115 @@ def test_saving_keeps_the_sites_of_the_other_servers(win):
          "enabled": True}]
 
 
+def test_saving_keeps_an_items_groups_and_its_target(win):
+    """The dialog writes the server's own item and nothing else: its domains
+    become exactly the list, its groups stay, and a direct/block item --
+    which is not a deleted server -- keeps its target and its sites."""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": ["domain:a.example"],
+         "presets": ["youtube"], "enabled": True},
+        {"domains": ["domain:b.example"], "target": "direct", "enabled": True},
+        {"profile_uid": "de1", "presets": ["ai"], "target": "block",
+         "enabled": True}]
+    dlg = server_actions.SiteRoutesDialog(DE, {}, [], win)
+    dlg.sites.setPlainText("z.example")
+    dlg._accept()
+    win._server_dialog_done((dlg, dlg.outcome))
+    saved = win.settings["site_routes"]
+    # One item for de1, exactly the dialog's domains, its group kept.
+    assert {"profile_uid": "de1", "domains": ["domain:z.example"],
+            "enabled": True, "presets": ["youtube"]} in saved
+    assert len([i for i in saved if i.get("profile_uid") == "de1"
+                and i.get("target", "server") == "server"]) == 1
+    # The direct item kept its target and its site, untouched.
+    assert {"domains": ["domain:b.example"], "target": "direct",
+            "enabled": True} in saved
+    # The block item kept its group. It has no hand-typed sites of its own,
+    # so it saves with an empty list rather than losing the key.
+    assert {"profile_uid": "de1", "presets": ["ai"], "target": "block",
+            "domains": [], "enabled": True} in saved
+
+
+def test_removing_one_site_of_a_server_with_groups_keeps_one_item(win):
+    """FIX 2.1: a server with two sites and a group. Removing one site from
+    its dialog leaves ONE item for that server with exactly the other site
+    and the group -- not the old item plus a new one, which would give the
+    map two lines with the same key."""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": ["domain:a.example",
+                                           "domain:b.example"],
+         "presets": ["ai"], "enabled": True}]
+    data = win._server_dialog_data("de1")
+    dlg = server_actions.SiteRoutesDialog(DE, data["owners"], data["routes"], win)
+    assert dlg.sites.toPlainText() == "domain:a.example\ndomain:b.example"
+    dlg.sites.setPlainText("a.example")
+    dlg._accept()
+    win._server_dialog_done((dlg, dlg.outcome))
+    saved = win.settings["site_routes"]
+    assert saved == [
+        {"profile_uid": "de1", "domains": ["domain:a.example"],
+         "enabled": True, "presets": ["ai"]}]
+
+
+def test_an_empty_list_on_a_server_with_groups_keeps_the_item(win):
+    """FIX 2.1: the same server, emptied. The item stays with its groups;
+    it would go only when it had none."""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": ["domain:a.example"],
+         "presets": ["ai"], "enabled": True}]
+    data = win._server_dialog_data("de1")
+    dlg = server_actions.SiteRoutesDialog(DE, data["owners"], data["routes"], win)
+    dlg.sites.clear()
+    dlg._accept()
+    win._server_dialog_done((dlg, dlg.outcome))
+    assert win.settings["site_routes"] == [
+        {"profile_uid": "de1", "domains": [], "enabled": True,
+         "presets": ["ai"]}]
+
+
+def test_an_empty_list_on_a_server_with_no_groups_removes_the_item(win):
+    """FIX 2.1, the other half: no groups, so the emptied item goes."""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": ["domain:a.example"],
+         "enabled": True}]
+    data = win._server_dialog_data("de1")
+    dlg = server_actions.SiteRoutesDialog(DE, data["owners"], data["routes"], win)
+    dlg.sites.clear()
+    dlg._accept()
+    win._server_dialog_done((dlg, dlg.outcome))
+    assert win.settings["site_routes"] == []
+
+
+def test_a_server_with_only_groups_is_not_a_deleted_server(win):
+    """A dialog opened for a server whose item holds groups only: an empty
+    list there keeps the item with its groups, it does not read as a deleted
+    server. (No _accept(): its message box would wait for a click that never
+    comes in a test.)"""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "presets": ["youtube"], "enabled": True}]
+    data = win._server_dialog_data("de1")
+    dlg = server_actions.SiteRoutesDialog(DE, data["owners"], data["routes"], win)
+    win._server_dialog_done((dlg, {"profile_uid": "de1", "domains": [],
+                                   "enabled": True}))
+    assert win.settings["site_routes"] == [
+        {"profile_uid": "de1", "domains": [], "enabled": True,
+         "presets": ["youtube"]}]
+
+
+def test_the_dialog_data_names_no_groups_hosts_as_typed_sites(win):
+    """FIX 2.3: the "owners" map is for the dialog's clash check -- hand-
+    typed sites only. A group's hosts are not typed sites, and a direct or
+    block route has no profile to name, so neither may break it."""
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": ["domain:a.example"],
+         "presets": ["telegram"], "enabled": True},
+        {"domains": ["domain:b.example"], "target": "direct", "enabled": True},
+        {"profile_uid": "gone", "presets": ["ai"], "target": "block",
+         "enabled": True}]
+    data = win._server_dialog_data("de1")
+    assert data["owners"] == {"domain:a.example": DE}
+
+
 # -- the chain dialog ------------------------------------------------------------------
 def test_a_new_chain_gets_the_server_as_its_only_hop(win):
     dlg = server_actions.ChainDialog(DE, [], [MAIN, DE], win)

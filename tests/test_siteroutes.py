@@ -484,6 +484,28 @@ def test_one_item_with_both_sites_and_groups_renders_two_rules():
     assert rules[0]["outboundTag"] == rules[1]["outboundTag"] == "sites-de1"
 
 
+def test_github_goes_last_even_when_its_item_comes_first():
+    """FIX 3 across items: item 1 holds github and item 2 holds ai. On the
+    rendered rules the github rule still comes after the ai one, because the
+    AI group holds some GitHub Copilot hosts."""
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["github"], "enabled": True},
+        {"profile_uid": "main", "presets": ["ai"], "enabled": True},
+    ])
+    assert logged == []
+    rules = _rules(out)
+    github = next(i for i, r in enumerate(rules)
+                  if r.get("domain") and "domain:github.com" in r["domain"])
+    ai = next(i for i, r in enumerate(rules)
+              if r.get("domain") and "domain:chatgpt.com" in r["domain"])
+    assert github > ai, (github, ai)
+    # One outbound per server: Germany gets its own, the live main server
+    # reuses "proxy".
+    tags = [o["tag"] for o in out["outbounds"]]
+    assert "sites-de1" in tags
+    assert "sites-main" not in tags
+
+
 def test_a_group_in_two_items_warns_once_and_keeps_it_whole_the_first_time():
     """FIX 4: the first enabled item keeps the group's domains and ips; the
     second loses it with one warning naming the group."""

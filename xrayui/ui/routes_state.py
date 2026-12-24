@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from ..core import localproxies, netview
+from ..core import localproxies, netview, sitepresets
 from ..core import routing as routing_mod
 from ..core.lanes import ovpnrun, wgconf
 from ..core.lanes import plan as plan_mod
@@ -175,11 +175,26 @@ def lane_note(facts: Facts, record: store_mod.LaneRecord) -> str:
 # -- the lines ---------------------------------------------------------------
 
 
+def _target_names(facts: Facts, target: str) -> list[str]:
+    """The names the saved site items of one target carry: their hand-typed
+    sites and their groups, translated."""
+    out: list[str] = []
+    for item in facts.site_items:
+        if not isinstance(item, dict) or item.get("target") != target:
+            continue
+        if item.get("enabled", True) is False:
+            continue
+        out.extend(str(d) for d in (item.get("domains") or []) if d)
+        out.extend(_preset_names(item))
+    return _unique(out)
+
+
 def blocked_line(facts: Facts) -> RouteLine | None:
     """One line, only while the routing blocks anything. A user's own block
     rule counts too, not only the ads switch: the line is drawn whenever the
-    block rules name something."""
-    groups = rule_groups(facts.routing, "block")
+    block rules name something -- and so does a saved site item whose target
+    is block."""
+    groups = _target_names(facts, "block") + rule_groups(facts.routing, "block")
     if not groups:
         return None
     return RouteLine(
@@ -270,8 +285,8 @@ def main_line(facts: Facts) -> RouteLine:
 def direct_line(facts: Facts) -> RouteLine:
     """Everything that leaves without the tunnel, and what sends it there.
     The wording comes from the routing rules themselves, never from a second
-    set of guesses."""
-    groups = rule_groups(facts.routing, "direct")
+    set of guesses -- plus the saved site items whose target is direct."""
+    groups = _target_names(facts, "direct") + rule_groups(facts.routing, "direct")
     return RouteLine(
         key="direct",
         role="direct",
@@ -312,35 +327,54 @@ def proxy_lines(facts: Facts) -> list[RouteLine]:
     return out
 
 
+def _preset_names(item) -> list[str]:
+    """The translated names of one item's groups, in the stored order."""
+    keys = item.get("presets")
+    if not isinstance(keys, list):
+        return []
+    return [tr(preset.name) for key in keys
+            if isinstance(key, str)
+            for preset in (sitepresets.get(key),) if preset is not None]
+
+
 def site_lines(facts: Facts) -> list[RouteLine]:
     """One line per saved site route, in the stored order. A route whose
     server was deleted keeps its line: its sites still go nowhere, and
-    dropping it would hide that."""
+    dropping it would hide that. A direct/block item has no server line: its
+    names join the Direct and the Blocked lines' captions instead."""
     out: list[RouteLine] = []
     for index, item in enumerate(facts.site_items):
         if not isinstance(item, dict):
             continue
         domains = [str(d) for d in (item.get("domains") or []) if d]
-        if not domains:
+        groups = _preset_names(item)
+        if not domains and not groups:
             continue
         uid = item.get("profile_uid") or ""
         profile = facts.get_profile(uid) if facts.get_profile is not None else None
+        if item.get("target") in ("direct", "block"):
+            # No server of its own: the Direct and the Blocked lines carry
+            # these names (blocked_line/direct_line read them off the items).
+            continue
         name = (profile.name if profile is not None else "") or uid or tr("Nowhere")
+        shown = groups + domains
         out.append(RouteLine(
-            key=f"sites:{uid or ','.join(domains)}",
+            key=f"sites:{uid or ','.join(shown)}",
             role="proxy",
             name=name,
-            caption=summarise(domains),
+            caption=summarise(shown),
             color=COLORS[(index + 2) % len(COLORS)],
             state="up" if facts.connected and item.get("enabled", True) is not False else "off",
-            full=f"{name} · {', '.join(domains)}",
+            full=f"{name} · {', '.join(shown)}",
         ))
     return out
 
 
 def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
     """What each server carries besides the main tunnel, by uid, in the colour
-    its line has on the map. One that is switched off carries nothing."""
+    its line has on the map. One that is switched off carries nothing. A
+    direct/block item has no server, so its groups count for nobody; a group
+    counts as one thing, like one site of the badge's count."""
     uses: dict[str, ServerUse] = {}
     for index, item in enumerate(proxy_items):
         if not isinstance(item, dict) or item.get("enabled", True) is False:
@@ -351,13 +385,22 @@ def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
     for index, item in enumerate(site_items):
         if not isinstance(item, dict) or item.get("enabled", True) is False:
             continue
+        if item.get("target") in ("direct", "block"):
+            continue
         uid = item.get("profile_uid")
         count = len([d for d in item.get("domains") or [] if d])
+        count += len(_preset_keys_of(item))
         if not uid or not count:
             continue
         old = uses.get(uid, ServerUse(color=LINE_HEX[COLORS[(index + 2) % len(COLORS)]]))
         uses[uid] = replace(old, sites=old.sites + count)
     return uses
+
+
+def _preset_keys_of(item) -> list:
+    """The group keys one item lists, as strings, in order."""
+    keys = item.get("presets")
+    return [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else []
 
 
 # -- naming the rules --------------------------------------------------------

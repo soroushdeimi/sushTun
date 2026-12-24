@@ -336,6 +336,17 @@ def _saved_proxy_ports(cfgs: dict) -> set[int]:
             and not isinstance(item.get("port"), bool)}
 
 
+def _own_sites(site_routes, uid: str) -> list:
+    """The hand-typed sites one server's own item holds. A group's hosts are
+    not typed sites, so they are not in here; a direct/block item has no
+    typed sites of its own to give either."""
+    for item in site_routes or []:
+        if isinstance(item, dict) and item.get("profile_uid") == uid \
+                and item.get("target", "server") == "server":
+            return item.get("domains") or []
+    return []
+
+
 def _import_key(p: Profile) -> tuple:
     """Identity for import duplicate detection: same protocol, address, port
     and credential -- the same key _remove_duplicates uses for the stored
@@ -2578,8 +2589,14 @@ class MainWindow(QMainWindow):
             "routes": routes,
             # A site held by a deleted server is free to take: it has no
             # profile for the dialog to name, so it does not count as owned.
+            # Only hand-typed sites are listed: a group's hosts belong to the
+            # group, not to this server's typed list, and a direct/block
+            # route has no profile to name anyway.
             "owners": {d: route.profile for route in routes
-                       if route.profile is not None for d in route.domains},
+                       if route.profile is not None
+                       for d in siteroutes.normalise_domains(
+                           _own_sites(cfgs.get("site_routes"),
+                                      route.profile.uid))},
             "chains": self.chain_store.list(),
             "profiles": self.store.list(),
         }
@@ -2605,16 +2622,29 @@ class MainWindow(QMainWindow):
                      if isinstance(item, dict)]
             # A site belongs to one server only: it leaves the one that had it.
             moved = set(outcome["domains"])
+            own_ids = {id(item) for item in saved
+                       if item.get("profile_uid") == dlg.profile.uid
+                       and item.get("target", "server") == "server"}
+            others = [item for item in saved if id(item) not in own_ids]
+            own = [item for item in saved if id(item) in own_ids]
             items = []
-            for item in saved:
-                if item.get("profile_uid") == dlg.profile.uid:
-                    continue  # this dialog replaces that server's own item
+            for item in others:
+                # A direct/block item is not a deleted server: it keeps its
+                # target, its sites and its groups.
                 domains = [d for d in item.get("domains") or [] if d not in moved]
-                if domains:
+                if domains or item.get("presets"):
                     items.append({**item, "domains": domains})
-            # An empty list on a server that has sites removes its item.
-            if outcome["domains"]:
-                items.append(outcome)
+            # This dialog writes the server's own item: the domains are
+            # exactly what it lists, and its groups stay where they are.
+            # An empty list drops the item only when it has no groups either.
+            groups = [item.get("presets") for item in own if item.get("presets")]
+            presets = groups[0] if groups else None
+            if outcome["domains"] or presets:
+                item = {"profile_uid": dlg.profile.uid,
+                        "domains": list(outcome["domains"]), "enabled": True}
+                if presets:
+                    item["presets"] = presets
+                items.append(item)
             cfgs["site_routes"] = items
         elif isinstance(dlg, server_actions.ChainDialog):
             uid, profile_uid = outcome

@@ -2526,6 +2526,14 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Chinese sites": "سایت‌های چینی",
     "Chinese addresses": "آدرس‌های چینی",
     "Ads and trackers": "تبلیغات و ردیاب‌ها",
+    # The ready-made site groups (core/sitepresets.py): tr() is called on
+    # their names through a variable, so these five keys are read off the
+    # module by tests/test_i18n_coverage.py, not by the AST scan.
+    "AI sites": "سایت‌های هوش مصنوعی",
+    "YouTube": "یوتیوب",
+    "Instagram": "اینستاگرام",
+    "Telegram": "تلگرام",
+    "GitHub": "گیت‌هاب",
     "{shown} and {more} more": "{shown} و {more} مورد دیگه",
     "{n} devices": "{n} دستگاه",
     "That file is too big to read ({mb} MB).":

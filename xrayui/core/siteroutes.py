@@ -12,20 +12,13 @@ already was. A server the running core cannot carry sends its sites to `block`
 rather than silently sending them somewhere else: the user chose that exit on
 purpose.
 
-A saved item may carry two more keys, both optional and both ignored by an
-item that has neither (the item then renders exactly what it always has):
+Two optional keys, both ignored by an item that has neither:
 
-- `presets`: ready-made groups (core/sitepresets.py) the item also carries.
-  A group belongs to one item, like a site: the first enabled item keeps it,
-  domains and ips whole, and the later ones lose it with one warning naming
-  the group. The rendered order is every hand-typed site rule first, then
-  every group rule, the github group last of all -- one rule per kind, never
-  one mixed rule -- because the AI group holds some GitHub Copilot hosts and
-  a hand-typed site always beats a group. Hosts two groups share (the
-  Copilot ones) are normal and stay in both: the rule order decides.
-- `target`: "server" (through the item's own server), "direct" (no server
-  needed) or "block". An item with either of the last two never needs a
-  profile_uid, and never counts as a deleted server.
+- `presets`: ready-made groups (core/sitepresets.py). One item owns a group
+  like a site; its rules render after every hand-typed site rule, the github
+  group last, because the AI group holds some GitHub Copilot hosts.
+- `target`: "server" (the default), "direct" or "block". The last two need no
+  profile_uid and never count as a deleted server.
 """
 from __future__ import annotations
 
@@ -376,7 +369,7 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
     rules: list[dict] = []
     warnings: list[str] = []
     typed: list[dict] = []
-    group_rules: list[dict] = []
+    group_rules: list[tuple[bool, int, dict]] = []  # (is github, order, rule)
     built: set[str] = set()
     for route in routes:
         if route.target in ("direct", "block"):
@@ -402,16 +395,17 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
         if route.domains:
             typed.append({"type": "field", "domain": list(route.domains),
                           "outboundTag": tag})
-        # The github group last of all: the AI group holds some GitHub
-        # Copilot hosts, and its rule must win over the github one.
-        for _key, domains, ips in sorted(
-                route.groups, key=lambda g: g[0] == "github"):
-            if domains:
-                group_rules.append({"type": "field", "domain": list(domains),
-                                    "outboundTag": tag})
-            if ips:
-                group_rules.append({"type": "field", "ip": list(ips),
-                                    "outboundTag": tag})
+        for order, (key, domains, ips) in enumerate(route.groups):
+            for kind, values in (("domain", domains), ("ip", ips)):
+                if values:
+                    group_rules.append(
+                        (key == "github", order,
+                         {"type": "field", kind: list(values),
+                          "outboundTag": tag}))
+    # Over every route together, the github group last of all: the AI group
+    # holds some GitHub Copilot hosts, and its rule must win over the github
+    # one wherever it sits.
+    group_rules.sort(key=lambda entry: (entry[0], entry[1]))
     rules.extend(typed)
-    rules.extend(group_rules)
+    rules.extend(rule for _github, _order, rule in group_rules)
     return rules, warnings

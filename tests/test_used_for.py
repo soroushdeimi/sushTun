@@ -96,6 +96,20 @@ def test_the_uses_come_from_the_saved_items_in_the_maps_colours():
     assert uses["c"] == ServerUse(sites=1, color=routes_state.LINE_HEX[lines["sites:c"]])
 
 
+def test_a_group_counts_for_the_badge_like_one_site():
+    """A server carrying groups must get its badge: a group is one thing,
+    counted next to the sites of the same item."""
+    sites = [{"domains": ["one.example"], "presets": ["youtube", "ai"],
+              "profile_uid": "a"},
+             {"presets": ["telegram"], "profile_uid": "b"},
+             {"presets": ["ai"], "target": "block", "profile_uid": "c"},
+             {"presets": ["ai"], "profile_uid": "d", "enabled": False}]
+    uses = routes_state.server_uses([], sites)
+    assert uses["a"].sites == 3  # one typed site + two groups
+    assert uses["b"].sites == 1  # a group only: still a use
+    assert "c" not in uses and "d" not in uses  # a block item, and an off one
+
+
 def test_a_switched_off_proxy_or_site_line_is_off_on_the_map():
     item = {"port": 1, "profile_uid": "a", "domains": ["one.example"], "enabled": False}
     facts = routes_state.Facts(connected=True, proxy_items=(item,), site_items=(item,))

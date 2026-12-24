@@ -358,6 +358,54 @@ def test_a_site_route_line_keeps_a_deleted_servers_sites():
     assert line.role == "proxy"
 
 
+def test_a_server_item_with_only_groups_still_gets_its_line_and_its_names():
+    """The badge and the line come from the groups too: a server carrying
+    "YouTube" is not a server carrying nothing."""
+    facts = routes_state.Facts(
+        site_items=({"profile_uid": "srv", "presets": ["youtube", "telegram"],
+                     "enabled": True},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    line = routes_state.site_lines(facts)[0]
+    assert line.name == "Frankfurt"
+    assert "YouTube" in line.caption and "Telegram" in line.caption
+    assert line.role == "proxy"
+    # The badge counts the groups: two of them, one use.
+    assert routes_state.server_uses([], facts.site_items)["srv"].sites == 2
+
+
+def test_a_direct_or_block_item_makes_no_server_line():
+    facts = routes_state.Facts(
+        site_items=({"domains": ["a.example"], "target": "direct",
+                     "enabled": True},
+                    {"presets": ["ai"], "target": "block", "enabled": True}),
+        get_profile=lambda uid: None)
+    assert routes_state.site_lines(facts) == []
+    assert routes_state.server_uses([], facts.site_items) == {}
+    # ...and their names are the Direct and the Blocked lines' own.
+    routing = _routing(block_ads=False)
+    direct = routes_state.direct_line(
+        routes_state.Facts(routing=copy.deepcopy(routing),
+                           site_items=facts.site_items))
+    assert "a.example" in direct.caption
+    blocked = routes_state.blocked_line(
+        routes_state.Facts(routing=copy.deepcopy(routing),
+                           site_items=facts.site_items))
+    assert blocked is not None and "AI sites" in blocked.caption
+
+
+def test_the_persian_names_of_the_groups_go_through_tr():
+    from xrayui.i18n import set_language
+    set_language("fa")
+    try:
+        facts = routes_state.Facts(
+            site_items=({"profile_uid": "srv", "presets": ["youtube"],
+                         "enabled": True},),
+            get_profile=lambda uid: SERVER if uid == "srv" else None)
+        assert routes_state.site_lines(facts)[0].caption == "یوتیوب"
+    finally:
+        set_language("en")
+
+
 def test_the_main_line_falls_back_to_a_name_when_no_server_is_selected():
     line = routes_state.main_line(routes_state.Facts())
     assert line.name == "Main server"
