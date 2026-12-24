@@ -12,6 +12,7 @@ that finds the current network lives in `current()` below.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,11 +21,18 @@ from . import proc
 from ._net_common import Interface
 
 KINDS = ("home", "work", "public")
-# Per-command read timeout (seconds). The whole read must stay under 2 s.
+# Per-command read timeout (seconds) for the small system tools. The whole
+# read stays under 2 s on a machine that answers.
 _TIMEOUT_S = 2.0
+# ...and a PowerShell start of its own, which can take longer than that on a
+# cold machine. This runs off the UI thread, so it may wait.
+_PS_TIMEOUT_S = 8.0
 # How many "not now" answers are kept: a network the user declined is not
 # asked about again, but a list that grows forever would ask again one day.
 _MAX_SKIPPED = 50
+# What macOS prints instead of the Wi-Fi name when the location permission is
+# missing. It is a value, not a name, so it reads as no name at all.
+_REDACTED = "<redacted>"
 
 
 @dataclass
@@ -40,17 +48,28 @@ class Network:
 
 def _normalise_mac(mac: str) -> str:
     """A gateway MAC in one shape: lowercase, colon-separated, two hex digits
-    per group. Anything else is "" so the caller can treat it as unknown."""
-    digits = "".join(c for c in (mac or "").lower() if c in "0123456789abcdef")
-    if len(digits) != 12:
+    per group. Anything else is "" so the caller can treat it as unknown.
+
+    Groups are split on ":" or "-" and each is padded, because macOS prints
+    them without the leading zero ("0:1c:42:0:0:8") and Windows prints them
+    with dashes: the same router must give the same fingerprint either way."""
+    text = (mac or "").strip()
+    groups = [g for g in re.split(r"[:\-]", text) if g] if re.search(r"[:\-]", text) else []
+    if groups:
+        if len(groups) == 6 and all(re.fullmatch(r"[0-9a-fA-F]{1,2}", g) for g in groups):
+            return ":".join(g.lower().zfill(2) for g in groups)
         return ""
-    return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+    # One unbroken run of twelve hex digits, which is also a valid shape.
+    return f"{text.lower()[:2]}:" + ":".join(text.lower()[i:i + 2]
+                                            for i in range(2, 12, 2)) \
+        if re.fullmatch(r"[0-9a-fA-F]{12}", text) else ""
 
 
 def _normalise_ssid(ssid: str) -> str:
-    """The Wi-Fi name as one shape: trimmed. Case is kept -- two networks may
-    differ only in it."""
-    return (ssid or "").strip()
+    """The Wi-Fi name as one shape: trimmed, and macOS' hidden-name marker
+    read as no name at all. Case is kept -- two networks may differ in it."""
+    text = (ssid or "").strip()
+    return "" if text == _REDACTED else text
 
 
 def current() -> Network | None:
@@ -128,12 +147,14 @@ def _mac_neighbor_mac(gateway: str) -> str:
     aa:bb:cc:dd:ee:ff on en0"). A missing entry is the words "-- no entry",
     which is not a MAC. Both forms carry the MAC after the word "at"."""
     out = _text(["arp", "-an"]) or _text(["arp", "-n", gateway])
+    # The address is compared as the parenthesised token, so the gateway
+    # 192.168.1.1 is not matched by a neighbour at 192.168.1.10.
     for line in out.splitlines():
         parts = line.split()
         if "at" not in parts:
             continue
         at = parts.index("at")
-        if at + 1 < len(parts) and (not gateway or gateway in line):
+        if at + 1 < len(parts) and f"({gateway})" in line:
             return parts[at + 1]
     return ""
 
@@ -164,7 +185,7 @@ def _current_windows() -> Network | None:
         return None
     env = {"IFACE": iface}
     try:
-        result = proc.powershell(_WINDOWS_PS, env=env, timeout=_TIMEOUT_S)
+        result = proc.powershell(_WINDOWS_PS, env=env, timeout=_PS_TIMEOUT_S)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if result.returncode != 0:
@@ -198,7 +219,7 @@ def _windows_adapters() -> list[tuple[str, str]]:
     no Windows machine to run Get-NetAdapter on, so the text is reasoned
     from the cmdlet's own documented properties."""
     try:
-        result = proc.powershell(_ADAPTERS_PS, timeout=_TIMEOUT_S)
+        result = proc.powershell(_ADAPTERS_PS, timeout=_PS_TIMEOUT_S)
     except (subprocess.TimeoutExpired, OSError):
         return []
     if result.returncode != 0:
@@ -237,24 +258,20 @@ def _linux_kind(iface: str) -> str:
     return "other"
 
 
-def netview_iface(name: str, label: str, kind: str):
-    """A netview.Iface for a test's fake snapshot: the only place the read
-    needs one, so the tests do not import netview to build it."""
-    from .netview import Iface
-
-    return Iface(name=name, label=label, kind=kind, up=True, ipv4="", ipv6="",
-                 mtu=0, dns=[], is_ours=False)
-
-
-def _linux_ssid(iface: str) -> str:
-    """The joined Wi-Fi name: NetworkManager's own answer first, then
-    `iwgetid` when there is no NetworkManager. Both are read-only, and both
-    are absent on a wired-only machine, which gives ""."""
-    for cmd in (["iwgetid", "-r"], ["nmcli", "-t", "-f", "ACTIVE,SSIF", "device", "wifi"]):
-        for line in _text(cmd).splitlines():
-            value = line.rpartition(":")[2].strip() if cmd[0] == "nmcli" else line.strip()
-            if value:
-                return value
+def _linux_ssid(_iface: str) -> str:
+    """The joined Wi-Fi name: `iwgetid` first, then NetworkManager, whose
+    active row is the one that starts with "yes:". A name may itself contain
+    an escaped colon ("\\:"), so only the first colon splits the row. Both
+    tools are read-only and both are absent on a wired-only machine, which
+    gives ""."""
+    out = _text(["iwgetid", "-r"])
+    if out.strip():
+        return out.strip()
+    for line in _text(["nmcli", "-t", "-f", "DEVICE,STATE,SSID", "device", "wifi"]).splitlines():
+        device, _, rest = line.partition(":")
+        state, _, ssid = rest.partition(":")
+        if state.strip() == "connected" and ssid.strip():
+            return ssid.strip().replace("\\:", ":")
     return ""
 
 
@@ -272,17 +289,26 @@ def _linux_neighbor_mac(gateway: str, iface: str) -> str:
 
 
 def fingerprint(net: Network | None) -> str | None:
-    """A short hash of the network's own identity, or None when it has no
-    gateway MAC (a phone hotspot often has none): then the place is unknown.
-    The MAC and the Wi-Fi name are never logged, only hashed."""
+    """A short hash of the gateway MAC, or None when there is none (a phone
+    hotspot may have none): then the place is unknown.
+
+    The MAC alone is the identity. macOS hands the Wi-Fi name over sometimes
+    and hides it ("<redacted>") other times, so hashing the name too would
+    give the same home two fingerprints; the name is only a suggestion for
+    the place's name. Neither is ever logged."""
     if net is None:
         return None
     mac = _normalise_mac(net.gateway_mac)
     if not mac:
         return None
-    ssid = _normalise_ssid(net.ssid)
-    text = mac if not ssid else f"{mac}|{ssid}"
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(mac.encode("utf-8")).hexdigest()[:16]
+
+
+def _networks_of(item) -> list:
+    """One item's networks as a list. "networks" is a list of fingerprints;
+    a string there is one long fingerprint, not a set to search inside."""
+    value = item.get("networks") if isinstance(item, dict) else None
+    return value if isinstance(value, list) else []
 
 
 def match(items, fp: str | None) -> dict | None:
@@ -291,7 +317,7 @@ def match(items, fp: str | None) -> dict | None:
     if not fp or not isinstance(items, list):
         return None
     for item in items:
-        if isinstance(item, dict) and fp in (item.get("networks") or []):
+        if fp in _networks_of(item):
             return item
     return None
 
@@ -337,25 +363,54 @@ def effective(settings: dict, place: dict | None) -> dict:
     return out
 
 
-def remember(items, fp: str | None, name: str, kind: str) -> list[dict]:
-    """A new list with *fp* known as the place *name*/*kind*. A network
-    belongs to one place only: it leaves whichever place held it before."""
-    kept = [item for item in (items or [])
-            if not (isinstance(item, dict) and fp and fp in (item.get("networks") or []))]
+def remember(items, fp: str | None, name: str, kind: str,
+             place_id: str | None = None) -> list[dict]:
+    """A new list with *fp* known as a place.
+
+    With *place_id* the network joins that existing place and nothing else in
+    it changes -- its name, its kind and the user's own switches stay. Without
+    one a new place is added, and a network belongs to one place only: it
+    leaves whichever place held it before, and only that network does, so a
+    place holding other networks keeps them and its switches."""
+    kept = [item for item in (items or []) if isinstance(item, dict)]
     if not fp:
         return kept
-    # A place id only has to be unique among the places; the highest one in
-    # use plus one keeps it stable after a Forget.
+    target = str(place_id) if place_id is not None else ""
+    out: list[dict] = []
+    joined = False
+    for item in kept:
+        if target and str(item.get("id")) == target:
+            # Joining: only the networks list grows, nothing else changes.
+            joined = True
+            networks = _networks_of(item)
+            out.append(item if fp in networks else {**item, "networks": [*networks, fp]})
+            continue
+        # A network belongs to one place only: it leaves whichever place held
+        # it, and only that network does. A place left with no network at all
+        # is dropped -- it holds nothing any more.
+        held = _networks_of(item)
+        networks = [f for f in held if f != fp]
+        if len(networks) == len(held):
+            out.append(item)
+        elif networks:
+            out.append({**item, "networks": networks})
+    if joined:
+        return out
+    return [*out, _new_place(fp, name, kind, out)]
+
+
+def _new_place(fp: str, name: str, kind: str, kept: list[dict]) -> dict:
+    """A new place item. Its id only has to be unique among the places; the
+    highest one in use plus one keeps it stable after a Forget."""
     used = [int(item["id"]) for item in kept if str(item.get("id", "")).isdigit()]
-    new = {"id": str((max(used) + 1) if used else 1), "name": name, "kind": kind,
-           "networks": [fp], **defaults(kind)}
-    return [*kept, new]
+    return {"id": str((max(used) + 1) if used else 1), "name": name, "kind": kind,
+            "networks": [fp], **defaults(kind)}
 
 
 def forget(items, place_id) -> list[dict]:
     """A new list without the place *place_id*. The others keep their ids."""
-    return [item for item in (items or [])
-            if not (isinstance(item, dict) and str(item.get("id")) == str(place_id))]
+    return [item for item in (items or []) if isinstance(item, dict)
+            and str(item.get("id")) != str(place_id)]
 
 
 def _skipped(settings: dict) -> list[str]:
@@ -369,17 +424,14 @@ def decide(prev_fp: str | None, fp: str | None, settings: dict,
 
     "none" when there is nothing to decide -- no network, nothing changed, or
     the user already answered "not now" for it. "ask" for a network this
-    computer has never seen. "apply" for a known one, which only matters
-    while connected: a place's server and switches are what a new connect
-    uses."""
+    computer has never seen. "apply" for a known one, connected or not: a
+    cafe must connect by itself, which is exactly the case where nothing is
+    connected yet."""
     if not fp or fp == prev_fp:
         return "none"
     if fp in _skipped(settings):
         return "none"
-    known = match((settings or {}).get("places"), fp) is not None
-    if known:
-        return "apply" if connected else "none"
-    return "ask"
+    return "apply" if match((settings or {}).get("places"), fp) else "ask"
 
 
 def mark_skipped(items: list[str], fp: str | None) -> list[str]:

@@ -39,19 +39,34 @@ def test_a_gateway_mac_only_network_has_a_fingerprint_too():
     assert places.fingerprint(places.Network("wifi", "", "AA:BB:CC:DD:EE:FF", "en0"))
 
 
-def test_two_networks_with_the_same_mac_differ_by_their_name():
-    one = places.Network("wifi", "Home", "AA:BB:CC:DD:EE:FF", "en0")
-    two = places.Network("wifi", "Office", "AA:BB:CC:DD:EE:FF", "en0")
-    assert places.fingerprint(one) != places.fingerprint(two)
+def test_the_wifi_name_never_changes_the_fingerprint():
+    # macOS hands the name over sometimes and hides it ("<redacted>") other
+    # times: the same home must keep one fingerprint either way.
+    named = places.Network("wifi", "Home", "AA:BB:CC:DD:EE:FF", "en0")
+    hidden = places.Network("wifi", places._REDACTED, "AA:BB:CC:DD:EE:FF", "en0")
+    other = places.Network("wifi", "Office", "AA:BB:CC:DD:EE:FF", "en0")
+    assert places.fingerprint(named) == places.fingerprint(hidden)
+    assert places.fingerprint(named) == places.fingerprint(other)
 
 
-def test_a_mac_is_accepted_in_any_shape_and_a_bad_one_is_unknown():
-    # Same router, three spellings: one fingerprint.
-    assert (places.fingerprint(places.Network("wired", "", "aa:bb:cc:dd:ee:ff", "e"))
-            == places.fingerprint(places.Network("wired", "", "AA-BB-CC-DD-EE-FF", "e"))
-            == places.fingerprint(places.Network("wired", "", "AABB.CCDD.EEFF", "e")))
-    for bad in ("", "no-entry", "AA:BB", "1234567890123", None):
+def test_a_mac_is_read_whatever_shape_the_system_prints_it_in():
+    # macOS prints groups without the leading zero, Windows uses dashes.
+    expected = places.fingerprint(places.Network("wired", "", "aa:bb:cc:00:ee:ff", "e"))
+    for shape in ("aa:bb:cc:00:ee:ff", "AA:BB:CC:00:EE:FF", "AA-BB-CC-00-EE-FF",
+                  "aabbcc00eeff"):
+        assert places.fingerprint(places.Network("wired", "", shape, "e")) == expected, shape
+    # macOS' own short form: six groups, most of them one digit.
+    assert places._normalise_mac("0:1c:42:0:0:8") == "00:1c:42:00:00:08"
+    assert places.fingerprint(places.Network("wired", "", "0:1c:42:0:0:8", "e")) == \
+        places.fingerprint(places.Network("wired", "", "00:1c:42:00:00:08", "e"))
+    for bad in ("", "no-entry", "AA:BB", "1234567890123", "zz:bb:cc:dd:ee:ff", None):
         assert places.fingerprint(places.Network("wifi", "x", bad, "en0")) is None
+
+
+def test_a_single_digit_group_is_padded_not_dropped():
+    # macOS prints "0:1c:42:0:0:8": six groups, five of them one digit.
+    assert places._normalise_mac("0:1c:42:0:0:8") == "00:1c:42:00:00:08"
+    assert places._normalise_mac("1:2:3:4:5:6") == "01:02:03:04:05:06"
 
 
 def test_fingerprint_is_short_hex_and_never_contains_the_mac():
@@ -148,12 +163,61 @@ def test_remember_adds_a_place_and_forget_removes_one():
     assert [i["name"] for i in kept] == ["Home"]
 
 
-def test_a_network_belongs_to_one_place_only():
-    items = places.remember([], places.fingerprint(HOME), "Home", "home")
+def test_a_network_leaves_the_place_that_held_it():
+    fp = places.fingerprint(HOME)
+    items = places.remember([], fp, "Home", "home")
     items = places.remember(items, places.fingerprint(CAFE), "Cafe", "public")
-    again = places.remember(items, places.fingerprint(HOME), "Home 2", "home")
+    again = places.remember(items, fp, "Home 2", "home")
     assert [i["name"] for i in again] == ["Cafe", "Home 2"]
-    assert len(again) == 2
+    assert again[1]["networks"] == [fp]
+
+
+def test_a_place_holding_other_networks_keeps_them_and_their_switches():
+    items = [{"id": "1", "name": "Both", "kind": "home",
+              "networks": [places.fingerprint(HOME), places.fingerprint(CAFE)],
+              "profile_uid": "de1", "auto_connect": True, "killswitch": True,
+              "firewall": False}]
+    out = places.remember(items, places.fingerprint(HOME), "Home", "home")
+    assert [i["name"] for i in out] == ["Both", "Home"]
+    kept = out[0]
+    # Only the one network left the old place; its switches and server stay.
+    assert kept["networks"] == [places.fingerprint(CAFE)]
+    assert kept["auto_connect"] is True and kept["killswitch"] is True
+    assert kept["profile_uid"] == "de1"
+
+
+def test_a_network_joins_the_place_it_is_told_to():
+    items = [{"id": "1", "name": "Home", "kind": "home",
+              "networks": [places.fingerprint(HOME)], "profile_uid": "",
+              "auto_connect": False, "killswitch": False, "firewall": False}]
+    out = places.remember(items, places.fingerprint(CAFE), "Cafe", "public",
+                          place_id="1")
+    assert len(out) == 1
+    assert out[0]["name"] == "Home" and out[0]["kind"] == "home"
+    assert set(out[0]["networks"]) == {places.fingerprint(HOME), places.fingerprint(CAFE)}
+    assert out[0]["auto_connect"] is False  # nothing else in it changed
+
+
+def test_joining_a_place_twice_does_not_duplicate_the_network():
+    items = [{"id": "1", "name": "Home", "kind": "home",
+              "networks": [places.fingerprint(HOME)], "profile_uid": "",
+              "auto_connect": False, "killswitch": False, "firewall": False}]
+    once = places.remember(items, places.fingerprint(CAFE), "Cafe", "public",
+                           place_id="1")
+    twice = places.remember(once, places.fingerprint(CAFE), "Cafe", "public",
+                            place_id="1")
+    assert twice[0]["networks"].count(places.fingerprint(CAFE)) == 1
+
+
+def test_remember_tolerates_a_hand_edited_file():
+    # Non-dict items are skipped, not raised on, and a place with no
+    # "networks" key at all is not matched by substring.
+    items = ["Home", None, 7, {"id": "1", "name": "Odd", "networks": "abc"},
+             {"id": "2", "name": "Odd2"}]
+    out = places.remember(items, places.fingerprint(HOME), "Home", "home")
+    assert [i["name"] for i in out if isinstance(i, dict)] == ["Odd", "Odd2", "Home"]
+    assert places.match(items, "abc") is None
+    assert places.match([{"networks": ["abc"]}], "abc") is not None
 
 
 def test_remember_and_forget_return_new_lists():
@@ -183,14 +247,15 @@ def test_decide_asks_once_and_then_stays_quiet():
     assert places.decide(fp, fp, settings, connected=False) == "none"
 
 
-def test_decide_applies_a_known_network_while_connected():
+def test_decide_applies_a_known_network_connected_or_not():
     settings = _settings(places=[{"id": "1", "name": "Home", "kind": "home",
                                   "networks": [places.fingerprint(HOME)]}])
     fp = places.fingerprint(HOME)
     assert places.decide(None, fp, settings, connected=True) == "apply"
+    # The main case: a cafe must connect by itself, so nothing is connected.
+    assert places.decide(None, fp, settings, connected=False) == "apply"
+    # The network it is already on is not a change.
     assert places.decide(fp, fp, settings, connected=True) == "none"
-    # Known but nothing is connected: nothing to apply yet.
-    assert places.decide(None, fp, settings, connected=False) == "none"
 
 
 def test_decide_is_quiet_without_a_network_or_a_change():
@@ -231,6 +296,15 @@ def _fake_run(monkeypatch, answers):
     return calls
 
 
+def _iface(name: str, label: str, kind: str):
+    """A netview.Iface for the fake snapshot: the only thing the read needs
+    one of, to tell a Wi-Fi card from a cable."""
+    from xrayui.core.netview import Iface
+
+    return Iface(name=name, label=label, kind=kind, up=True, ipv4="", ipv6="",
+                 mtu=0, dns=[], is_ours=False)
+
+
 def _fake_snapshot(monkeypatch, ifaces):
     from xrayui.core import netview
 
@@ -253,7 +327,7 @@ def test_macos_reads_the_gateway_name_and_its_mac(monkeypatch):
     monkeypatch.setattr(places, "_mac_detect",
                         lambda: types.SimpleNamespace(alias="en0", ipv4="192.168.1.113",
                                                       gateway="192.168.1.1", index=None))
-    _fake_snapshot(monkeypatch, [places.netview_iface("en0", "Wi-Fi", "wifi")])
+    _fake_snapshot(monkeypatch, [_iface("en0", "Wi-Fi", "wifi")])
     net = places.current()
     assert net == places.Network("wifi", "Home", "aa:bb:cc:dd:ee:ff", "en0")
     assert places.fingerprint(net)
@@ -271,7 +345,7 @@ def test_macos_a_hidden_wifi_name_is_an_empty_string_not_a_failure(monkeypatch):
     monkeypatch.setattr(places, "_mac_detect",
                         lambda: types.SimpleNamespace(alias="en0", ipv4="", gateway="192.168.1.1",
                                                       index=None))
-    _fake_snapshot(monkeypatch, [places.netview_iface("en0", "Wi-Fi", "wifi")])
+    _fake_snapshot(monkeypatch, [_iface("en0", "Wi-Fi", "wifi")])
     net = places.current()
     assert net.kind == "wifi" and net.ssid == "" and net.gateway_mac
     # Still a place: the MAC alone identifies the network.
@@ -350,7 +424,7 @@ def test_linux_reads_ip_neigh_and_the_wifi_name(monkeypatch):
     monkeypatch.setattr(places, "_linux_detect",
                         lambda: types.SimpleNamespace(alias="wlp2s0", ipv4="192.168.1.50",
                                                       gateway="192.168.1.1", index=None))
-    _fake_snapshot(monkeypatch, [places.netview_iface("wlp2s0", "wlp2s0", "wifi")])
+    _fake_snapshot(monkeypatch, [_iface("wlp2s0", "wlp2s0", "wifi")])
     net = places.current()
     assert net == places.Network("wifi", "Home", "aa:bb:cc:dd:ee:ff", "wlp2s0")
     # The Wi-Fi name comes from iwgetid; `ip neigh` reads the gateway's MAC.
@@ -367,7 +441,7 @@ def test_a_wired_machine_has_no_wifi_name(monkeypatch):
     monkeypatch.setattr(places, "_linux_detect",
                         lambda: types.SimpleNamespace(alias="enp0s31f6", ipv4="192.168.1.5",
                                                       gateway="192.168.1.1", index=None))
-    _fake_snapshot(monkeypatch, [places.netview_iface("enp0s31f6", "enp0s31f6", "ethernet")])
+    _fake_snapshot(monkeypatch, [_iface("enp0s31f6", "enp0s31f6", "ethernet")])
     net = places.current()
     assert net.kind == "wired" and net.ssid == ""
 

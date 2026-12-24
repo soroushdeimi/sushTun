@@ -2710,4 +2710,69 @@ TRANSLATIONS_FA: dict[str, str] = {
     "This app starts through a script, so its traffic cannot be told apart.":
         "این برنامه با یک اسکریپت شروع می‌شه، برای همین نمی‌شه ترافیکش رو "
         "جدا شناخت.",
+    # -- ui/places_dialog.py: where are you, and the saved places ----------
+    "New network": "شبکهٔ جدید",
+    "You are on a new network. Where are you?":
+        "روی شبکهٔ جدیدی هستی. کجایی؟",
+    "Home": "خانه",
+    "Work": "کار",
+    "Cafe or other public place": "کافه یا جای عمومی",
+    "Not now": "بعداً",
+    "Nothing changes: your own settings stay as they are.":
+        "چیزی عوض نمی‌شه؛ تنظیمات خودت همون می‌مونه.",
+    "Connects by itself, and blocks the internet if the tunnel drops.":
+        "خودش وصل می‌شه و اگه تونل قطع بشه، اینترنت رو می‌بنده.",
+    "You can change it later on the Places page.":
+        "بعداً می‌تونی توی صفحهٔ مکان‌ها عوضش کنی.",
+    "Skips this network: sushTun will not ask about it again.":
+        "این شبکه را رد می‌کند؛ ساش‌تان دیگر نمی‌پرسد.",
+    "Change your mind later on the Places page.":
+        "بعداً نظرت را توی صفحهٔ مکان‌ها عوض کن.",
+    "Places": "مکان‌ها",
+    "What should happen on each network you use.":
+        "روی هر شبکه‌ای که استفاده می‌کنی چه اتفاقی بیفتد.",
+    "Add where I am now": "افزودن همان‌جایی که هستم",
+    "Remembers the network you are on right now as a place.":
+        "شبکه‌ای که همین حالا روی آنی را به‌عنوان یک مکان به یاد می‌سپارد.",
+    "Sit down at a new Wi-Fi and press this once.":
+        "پشت یک وای‌فای جدید بنشین و یک بار این را بزن.",
+    "No places yet.": "هنوز مکانی نیست.",
+    "A place you named yourself.": "مکانی که خودت نامیدی.",
+    "Place name": "نام مکان",
+    "How this place is named in your list. Just for you.":
+        "این مکان در فهرست تو چطور نامیده شود. فقط برای خودت.",
+    "\"Home\" and \"Office\" are easier to find than a network name.":
+        "«خانه» و «دفتر» پیدا کردنشان از نام شبکه راحت‌تر است.",
+    "My usual server": "سرور همیشگی من",
+    "(server no longer there)": "(سرور دیگر آنجا نیست)",
+    "The server this place uses. Leave it on your usual server to keep whatever "
+    "you pick yourself.":
+        "سروری که این مکان از آن استفاده می‌کند. روی سرور همیشگی خودت بگذار تا هر "
+        "چیزی که خودت انتخاب می‌کنی حفظ شود.",
+    "A slower server at home, a faster one at work?":
+        "سرور کندتر در خانه و سریع‌تر در محل کار؟",
+    "Choose another server": "انتخاب سرور دیگر",
+    "The server this place used is gone. Pick another one.":
+        "سروری که این مکان از آن استفاده می‌کرد رفته است. یکی دیگر انتخاب کن.",
+    "Deleted a server? Its place still needs one.":
+        "سروری را پاک کردی؟ مکان آن هنوز به یکی نیاز دارد.",
+    "Connect by itself here": "اینجا خودکار وصل شود",
+    "Connects as soon as this network appears.":
+        "به‌محض ظاهر شدن این شبکه وصل می‌شود.",
+    "Handy at home: no button to press.":
+        "در خانه کاربردی است: دکمه‌ای نیست که بفشاری.",
+    "Block the internet if the tunnel drops": "بستن اینترنت اگر تونل قطع شد",
+    "Nothing leaves this computer except through the tunnel.":
+        "چیزی از این کامپیوتر بیرون نمی‌رود مگر از تونل.",
+    "A dropped tunnel must not show your real address.":
+        "تونلِ قطع‌شده نباید آدرس واقعی‌ات را نشان دهد.",
+    "Put the firewall on here": "فایروال اینجا روشن باشد",
+    "The system itself drops anything that is not on the tunnel.":
+        "خودِ سیستم هر چیزی که روی تونل نباشد را می‌بندد.",
+    "The strongest guard against a leak.": "قوی‌ترین نگهبان در برابر نشتی.",
+    "Forget": "فراموش کردن",
+    "Removes this place. The network becomes new again.":
+        "این مکان را برمی‌دارد. شبکه دوباره جدید می‌شود.",
+    "Moving router? Forget the old place and add the new one.":
+        "روتر را عوض کردی؟ مکان قدیمی را فراموش کن و جدید را اضافه کن.",
 }

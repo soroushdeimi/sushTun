@@ -21,6 +21,7 @@ from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
 from xrayui.core import sitepresets as sitepresets_mod
 from xrayui.core.subscription import Subscription, Usage
+from xrayui.ui import places_dialog as places_dialog_mod
 from xrayui.ui import route_map
 from xrayui.ui import routes_panel as routes_panel_mod
 from xrayui.ui import routes_state as routes_state_mod
@@ -254,9 +255,18 @@ def test_tr_literal_placeholders_match_between_english_and_persian():
     assert not mismatches, "Placeholder mismatches:\n" + "\n".join(mismatches)
 
 
+# places_dialog._KIND_CHOICES holds each button's own title and the line under
+# it as data and translates it with tr(title) / tr(changes), so the AST scan
+# cannot see those literals used either. Read straight off the module.
+_PLACE_KIND_KEYS = frozenset(
+    text for _kind, title, changes in places_dialog_mod._KIND_CHOICES
+    for text in (title, changes))
+
+
 def test_no_unused_fa_keys():
     literal_texts = {text for text, *_ in _LITERAL_CALLS}
-    unused = set(i18n_fa.TRANSLATIONS_FA) - literal_texts - _DYNAMIC_KEYS
+    unused = set(i18n_fa.TRANSLATIONS_FA) - literal_texts - _DYNAMIC_KEYS \
+        - _PLACE_KIND_KEYS
     assert not unused, f"Unused fa keys: {sorted(unused)}"
 
 
