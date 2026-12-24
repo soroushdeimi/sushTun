@@ -316,50 +316,54 @@ def _windows_apps_from(data: dict) -> list[App]:
 
     A Start Menu shortcut wins over the running-process entry for the same
     program: it carries the name and the icon the user knows it by. A
-    launcher-style shortcut is read as the folder it runs the app from. The
-    path is then put in the disk's own case, because Xray compares it
-    case-sensitively.
+    launcher-style shortcut is read as the folder it runs the app from, and
+    every program inside that folder -- the launcher itself, the app, a helper
+    -- belongs to that one entry.
+
+    `key` is the shortcut's own path, case-folded, whether the app runs or
+    not: it is what the user's settings save. The matcher is the same path in
+    the disk's own case, because Xray compares it case-sensitively.
     """
     running_paths = {_windows_path(str(item.get("Path") or ""))
                      for item in _as_list(data.get("running"))
                      if isinstance(item, dict) and item.get("Path")}
-    # A running program's own path is the one Xray sees, so it is looked up by
-    # the case-folded path and wins over the shortcut's spelling.
-    running_by_path = {path.casefold(): path for path in running_paths}
-    shortcuts: list[tuple[str, str, str, str, str]] = []  # path, name, icon, key, folder
+    # path (the matcher), name, icon, key, folder
+    shortcuts: list[tuple[str, str, str, str, str]] = []
     for item in _as_list(data.get("start")):
         if not isinstance(item, dict):
             continue
-        path = str(item.get("Target") or "").strip()
-        if not path:
+        target = str(item.get("Target") or "").strip()
+        if not target:
             continue
         name = str(item.get("Name") or "").strip()
-        folder = _process_start(path, str(item.get("Arguments") or ""))
+        folder = _process_start(target, str(item.get("Arguments") or ""))
+        # A launcher app is named by its folder for good: the version folder
+        # under it changes with every update, and a rule naming one would
+        # silently stop matching the next. The folder is in the shortcut's own
+        # spelling, so it goes through the disk's case like any other path.
+        matcher = _disk_case(folder or _windows_path(target))
         if folder:
-            path = folder
             name = name or Path(folder.rstrip("/")).name
-        shortcuts.append((path, name, str(item.get("Icon") or ""),
-                          _windows_path(path).casefold(), folder))
+        shortcuts.append((matcher, name, str(item.get("Icon") or ""),
+                          _windows_path(matcher).casefold(), folder))
     apps: dict[str, App] = {}
     covered: set[str] = set()  # every path already spoken for, by path or by folder
-    for path, name, icon, key, folder in shortcuts:
+    for matcher, name, icon, key, folder in shortcuts:
         if not key or key in apps or key in covered:
             continue  # a second shortcut of a program already listed
-        if _windows_skipped(path, name):
+        if _windows_skipped(matcher, name):
             continue
-        # A running program of the same path, or inside a launcher's folder,
-        # is that app and not a second one.
-        inside = running_by_path.get(key, "")
-        if not inside and folder:
-            inside = next((other for other in running_paths
-                           if other.casefold().startswith(folder.casefold())), "")
-        matcher = inside or path
-        apps[key] = App(
-            key=_disk_case(matcher) or matcher,
-            name=name or Path(key.rstrip("/")).stem,
-            matchers=(_windows_path(matcher),), icon=_windows_icon(icon),
-            running=bool(inside))
-        covered.add(matcher.casefold())
+        # Every running program of this path, or inside a launcher's folder,
+        # is that app and not one of its own.
+        running = any(other.casefold() == key
+                      or (folder and other.casefold().startswith(folder.casefold()))
+                      for other in running_paths)
+        apps[key] = App(key=key, name=name or Path(key.rstrip("/")).stem,
+                        matchers=(matcher,), icon=_windows_icon(icon),
+                        running=running)
+        covered.add(key)
+        covered.update(other.casefold() for other in running_paths
+                       if folder and other.casefold().startswith(folder.casefold()))
     for item in _as_list(data.get("running")):
         if not isinstance(item, dict):
             continue
@@ -372,26 +376,31 @@ def _windows_apps_from(data: dict) -> list[App]:
         name = str(item.get("Name") or "").strip()
         if _windows_skipped(path, name):
             continue
-        apps[folded] = App(key=_disk_case(path) or path,
-                           name=name or Path(folded).stem,
-                           matchers=(_windows_path(path),), icon="", running=True)
+        # The path as the process list gave it, in the disk's own case: the
+        # folded text is only ever the key, and would never match.
+        apps[folded] = App(key=folded, name=name or Path(folded).stem,
+                           matchers=(_disk_case(path),), icon="", running=True)
     return _sort(list(apps.values()))
 
 
-def _disk_case(matcher: str) -> str:
-    """The matcher spelled as the disk spells it.
+def _disk_case(path: str) -> str:
+    """The path spelled as the disk spells it, in the docs' forward slashes.
 
     A shortcut may say c:\\program files\\... while Xray sees
     C:\\Program Files\\..., and a matcher is compared case-sensitively, so
     the resolved real path -- which carries the disk's own case -- wins.
+    resolve() drops the trailing slash of a folder, so it goes back on.
     Resolved only on Windows, where the case is the problem.
     """
     if not IS_WIN:
-        return ""
+        return _windows_path(path)
     try:
-        return str(Path(matcher).resolve())
+        resolved = str(Path(path).resolve())
     except OSError:
-        return ""
+        return _windows_path(path)
+    if path.endswith(("\\", "/")) and not resolved.endswith(("\\", "/")):
+        resolved += "\\"
+    return _windows_path(resolved)
 
 
 def parse_windows(text: str) -> list[App]:

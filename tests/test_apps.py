@@ -238,16 +238,21 @@ def test_windows_skips_uninstallers_and_the_windows_folder():
     assert sum(1 for a in found if a.name == "Google Chrome") == 1
 
 
-def test_windows_takes_the_path_of_the_running_process(monkeypatch):
-    # A shortcut may say c:\tools\tool.exe while Xray sees
-    # C:\Tools\Tool.exe: the running process's path is the one on the disk.
+def test_windows_the_matcher_carries_the_disks_own_case(monkeypatch):
+    # A shortcut may say c:\tools\tool.exe while Xray sees C:\Tools\Tool.exe,
+    # and a matcher is compared case-sensitively -- so the disk's own case
+    # goes into the matcher, while `key` stays the shortcut's folded path.
     blob = json.dumps({
         "start": [{"Name": "Tool", "Target": r"c:\tools\tool.exe", "Icon": ""}],
         "running": [{"Name": "Tool", "Path": r"C:\Tools\Tool.exe"}],
     })
     monkeypatch.setattr(apps, "IS_WIN", True)
+    # What the disk spells this program, in place of Path.resolve()'s answer.
+    disk = {"c:/tools/tool.exe": "C:/Tools/Tool.exe"}
+    monkeypatch.setattr(apps, "_disk_case", lambda path: disk.get(path, path))
     found = apps.parse_windows(blob)
-    assert found[0].matchers == ("C:/Tools/Tool.exe",)  # the disk's own spelling
+    assert found[0].matchers == ("C:/Tools/Tool.exe",)
+    assert found[0].key == "c:/tools/tool.exe"  # what the settings save
     assert found[0].running is True
 
 
@@ -259,14 +264,16 @@ def test_windows_the_disk_case_comes_from_the_resolved_path(monkeypatch, tmp_pat
     real.write_bytes(b"MZ")
     monkeypatch.setattr(apps, "IS_WIN", True)
     assert apps._disk_case(str(real)) == str(real)
+    # resolve() drops the trailing slash of a folder; the matcher needs it back.
+    assert apps._disk_case(str(real.parent) + "\\") == str(real.parent) + "/"
     monkeypatch.setattr(apps, "IS_WIN", False)
-    assert apps._disk_case(str(real)) == ""  # only resolved on Windows
+    # Off Windows nothing is resolved: the path only gets the docs' slashes.
+    assert apps._disk_case(str(real)) == str(real).replace(os.sep, "/")
 
 
 def test_windows_reads_a_launcher_shortcut_as_the_folder_it_runs(monkeypatch):
     # Discord and Slack point at Update.exe --processStart Discord.exe; the
-    # app lives in a versioned folder under it, and a running program there
-    # is the same app, not a second entry.
+    # app lives in a versioned folder under it.
     blob = json.dumps({
         "start": [{"Name": "Discord",
                    "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
@@ -281,20 +288,85 @@ def test_windows_reads_a_launcher_shortcut_as_the_folder_it_runs(monkeypatch):
     assert app.running is False
 
 
-def test_windows_a_running_program_under_the_folder_is_that_app(monkeypatch):
+def test_windows_a_launcher_app_is_named_by_its_folder_running_or_not(monkeypatch):
+    # FIX2 2: the version folder under the launcher changes with every update,
+    # so the matcher is always the launcher's folder -- whether it runs now or
+    # not, and no matter which version folder the running program is in.
+    launcher = {"Name": "Discord",
+                "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
+                "Arguments": "--processStart Discord.exe", "Icon": ""}
+    monkeypatch.setattr(apps, "IS_WIN", False)
+    folder = "C:/Users/ada/AppData/Local/Discord/"
+    for version in ("app-1.2.3", "app-9.9.9"):
+        stopped = apps.parse_windows(json.dumps({"start": [launcher]}))[0]
+        running = apps.parse_windows(json.dumps({
+            "start": [launcher],
+            "running": [{"Name": "Discord",
+                         "Path": rf"C:\Users\ada\AppData\Local\Discord\{version}\Discord.exe"}],
+        }))[0]
+        assert stopped.matchers == (folder,)
+        assert running.matchers == (folder,)
+        assert stopped.running is False and running.running is True
+
+
+def test_windows_a_launcher_app_has_the_same_key_running_or_not(monkeypatch):
+    # The key is what the user's settings save, so it must not change when
+    # the app starts: the version folder under the launcher is not the key.
+    launcher = {"Name": "Discord",
+                "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
+                "Arguments": "--processStart Discord.exe", "Icon": ""}
+    monkeypatch.setattr(apps, "IS_WIN", False)
+    stopped = apps.parse_windows(json.dumps({"start": [launcher]}))[0]
+    running = apps.parse_windows(json.dumps({
+        "start": [launcher],
+        "running": [{"Name": "Discord",
+                     "Path": r"C:\Users\ada\AppData\Local\Discord\app-1.2.3\Discord.exe"}],
+    }))[0]
+    assert (stopped.key, stopped.matchers, stopped.name) == \
+           (running.key, running.matchers, running.name)
+    assert running.running is True and stopped.running is False
+
+
+def test_windows_every_running_program_of_a_launcher_is_that_app(monkeypatch):
+    # Update.exe and a helper under the folder are parts of Discord, not two
+    # more apps.
     blob = json.dumps({
         "start": [{"Name": "Discord",
                    "Target": r"C:\Users\ada\AppData\Local\Discord\Update.exe",
                    "Arguments": "--processStart Discord.exe", "Icon": ""}],
-        "running": [{"Name": "Discord",
-                     "Path": r"C:\Users\ada\AppData\Local\Discord\app-1.2.3\Discord.exe"}],
+        "running": [
+            {"Name": "Discord",
+             "Path": r"C:\Users\ada\AppData\Local\Discord\app-1.2.3\Discord.exe"},
+            {"Name": "Update",
+             "Path": r"C:\Users\ada\AppData\Local\Discord\Update.exe"},
+            {"Name": "helper",
+             "Path": r"C:\Users\ada\AppData\Local\Discord\app-1.2.3\helper.exe"},
+            {"Name": "Elsewhere",
+             "Path": r"C:\Users\ada\AppData\Local\Other\other.exe"},
+        ],
     })
     monkeypatch.setattr(apps, "IS_WIN", False)
     found = apps.parse_windows(blob)
-    assert len(found) == 1  # the running program is not a second entry
+    assert [a.name for a in found] == ["Discord", "Elsewhere"]
     assert found[0].running is True
-    assert found[0].matchers == (
-        "C:/Users/ada/AppData/Local/Discord/app-1.2.3/Discord.exe",)
+
+
+def test_windows_a_running_only_app_keeps_the_path_it_was_given(monkeypatch):
+    # FIX3 2 and 3: with no shortcut there is nothing to key on but the path
+    # the process list gave. Its key is the folded path; its matcher is that
+    # same path as the disk spells it -- the folded text would never match.
+    blob = json.dumps({"running": [
+        {"Name": "Code", "Path": r"c:\users\ada\AppData\Local\Programs\Code\Code.exe"}]})
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    disk = {r"c:\users\ada\appdata\local\programs\code\code.exe":
+            r"C:\Users\ada\AppData\Local\Programs\Code\Code.exe"}
+    monkeypatch.setattr(apps, "_disk_case",
+                        lambda path: disk.get(path.lower(), path))
+    found = apps.parse_windows(blob)
+    assert found[0].key == "c:/users/ada/appdata/local/programs/code/code.exe"
+    assert found[0].matchers == ("C:\\Users\\ada\\AppData\\Local\\Programs\\"
+                                 "Code\\Code.exe",)
+    assert found[0].running is True
 
 
 def test_windows_a_shortcut_with_other_arguments_is_left_alone():
