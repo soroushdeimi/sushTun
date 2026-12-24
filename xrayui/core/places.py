@@ -133,7 +133,7 @@ def _mac_neighbor_mac(gateway: str) -> str:
         if "at" not in parts:
             continue
         at = parts.index("at")
-        if at + 1 < len(parts) and parts[0].startswith(gateway or "\0"):
+        if at + 1 < len(parts) and (not gateway or gateway in line):
             return parts[at + 1]
     return ""
 
@@ -237,6 +237,15 @@ def _linux_kind(iface: str) -> str:
     return "other"
 
 
+def netview_iface(name: str, label: str, kind: str):
+    """A netview.Iface for a test's fake snapshot: the only place the read
+    needs one, so the tests do not import netview to build it."""
+    from .netview import Iface
+
+    return Iface(name=name, label=label, kind=kind, up=True, ipv4="", ipv6="",
+                 mtu=0, dns=[], is_ours=False)
+
+
 def _linux_ssid(iface: str) -> str:
     """The joined Wi-Fi name: NetworkManager's own answer first, then
     `iwgetid` when there is no NetworkManager. Both are read-only, and both
@@ -251,7 +260,8 @@ def _linux_ssid(iface: str) -> str:
 
 def _linux_neighbor_mac(gateway: str, iface: str) -> str:
     """The gateway's MAC from `ip neigh`, whose line reads
-    "192.168.1.1 dev wlp2s0 lladdr aa:bb:cc:dd:ee:ff REACHABLE"."""
+    "192.168.1.1 dev wlp2s0 lladdr aa:bb:cc:dd:ee:ff REACHABLE". A neighbor
+    with no address yet ("incomplete", "failed") has no lladdr to read."""
     for line in _text(["ip", "neigh"]).splitlines():
         parts = line.split()
         if len(parts) >= 5 and parts[0] == gateway and "lladdr" in parts:

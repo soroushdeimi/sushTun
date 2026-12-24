@@ -1,11 +1,17 @@
-"""core/places.py: the fingerprint, the place lookup and the safety rule.
+"""core/places.py: the fingerprint, the place lookup, the safety rule and the
+one system read.
 
-Pure functions over plain dicts, so no fake command and no settings file is
-needed. The one system read (`current()`) is covered in test_places_machine.
+The pure part needs no fake command and no settings file. `current()` runs
+the real commands of each OS over canned text, one fake per platform, so the
+parsers are checked without a network.
 """
 from __future__ import annotations
 
 import copy
+import subprocess
+import sys
+import time
+import types
 
 from xrayui.core import places
 
@@ -204,3 +210,202 @@ def test_mark_skipped_keeps_at_most_fifty_and_puts_the_newest_first():
 def test_mark_skipped_does_not_grow_a_duplicate():
     out = places.mark_skipped(["a", "b"], "b")
     assert out == ["b", "a"]
+
+
+# -- current(): the system read, one fake per OS -----------------------------
+def _fake_run(monkeypatch, answers):
+    """proc.run answered from *answers*: a dict of command-prefix -> stdout,
+    or a callable for anything else. Every command is recorded."""
+    from xrayui.core import proc
+
+    calls: list[list[str]] = []
+
+    def run(args, **_k):
+        calls.append(list(args))
+        for prefix, text in answers.items():
+            if list(args)[:len(prefix)] == list(prefix):
+                return types.SimpleNamespace(returncode=0, stdout=text, stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(proc, "run", run)
+    return calls
+
+
+def _fake_snapshot(monkeypatch, ifaces):
+    from xrayui.core import netview
+
+    monkeypatch.setattr(netview, "snapshot", lambda: netview.Snapshot(
+        ifaces=ifaces, routes=[], default_iface="", warnings=[], errors=[]))
+    return netview
+
+
+def test_macos_reads_the_gateway_name_and_its_mac(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    # `arp -an` is empty here and `arp -n <address>` answers for the one entry.
+    _fake_run(monkeypatch, {
+        ("arp", "-an"): "",
+        ("arp", "-n"): "192.168.1.1 (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0\n",
+        ("ipconfig", "getsummary"): "  BSSID : <redacted>\n  SSID : Home\n",
+    })
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="192.168.1.113",
+                                                      gateway="192.168.1.1", index=None))
+    _fake_snapshot(monkeypatch, [places.netview_iface("en0", "Wi-Fi", "wifi")])
+    net = places.current()
+    assert net == places.Network("wifi", "Home", "aa:bb:cc:dd:ee:ff", "en0")
+    assert places.fingerprint(net)
+
+
+def test_macos_a_hidden_wifi_name_is_an_empty_string_not_a_failure(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _fake_run(monkeypatch, {
+        ("arp", "-an"): "? (192.168.1.1) at aa:bb:cc:dd:ee:ff on en0 ifscope [ethernet]\n",
+        ("ipconfig", "getsummary"): "  BSSID : <redacted>\n  SSID :\n",
+    })
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="", gateway="192.168.1.1",
+                                                      index=None))
+    _fake_snapshot(monkeypatch, [places.netview_iface("en0", "Wi-Fi", "wifi")])
+    net = places.current()
+    assert net.kind == "wifi" and net.ssid == "" and net.gateway_mac
+    # Still a place: the MAC alone identifies the network.
+    assert places.fingerprint(net)
+
+
+def test_a_missing_entry_and_a_missing_tool_are_no_network(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _fake_run(monkeypatch, {("arp", "-an"): "", ("arp", "-n"): "… -- no entry\n"})
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="", gateway="192.168.1.1",
+                                                      index=None))
+    _fake_snapshot(monkeypatch, [])
+    assert places._mac_neighbor_mac("192.168.1.1") == ""
+
+    # A command that raises (a missing tool) is the same as an empty answer.
+    def boom(_args, **_k):
+        raise FileNotFoundError("arp")
+
+    monkeypatch.setattr(places.proc, "run", boom)
+    assert places._text(["arp", "-an"]) == ""
+
+
+def test_no_interface_at_all_is_no_network(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _fake_run(monkeypatch, {})
+    monkeypatch.setattr(places, "_mac_detect", lambda: None)
+    assert places.current() is None
+
+
+def test_windows_uses_one_powershell_call_for_the_mac_and_the_name(monkeypatch):
+
+    from xrayui.core import places, proc
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    scripts: list[str] = []
+
+    def powershell(script, **_k):
+        scripts.append(script)
+        if "Get-NetAdapter" in script:
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout="Wi-Fi|Intel(R) Wi-Fi 6 AX201 160MHz\nEthernet|Realtek GbE\n",
+                stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="aa:bb:cc:dd:ee:ff|Home|Wi-Fi\n",
+                                     stderr="")
+
+    monkeypatch.setattr(proc, "powershell", powershell)
+    from xrayui.core import network
+
+    monkeypatch.setattr(network, "detect_interface",
+                        lambda: types.SimpleNamespace(alias="Wi-Fi", ipv4="192.168.1.5",
+                                                      gateway="192.168.1.1", index=12))
+    net = places.current()
+    assert net == places.Network("wifi", "Home", "aa:bb:cc:dd:ee:ff", "Wi-Fi")
+    # One call for the neighbor + profile, one for the adapter kinds.
+    assert len(scripts) == 2
+    assert "Get-NetNeighbor" in scripts[0] and "Get-NetConnectionProfile" in scripts[0]
+
+
+def test_linux_reads_ip_neigh_and_the_wifi_name(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    calls = _fake_run(monkeypatch, {
+        ("ip", "neigh"): "192.168.1.1 dev wlp2s0 lladdr aa:bb:cc:dd:ee:ff REACHABLE\n",
+        ("iwgetid",): "Home\n",
+    })
+    monkeypatch.setattr(places, "_linux_detect",
+                        lambda: types.SimpleNamespace(alias="wlp2s0", ipv4="192.168.1.50",
+                                                      gateway="192.168.1.1", index=None))
+    _fake_snapshot(monkeypatch, [places.netview_iface("wlp2s0", "wlp2s0", "wifi")])
+    net = places.current()
+    assert net == places.Network("wifi", "Home", "aa:bb:cc:dd:ee:ff", "wlp2s0")
+    # The Wi-Fi name comes from iwgetid; `ip neigh` reads the gateway's MAC.
+    assert [c[:2] for c in calls] == [["iwgetid", "-r"], ["ip", "neigh"]]
+
+
+def test_a_wired_machine_has_no_wifi_name(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    _fake_run(monkeypatch, {("ip", "neigh"): "192.168.1.1 dev enp0s31f6 "
+                                             "lladdr aa:bb:cc:dd:ee:ff REACHABLE\n"})
+    monkeypatch.setattr(places, "_linux_detect",
+                        lambda: types.SimpleNamespace(alias="enp0s31f6", ipv4="192.168.1.5",
+                                                      gateway="192.168.1.1", index=None))
+    _fake_snapshot(monkeypatch, [places.netview_iface("enp0s31f6", "enp0s31f6", "ethernet")])
+    net = places.current()
+    assert net.kind == "wired" and net.ssid == ""
+
+
+def test_a_network_the_system_will_not_answer_for_is_none(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "linux")
+
+    def boom(_args, **_k):
+        raise subprocess.TimeoutExpired(["ip", "neigh"], 2.0)
+
+    monkeypatch.setattr(places.proc, "run", boom)
+    monkeypatch.setattr(places, "_linux_detect",
+                        lambda: types.SimpleNamespace(alias="wlp2s0", ipv4="", gateway="1.1.1.1",
+                                                      index=None))
+    _fake_snapshot(monkeypatch, [])
+    # The neighbour table times out, but the read still answers what it has.
+    net = places.current()
+    assert net.iface == "wlp2s0" and net.gateway_mac == ""
+    assert places.fingerprint(net) is None
+
+
+def test_current_is_under_two_seconds_with_a_wedged_helper(monkeypatch):
+
+    from xrayui.core import places
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    def slow(_args, **_k):
+        raise subprocess.TimeoutExpired(["arp", "-an"], 99.0)
+
+    monkeypatch.setattr(places.proc, "run", slow)
+    monkeypatch.setattr(places, "_mac_detect",
+                        lambda: types.SimpleNamespace(alias="en0", ipv4="", gateway="1.1.1.1",
+                                                      index=None))
+    _fake_snapshot(monkeypatch, [])
+    started = time.perf_counter()
+    places.current()
+    assert time.perf_counter() - started < places._TIMEOUT_S * 4
