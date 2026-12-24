@@ -22,6 +22,7 @@ from xrayui.core import leakcheck as leakcheck_mod
 from xrayui.core import sitepresets as sitepresets_mod
 from xrayui.core.subscription import Subscription, Usage
 from xrayui.ui import places_dialog as places_dialog_mod
+from xrayui.ui import doctor_dialog as doctor_dialog_mod
 from xrayui.ui import route_map
 from xrayui.ui import routes_panel as routes_panel_mod
 from xrayui.ui import routes_state as routes_state_mod
@@ -226,6 +227,12 @@ _SITEPRESET_NAME_KEYS = {preset.name for preset in sitepresets_mod.PRESETS}
 # never sees the literal. The values are read straight off the module.
 _APP_NOTE_KEYS = {value for name, value in vars(apps_mod).items()
                   if name.startswith("NOTE_") and isinstance(value, str)}
+# doctor_dialog translates a finding's sentence and its action label through
+# two dicts of its own (_SENTENCES, _ACTION_LABELS), so neither key is a
+# literal tr() call the AST scan can see. Both are read off the module.
+_DOCTOR_SENTENCE_KEYS = (set(doctor_dialog_mod._SENTENCES.values())
+                         | {doctor_dialog_mod._FALLBACK})
+_DOCTOR_ACTION_KEYS = set(doctor_dialog_mod._ACTION_LABELS.values())
 
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
@@ -233,7 +240,8 @@ _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                  | _LIST_LABEL_KEYS | _ROUTE_STATE_KEYS | _IMPORT_LABEL_KEYS
                  | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS
                  | _SITEPRESET_NAME_KEYS
-                 | _APP_NOTE_KEYS)
+                 | _APP_NOTE_KEYS
+                 | _DOCTOR_SENTENCE_KEYS | _DOCTOR_ACTION_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():

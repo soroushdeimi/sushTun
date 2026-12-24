@@ -41,6 +41,7 @@ _ALLOWLIST = {
     "443 or 1000-2000 or 80,443,8000-9000",
     "example.com\nhttps://news.example.com/page",
     "10.20.0.0/16",
+    "example.com",  # the doctor's site field placeholder: an address, not prose
 }
 
 

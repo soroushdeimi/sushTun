@@ -2778,4 +2778,77 @@ TRANSLATIONS_FA: dict[str, str] = {
     "there: which server to use, and whether to connect by itself.":
         "هنوز مکانی نیست.\n\nهر مکان یک شبکه رو به یاد می‌سپاره و می‌دونه اونجا "
         "چه اتفاقی بیفته: از کدوم سرور استفاده بشه، و خودش وصل بشه یا نه.",
+    # -- ui/doctor_dialog.py: the three questions and the answer -----------
+    "Why is nothing working?": "چرا هیچی باز نمی‌شه؟",
+    "What is wrong?": "چیه؟",
+    "Nothing opens": "هیچی باز نمی‌شه",
+    "Checks the network, the tunnel and your server, one by one, "
+    "and says where it stops.":
+        "شبکه، تونل و سرورت را یکی‌یکی بررسی می‌کند و می‌گوید کجا گیر می‌کند.",
+    "Open this when a page you know works stays empty.":
+        "هر وقت صفحه‌ای که می‌دانی کار می‌کرد خالی ماند، این را بزن.",
+    "One site does not open": "یک سایت باز نمی‌شه",
+    "Checks that one site, and whether your routing sends it "
+    "somewhere it should not.":
+        "همان یک سایت را بررسی می‌کند و اینکه مسیریابی‌ات او را جایی می‌فرستد که نباید.",
+    "Name the site that stays empty; the rest are not asked about.":
+        "آدرس سایتی که خالی می‌ماند را بنویس؛ بقیه پرسیده نمی‌شوند.",
+    "It is slow": "کند است",
+    "Runs the speed test on your servers, so you can see which "
+    "one is quick right now.":
+        "تست سرعت را روی سرورهایت اجرا می‌کند تا ببینی کدام‌یک الان سریع‌تر است.",
+    "Use this when pages open but take their time.":
+        "هر وقت صفحه‌ها باز می‌شوند ولی زمان می‌برند، این را بزن.",
+    "Which site?": "کدام سایت؟",
+    "The address of the site that does not open. A pasted "
+    "link keeps its address.":
+        "آدرس سایتی که باز نمی‌شود. یک لینک چسبانده‌شده آدرسش را نگه می‌دارد.",
+    "Paste the whole link; the rest of it is dropped.":
+        "کل لینک را بچسبان؛ بقیه‌اش نادیده گرفته می‌شود.",
+    "The site to check. Leave it empty to check the whole "
+    "connection instead.":
+        "سایتی که باید بررسی شود. خالی بگذارش تا کل اتصال بررسی شود.",
+    "Type the address exactly as you type it in the browser.":
+        "آدرس را دقیقاً همان‌طور که در مرورگر می‌نویسی بنویس.",
+    "Could not check. Try again.": "بررسی نشد. دوباره تلاش کن.",
+    "This computer has no network route at all.":
+        "این کامپیوتر هیچ مسیر شبکه‌ای ندارد.",
+    "The kill switch is blocking the internet with no tunnel up.":
+        "کیل‌سوئیچ اینترنت را بسته و تونلی روشن نیست.",
+    "sushTun is not connected.": "sushTun وصل نیست.",
+    "The tunnel process is not running.": "فرایند تونل اجرا نمی‌شود.",
+    "Your subscription has expired or its data is used up.":
+        "اشتراکت منقضی شده یا داده‌اش تمام شده.",
+    "Your clock is off, so the secure connections fail.":
+        "ساعتت عقب یا جلوتر است، برای همین اتصال‌های امن خطا می‌دهند.",
+    "Your server does not answer, but the internet does.":
+        "سرورت جواب نمی‌دهد ولی اینترنت می‌دهد.",
+    "There is no internet on this computer.":
+        "روی این کامپیوتر اینترنتی نیست.",
+    "Neither your server nor the internet answered.":
+        "نه سرورت جواب داد نه اینترنت.",
+    "Your server answers, but the tunnel carries nothing.":
+        "سرورت جواب می‌دهد ولی تونل چیزی رد نمی‌کند.",
+    "Names are not being looked up: your DNS is the problem.":
+        "نام‌ها پیدا نمی‌شوند: مشکل از DNS توست.",
+    "Your own routing rules block that site.":
+        "قانون‌های مسیریابی خودت همان سایت را بسته‌اند.",
+    "That site is set to go direct, without the tunnel.":
+        "آن سایت روی حالت مستقیم است، بدون تونل.",
+    "That site refuses this server; another one may open it.":
+        "آن سایت این سرور را قبول ندارد؛ سرور دیگری شاید بازش کند.",
+    "That site opens and everything else is fine.":
+        "آن سایت باز می‌شود و بقیه هم درست است.",
+    "Everything measured is fine.": "هرچه بررسی شد درست بود.",
+    "I could not check everything, so I can't say what is wrong. "
+    "Try again in a moment.":
+        "همه‌چیز را نتوانستم بررسی کنم، پس نمی‌توانم بگویم مشکل کجاست. "
+        "کمی بعد دوباره تلاش کن.",
+    "Something is wrong; here is what to do about it.":
+        "چیزی درست نیست؛ این کاری است که می‌توانی بکنی.",
+    "Try another server": "سرور دیگری امتحان کن",
+    "Open subscriptions": "باز کردن اشتراک‌ها",
+    "Open routes": "باز کردن مسیرها",
+    "Send it through the tunnel": "از تونل ردش کن",
+    "Run the speed test": "اجرای تست سرعت",
 }
