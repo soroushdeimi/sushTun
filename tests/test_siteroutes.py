@@ -381,3 +381,174 @@ def test_connection_logs_the_warnings_and_keeps_going(monkeypatch):
     conn = connection.Connection(on_step=steps.append)
     assert conn._site_routes({"site_routes": [{"profile_uid": "de1"}]}) == []
     assert steps and steps[0].startswith("WARNING: Site route skipped")
+
+
+# -- the ready-made groups and the direct/block targets --------------------------------
+
+def _rules(out):
+    return out["routing"]["rules"]
+
+
+def test_moving_the_last_site_away_keeps_the_item_s_groups():
+    """FIX 1: an item with one hand-typed site and one group. Moving the
+    site away leaves the group where it was: only an item with neither
+    domains nor groups is dropped."""
+    items = [{"profile_uid": "de1", "domains": ["a.example"],
+              "presets": ["telegram"], "enabled": True}]
+    out = siteroutes.assign(items, site="a.example", target="server",
+                            profile_uid="main")
+    kept = [i for i in out if i.get("profile_uid") == "de1"]
+    assert kept == [{"profile_uid": "de1", "domains": [],
+                     "presets": ["telegram"], "enabled": True}]
+    # The rendered rules still carry the group, through Germany.
+    routes, _w = _prepare(out)
+    rules, _w2 = siteroutes.apply({"outbounds": [], "routing": {"rules": []}},
+                                  routes, _core(), MAIN)
+    assert any("domain:telegram.org" in (r.get("domain") or [])
+               for r in rules)
+    assert any(r.get("outboundTag") == "sites-de1" for r in rules)
+
+
+def test_release_of_the_last_site_keeps_the_item_s_groups():
+    items = [{"profile_uid": "de1", "domains": ["a.example"],
+              "presets": ["telegram"], "enabled": True}]
+    out = siteroutes.release(items, site="a.example")
+    assert out == [{"profile_uid": "de1", "domains": [],
+                    "presets": ["telegram"], "enabled": True}]
+    # And with neither left, the item goes.
+    out = siteroutes.release(out, preset="telegram")
+    assert out == []
+
+
+def test_a_direct_target_renders_direct_and_a_block_target_renders_block():
+    """FIX 2: both need no server, and neither may turn into "block"."""
+    out, _prepared, logged = _render(items=[
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+        {"presets": ["ai"], "target": "block", "enabled": True},
+    ])
+    assert logged == []
+    tags = [o["tag"] for o in out["outbounds"]]
+    assert not any(t.startswith("sites-") for t in tags)
+    rules = _rules(out)
+    direct = next(r for r in rules if "domain:a.example" in (r.get("domain") or []))
+    assert direct["outboundTag"] == "direct"
+    # A whole group as one rule of its own: its first domain is the marker.
+    ai = next(r for r in rules if "domain:chatgpt.com" in (r.get("domain") or []))
+    assert ai["outboundTag"] == "block"
+
+
+def test_typed_sites_render_before_every_group_and_github_last():
+    """FIX 3: over all items together -- every hand-typed rule first, then
+    every group rule, the github group after all the others. One route must
+    never mix typed sites and groups in one rule."""
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "domains": ["typed.example"], "enabled": True},
+        {"profile_uid": "de1", "presets": ["ai", "github"], "enabled": True},
+    ])
+    assert logged == []
+    rules = _rules(out)
+    # The one hand-typed rule is the first site rule of the whole set.
+    typed = next(i for i, r in enumerate(rules)
+                 if r.get("domain") == ["domain:typed.example"])
+    group_sites = [i for i, r in enumerate(rules)
+                   if r.get("domain") and "domain:telegram.org" in r["domain"]]
+    ai_sites = [i for i, r in enumerate(rules)
+                if r.get("domain") and "domain:chatgpt.com" in r["domain"]]
+    github_sites = [i for i, r in enumerate(rules)
+                    if r.get("domain") and "domain:github.com" in r["domain"]]
+    assert group_sites and ai_sites and github_sites
+    assert typed < min(group_sites)
+    # github's own hosts come after every other group's, AI included.
+    assert max(ai_sites) < min(github_sites)
+    # No rule of the whole set holds a typed site and a group host at once.
+    for rule in rules:
+        domains = rule.get("domain") or []
+        assert not ("domain:typed.example" in domains
+                    and any(m in domains for m in
+                            ("domain:telegram.org", "domain:chatgpt.com",
+                             "domain:github.com"))), rule
+
+
+def test_one_item_with_both_sites_and_groups_renders_two_rules():
+    """FIX 3, the case the order above cannot show: one item with a
+    hand-typed site AND a group. Two rules, the typed one first."""
+    routes, _w = _prepare([
+        {"profile_uid": "de1", "domains": ["typed.example"],
+         "presets": ["ai"], "enabled": True},
+    ])
+    rules, _w2 = siteroutes.apply({"outbounds": [], "routing": {"rules": []}},
+                                  routes, _core(), MAIN)
+    assert rules[0]["domain"] == ["domain:typed.example"]
+    assert "domain:chatgpt.com" in rules[1]["domain"]
+    assert rules[0]["outboundTag"] == rules[1]["outboundTag"] == "sites-de1"
+
+
+def test_a_group_in_two_items_warns_once_and_keeps_it_whole_the_first_time():
+    """FIX 4: the first enabled item keeps the group's domains and ips; the
+    second loses it with one warning naming the group."""
+    _out, _prepared, warnings = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "presets": ["telegram"],
+         "domains": ["keep.example"], "enabled": True},
+    ])
+    assert warnings == ["Site route: the group 'telegram' already goes "
+                        "through Germany."]
+
+
+def test_the_second_item_of_a_duplicated_group_keeps_its_own_sites():
+    out, _prepared, _logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "presets": ["telegram"],
+         "domains": ["keep.example"], "enabled": True},
+    ])
+    rules = _rules(out)
+    assert any("domain:keep.example" in (r.get("domain") or [])
+               for r in rules)
+    assert not any(r.get("domain") and "domain:telegram.org" in r["domain"]
+                   for r in rules
+                   if r.get("outboundTag") == "proxy")
+    # Telegram's ips went with the group, once, through Germany.
+    ip_rules = [r for r in rules if r.get("ip") and "91.108.56.0/22" in r["ip"]]
+    assert len(ip_rules) == 1
+    assert ip_rules[0]["outboundTag"] == "sites-de1"
+
+
+def test_hosts_two_groups_share_stay_in_both_without_a_warning():
+    """FIX 5: the AI and the GitHub groups share a few Copilot hosts. That
+    is normal: no warning, and nothing is removed from either group."""
+    _out, _prepared, warnings = _render(items=[
+        {"profile_uid": "de1", "presets": ["ai", "github"], "enabled": True},
+    ])
+    assert warnings == []
+    routes, _w = _prepare([{"profile_uid": "de1",
+                            "presets": ["ai", "github"], "enabled": True}])
+    groups = {key: set(domains) for key, domains, _ips in routes[0].groups}
+    shared = groups["ai"] & groups["github"]
+    assert shared, "the two groups must share their Copilot hosts"
+    assert shared <= set(routes[0].groups[0][1])
+
+
+def test_the_direct_and_block_warnings_name_the_lines_not_an_empty_server():
+    """FIX 6: no "already goes through ." with an empty name."""
+    _out, warnings = _prepare([
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+        {"domains": ["a.example"], "target": "block", "enabled": True},
+    ])
+    assert warnings == ["Site route: 'domain:a.example' goes direct already."]
+
+
+# -- the real xray, with all five groups on three different targets -----------------------
+def test_xray_test_accepts_every_group_on_its_own_target(tmp_path, monkeypatch):
+    if not paths.xray_exe().exists():
+        pytest.skip("bundled xray binary not present")
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["ai", "youtube"], "enabled": True},
+        {"profile_uid": "main", "presets": ["instagram", "github"],
+         "domains": ["typed.example"], "enabled": True},
+        {"presets": ["telegram"], "target": "block", "enabled": True},
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+    ], include_tun=False)
+    assert logged == []
+    assert xraycheck.check_config(json.dumps(out)) is None

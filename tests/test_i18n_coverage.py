@@ -18,6 +18,7 @@ from xrayui import i18n_fa
 from xrayui.core import alerts as alerts_mod
 from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
+from xrayui.core import sitepresets as sitepresets_mod
 from xrayui.core.subscription import Subscription, Usage
 from xrayui.ui import route_map
 from xrayui.ui import routes_panel as routes_panel_mod
@@ -214,11 +215,17 @@ _ROUTES_PANEL_KEYS = ({*_KIND_WORDS.values(), *_PAGE_NAMES.values(),
 # routes_state.lane_note() translates a value of LANE_NOTES, not a literal.
 _LANE_NOTE_KEYS = set(routes_state_mod.LANE_NOTES.values())
 
+# routes_state._preset_names() translates each site group's name through
+# tr(preset.name), a value off core/sitepresets.py, so the AST scan cannot see
+# those five keys used either. They are read straight off the module.
+_SITEPRESET_NAME_KEYS = {preset.name for preset in sitepresets_mod.PRESETS}
+
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
                 | _COLUMN_HEADER_KEYS | _NETWORK_DYNAMIC_KEYS
                  | _LIST_LABEL_KEYS | _ROUTE_STATE_KEYS | _IMPORT_LABEL_KEYS
-                 | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS)
+                 | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS
+                 | _SITEPRESET_NAME_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():

@@ -16,17 +16,20 @@ A saved item may carry two more keys, both optional and both ignored by an
 item that has neither (the item then renders exactly what it always has):
 
 - `presets`: ready-made groups (core/sitepresets.py) the item also carries.
-  A group belongs to one item, like a site: the first one keeps it. Groups
-  render after the hand-typed sites of the same item, and the github group
-  last of all, because the AI group holds some GitHub Copilot hosts and a
-  hand-typed site always beats a group.
+  A group belongs to one item, like a site: the first enabled item keeps it,
+  domains and ips whole, and the later ones lose it with one warning naming
+  the group. The rendered order is every hand-typed site rule first, then
+  every group rule, the github group last of all -- one rule per kind, never
+  one mixed rule -- because the AI group holds some GitHub Copilot hosts and
+  a hand-typed site always beats a group. Hosts two groups share (the
+  Copilot ones) are normal and stay in both: the rule order decides.
 - `target`: "server" (through the item's own server), "direct" (no server
   needed) or "block". An item with either of the last two never needs a
   profile_uid, and never counts as a deleted server.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import exits as exits_mod
 from . import localproxies as localproxies_mod
@@ -39,21 +42,24 @@ from .routing import _sanitize_simple_domain
 # meant.
 TARGETS = ("server", "direct", "block")
 
-# The profiles the direct/block targets claim in prepare()'s ownership map:
-# a site belongs to one item, and these two items are it. Their names never
-# reach a warning: no rule names them, they only hold a slot.
-_TARGET_PROFILES = {
-    "direct": Profile(name="", protocol="", address="", port=0),
-    "block": Profile(name="", protocol="", address="", port=0),
-}
-
 
 @dataclass
 class SiteRoute:
+    """One item's sites to render.
+
+    *domains* is the hand-typed sites; *groups* is one (key, domains, ips)
+    tuple per group, in the stored order. The two never share a rule: a
+    hand-typed site rule always comes first, then every group rule with the
+    github group last. *target* is where they leave: "direct" and "block"
+    need no server; a *profile* of None is a deleted server, which goes to
+    block like the sites of today.
+    """
+
     profile: Profile | None
     domains: list[str]
     blocked: bool = False
-    ips: list[str] | None = None  # a group with ranges: a second rule
+    target: str = "server"
+    groups: list[tuple[str, list[str], list[str]]] = field(default_factory=list)
 
 
 def outbound_tag(profile: Profile) -> str:
@@ -114,16 +120,23 @@ def _preset_keys(item) -> list:
     return [k for k in keys if isinstance(k, str)]
 
 
+def _emptied(item, domains=None, presets=None) -> bool:
+    """Whether an item left with neither sites nor groups."""
+    return (not (domains if domains is not None
+                 else normalise_domains(item.get("domains")))) \
+        and not (presets if presets is not None else _preset_keys(item))
+
+
 def assign(items, *, site=None, preset=None, target=_TARGET_DEFAULT,
            profile_uid: str = "") -> list:
     """Move one site or one preset to one place. New list, input untouched.
 
     The site or preset leaves every other item (compared as normalised
     domains, so "example.com" and "domain:example.com" are the same site),
-    everything else keeps its order, an item left empty is dropped, and the
-    moved thing joins the existing enabled item of that target or makes a new
-    one. ValueError for an invalid site, an unknown preset, or both (or
-    neither) given.
+    everything else keeps its order, an item left with neither sites nor
+    groups is dropped, and the moved thing joins the existing enabled item of
+    that target or makes a new one. ValueError for an invalid site, an
+    unknown preset, or both (or neither) given.
     """
     if (site is None) == (preset is None):
         raise ValueError("assign() takes one of site= or preset=, not both")
@@ -155,13 +168,13 @@ def assign(items, *, site=None, preset=None, target=_TARGET_DEFAULT,
             if preset is None:
                 rest = [d for d in normalise_domains(item.get("domains"))
                         if d != wanted]
-                if rest:
+                if not _emptied(item, domains=rest):
                     moved_out.append({**item, "domains": rest})
-                continue  # an item left without its site is dropped
+                continue
             keys = [k for k in _preset_keys(item) if k != preset]
-            if keys or normalise_domains(item.get("domains")):
+            if not _emptied(item, presets=keys):
                 moved_out.append({**item, "presets": keys})
-            continue  # an item left without its preset is dropped
+            continue
         moved_out.append(item)
 
     # The item to join: enabled, of this target and server (or, for
@@ -213,18 +226,17 @@ def release(items, *, site=None, preset=None) -> list:
             if len(rest) == len(normalise_domains(item.get("domains"))):
                 out.append(item)  # the item never had it: keep it as it is
                 continue
-            if rest:
+            if not _emptied(item, domains=rest):
                 out.append({**item, "domains": rest})
-            continue  # an item left without its site is dropped
+            continue
         keys = _preset_keys(item)
         if preset not in keys:
             out.append(item)
             continue
         rest = [k for k in keys if k != preset]
-        domains = normalise_domains(item.get("domains"))
-        if rest or domains:
+        if not _emptied(item, presets=rest):
             out.append({**item, "presets": rest})
-        continue  # an item left with nothing is dropped
+        continue
     return out
 
 
@@ -254,18 +266,18 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
     whose server is gone is kept with `blocked`: its sites still go nowhere,
     and dropping the item would answer a question the user already asked.
 
-    An item with `target` direct or block needs no server; an unknown target
-    skips the item with a warning. An unknown preset key warns and keeps the
-    rest of the item. The render order inside one item is hand-typed sites,
-    then the groups in the order they are listed, with github last because
-    the AI group holds some GitHub Copilot hosts.
+    A group belongs to one item too: the first enabled item that lists it
+    keeps it whole -- domains and ips -- and a later one loses it with one
+    warning naming the group. Hosts two different groups share stay in both:
+    the rule order already decides between them. An unknown target skips the
+    item with a warning; an unknown preset key warns and keeps the rest.
     """
     if not isinstance(items, list) or not items:
         return [], []
     kept: list[SiteRoute] = []
     warnings: list[str] = []
     owner: dict[str, Profile] = {}
-    owner_keys: dict[str, str] = {}
+    claimed: dict[str, str] = {}  # preset key -> who keeps it, by name
     for item in items:
         if not isinstance(item, dict):
             warnings.append("Site route skipped: not a site route.")
@@ -278,52 +290,52 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
             continue
         uid = item.get("profile_uid")
         profile = get_profile(uid) if uid else None
+        if target in ("direct", "block"):
+            who = "the direct line" if target == "direct" else "the blocked line"
+        elif profile is None:
+            who = uid or "Nowhere"
+        else:
+            who = profile.name or profile.address
         all_domains = normalise_domains(item.get("domains"))
-        preset_domains: list[str] = []
-        preset_ips: list[str] = []
+        groups: list[tuple[str, list[str], list[str]]] = []
+        lost_groups: list[str] = []  # keys another item already kept
         for key in _preset_keys(item):
             preset = sitepresets.get(key)
             if preset is None:
                 warnings.append(f"Site route: unknown group '{key}', skipped.")
                 continue
-            # A group belongs to one item, like a site: the first one keeps
-            # it and the later ones lose it alone.
-            for matcher in preset.domains:
-                if matcher in owner_keys and owner_keys[matcher] != key:
-                    first = owner_keys[matcher]
-                    warnings.append(
-                        f"Site route: '{matcher}' already goes through the "
-                        f"first group that has it ({first}).")
-            preset_domains.extend(m for m in preset.domains
-                                  if m not in owner_keys)
-            preset_ips.extend(preset.ips)
-            for matcher in preset.domains:
-                owner_keys[matcher] = key
+            if key in claimed:
+                warnings.append(
+                    f"Site route: the group '{key}' already goes through "
+                    f"{claimed[key]}.")
+                lost_groups.append(key)
+                continue  # the first enabled item keeps the group whole
+            claimed[key] = who
+            groups.append((key, list(preset.domains), list(preset.ips)))
         if target in ("direct", "block"):
             # No server for these: the target is the whole answer.
-            if not all_domains and not preset_domains:
+            if not all_domains and not groups:
                 warnings.append("Site route skipped: add at least one site.")
                 continue
             domains = [d for d in all_domains if d not in owner]
             for d in all_domains:
                 if d in owner:
-                    first = owner[d]
                     warnings.append(
-                        f"Site route: '{d}' already goes through "
-                        f"{first.name or first.address}.")
+                        f"Site route: '{d}' "
+                        f"{'goes direct' if owner[d] is _DIRECT else 'is already blocked'}"
+                        f" already.")
             for d in domains:
-                owner[d] = _TARGET_PROFILES[target]
-            kept.append(SiteRoute(None, domains + preset_domains,
-                                  ips=preset_ips or None))
+                owner[d] = _DIRECT if target == "direct" else _BLOCKED
+            kept.append(SiteRoute(None, domains, target=target, groups=groups))
             continue
         if profile is None:
             warnings.append("Site route: its server no longer exists, so its "
                             "sites go nowhere until you pick another.")
-            if all_domains or preset_domains:
-                kept.append(SiteRoute(None, all_domains + preset_domains,
-                                      blocked=True, ips=preset_ips or None))
+            if all_domains or groups:
+                kept.append(SiteRoute(None, all_domains, blocked=True,
+                                      groups=groups))
             continue
-        if not all_domains and not preset_domains:
+        if not all_domains and not groups and not lost_groups:
             warnings.append("Site route skipped: add at least one site.")
             continue
         domains = [d for d in all_domains if d not in owner]
@@ -333,13 +345,19 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
                 warnings.append(
                     f"Site route: '{d}' already goes through "
                     f"{first.name or first.address}.")
-        if not domains and not preset_domains:
-            continue
+        if not domains and not groups:
+            continue  # the group warning above already said where it went
         for d in domains:
             owner[d] = profile
-        kept.append(SiteRoute(profile, domains + preset_domains,
-                              ips=preset_ips or None))
+        kept.append(SiteRoute(profile, domains, groups=groups))
     return kept, warnings
+
+
+# The two ownership slots the direct and block targets claim: a site belongs
+# to one item, and these stand in for "the direct line" and "the blocked
+# line" in prepare()'s map. Only their names in the warning matter.
+_DIRECT = Profile(name="direct", protocol="", address="", port=0)
+_BLOCKED = Profile(name="block", protocol="", address="", port=0)
 
 
 def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
@@ -348,16 +366,22 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
 
     A route whose server the running core cannot carry sends its sites to
     `block` instead, with a warning: silently moving them to the default
-    outbound would answer a question the user already asked. A route with
-    ips (a group like Telegram) renders a second rule with "ip" and the same
-    outboundTag, right after its domain rule, so it stays ahead of the
-    user's own rules exactly like the domain rule does.
+    outbound would answer a question the user already asked. A route with a
+    `target` of direct or block needs no server at all. The rules come in
+    this order over every route: every hand-typed domain rule, then every
+    group's ip and domain rules with the github group last, then each route's
+    own ips -- so one server still has one outbound, and a hand-typed site
+    always beats a group.
     """
     rules: list[dict] = []
     warnings: list[str] = []
+    typed: list[dict] = []
+    group_rules: list[dict] = []
     built: set[str] = set()
     for route in routes:
-        if route.profile is None:
+        if route.target in ("direct", "block"):
+            tag = route.target
+        elif route.profile is None:
             # A dropped server's sites go nowhere rather than silently
             # somewhere else: the user chose that exit on purpose. prepare()
             # already said why, so this stays quiet.
@@ -376,9 +400,18 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
                         exits_mod.exit_outbound(route.profile, tag, core_cfg))
                     built.add(tag)
         if route.domains:
-            rules.append({"type": "field", "domain": list(route.domains),
+            typed.append({"type": "field", "domain": list(route.domains),
                           "outboundTag": tag})
-        if route.ips:
-            rules.append({"type": "field", "ip": list(route.ips),
-                          "outboundTag": tag})
+        # The github group last of all: the AI group holds some GitHub
+        # Copilot hosts, and its rule must win over the github one.
+        for _key, domains, ips in sorted(
+                route.groups, key=lambda g: g[0] == "github"):
+            if domains:
+                group_rules.append({"type": "field", "domain": list(domains),
+                                    "outboundTag": tag})
+            if ips:
+                group_rules.append({"type": "field", "ip": list(ips),
+                                    "outboundTag": tag})
+    rules.extend(typed)
+    rules.extend(group_rules)
     return rules, warnings
