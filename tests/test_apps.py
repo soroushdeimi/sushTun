@@ -351,10 +351,10 @@ def test_windows_every_running_program_of_a_launcher_is_that_app(monkeypatch):
     assert found[0].running is True
 
 
-def test_windows_a_running_only_app_keeps_the_path_it_was_given(monkeypatch):
-    # FIX3 2 and 3: with no shortcut there is nothing to key on but the path
-    # the process list gave. Its key is the folded path; its matcher is that
-    # same path as the disk spells it -- the folded text would never match.
+def test_windows_a_running_only_app_is_matched_by_the_path_it_was_given(monkeypatch):
+    # FIX3 2: with no shortcut there is nothing to key on but the path the
+    # process list gave, and the matcher is that path as the disk spells it --
+    # the folded text would never match.
     blob = json.dumps({"running": [
         {"Name": "Code", "Path": r"c:\users\ada\AppData\Local\Programs\Code\Code.exe"}]})
     monkeypatch.setattr(apps, "IS_WIN", True)
@@ -363,10 +363,19 @@ def test_windows_a_running_only_app_keeps_the_path_it_was_given(monkeypatch):
     monkeypatch.setattr(apps, "_disk_case",
                         lambda path: disk.get(path.lower(), path))
     found = apps.parse_windows(blob)
-    assert found[0].key == "c:/users/ada/appdata/local/programs/code/code.exe"
     assert found[0].matchers == ("C:\\Users\\ada\\AppData\\Local\\Programs\\"
                                  "Code\\Code.exe",)
     assert found[0].running is True
+
+
+def test_windows_a_running_only_app_is_keyed_by_the_folded_path(monkeypatch):
+    # FIX3 3: the key is the case-folded path, like every other app's, because
+    # the user's settings save it and the disk's case may change under it.
+    blob = json.dumps({"running": [
+        {"Name": "Code", "Path": r"C:\Users\ada\AppData\Local\Programs\Code\Code.exe"}]})
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    found = apps.parse_windows(blob)
+    assert found[0].key == "c:/users/ada/appdata/local/programs/code/code.exe"
 
 
 def test_windows_a_shortcut_with_other_arguments_is_left_alone():
