@@ -3,8 +3,9 @@
 The order of the checks is the order of the answers: a machine with no
 default route has no tunnel to blame either, so the first true finding wins
 and the rest are never asked. Every field of Facts is None when nothing was
-measured, and a None is never read as a failure -- the doctor only claims
-what a probe actually answered.
+measured, and a None is never read as a failure or as a success -- an
+unmeasured field answers CANNOT_TELL, and the doctor only claims what a
+probe actually answered.
 
 Qt-free and English; the dialog translates its own sentences.
 """
@@ -48,8 +49,9 @@ CLOCK_TOLERANCE_S = 90.0  # a TLS certificate is not wrong by less than this
 def diagnose(facts: Facts) -> Finding:
     """The first finding that applies, in the order the checks are listed.
 
-    Pure, and reads no probe twice: a None never counts as a failure, and
-    every later check is only reached when the earlier ones are undecided.
+    Pure, and reads no probe twice: a None is neither a failure nor a
+    success, so only a measured False starts a finding and a measured True
+    can close one.
     """
     if facts.default_route is False:
         return Finding("NO_NETWORK", "none")
@@ -76,16 +78,31 @@ def diagnose(facts: Facts) -> Finding:
         owner, ok = facts.site_owner, facts.site_ok
         if owner == "block":
             return Finding("SITE_BLOCKED", "open_routes")
+        if facts.dns_ok is False:
+            return Finding("DNS_BAD", "reconnect")
         if owner == "direct":
-            if ok is not True:
+            if ok is False:
                 return Finding("SITE_DIRECT", "send_through_tunnel")
         else:  # a server's own route, or the main tunnel's
-            if ok is not True:
-                if (facts.tunnel_ok is True and facts.dns_ok is not False
-                        and facts.server_reachable is not False):
+            if ok is False:
+                if facts.tunnel_ok is True and facts.dns_ok is not False \
+                        and facts.server_reachable is not False:
                     return Finding("SITE_REFUSES", "try_other_server")
                 # Anything still unmeasured above is not proof of a refusal.
     if facts.dns_ok is False:
         return Finding("DNS_BAD", "reconnect")
-    return Finding("SITE_OK", "none") if facts.site is not None \
-        else Finding("ALL_OK", "speed_test")
+    if facts.site is not None:
+        return Finding("SITE_OK", "none") if facts.site_ok is True \
+            else Finding("CANNOT_TELL", "retry")
+    if facts.tunnel_ok is True and facts.dns_ok is not False:
+        return Finding("ALL_OK", "speed_test")
+    return Finding("CANNOT_TELL", "retry")
+
+
+# The codes that say something is wrong. CANNOT_TELL is not one: it is the
+# answer when a check did not run, not a fault found.
+FAILURES = frozenset({
+    "NO_NETWORK", "GUARD_HOLDS", "NOT_CONNECTED", "CORE_DEAD", "SUB_ENDED",
+    "CLOCK_WRONG", "SERVER_DOWN", "NO_INTERNET", "SERVER_OR_INTERNET",
+    "TUNNEL_DEAD", "SITE_BLOCKED", "SITE_DIRECT", "SITE_REFUSES", "DNS_BAD",
+})
