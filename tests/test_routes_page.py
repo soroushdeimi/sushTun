@@ -204,9 +204,13 @@ class _Probe(QWidget):
         self.states: list[MapState] = []
         self.selected: list[str | None] = []
         self.focused: list[str] = []
+        self.rates: list[dict] = []
 
     def set_state(self, state: MapState) -> None:
         self.states.append(state)
+
+    def set_rates(self, rates: dict) -> None:
+        self.rates.append(rates)
 
     def set_selected(self, key: str | None) -> None:
         self.selected.append(key)
@@ -222,6 +226,22 @@ def test_the_page_hands_a_state_to_its_map(qapp):
     page = RoutesPage(map_factory=lambda: probe)
     page.set_state(STATE)
     assert probe.states == [STATE]
+
+
+def test_the_page_hands_a_speed_to_its_map(qapp):
+    """The page decides nothing about a speed: `set_rates()` goes straight to
+    the map, as the window read the counters and worked out the lines."""
+    probe = _Probe()
+    page = RoutesPage(map_factory=lambda: probe)
+    page.set_rates({"main": 12.5, "direct": None})
+    assert probe.rates == [{"main": 12.5, "direct": None}]
+    page.set_rates({})
+    assert probe.rates[-1] == {}
+    # A map that carries no `set_rates()` simply takes nothing, rather than
+    # the page failing to build.
+    bare = QWidget()
+    other = RoutesPage(map_factory=lambda: bare)
+    other.set_rates({"main": 1.0})
 
 
 def test_select_opens_the_panel_and_none_closes_it(qapp):
@@ -1912,3 +1932,69 @@ def test_the_first_use_hint_is_shown_once(window, qapp):
     assert window.settings.get("site_hint_seen") is True
     assert page.tickets.hint.text() != tr(
         "Grab a ticket and drag it onto a line.")
+
+
+# -- the map's speeds, fed by the window's own status tick --------------------
+
+def test_the_status_tick_feeds_the_maps_speeds(window, qapp, monkeypatch):
+    """One reading answers the status card and the map: the
+    per-outbound counters go to `flowstats.Rates`, `line_rates()` says which
+    line each of them belongs to, and the map gets the answer. No new process
+    and no new timer: the reading is the tick's own."""
+    from xrayui.core.profiles import Profile
+
+    clock = [100.0]
+    monkeypatch.setattr(main_window.time, "monotonic", lambda: clock[0])
+    profile = window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                                        port=443, id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    _connected(window, monkeypatch, profile)
+    window._refresh_routes()
+    qapp.processEvents()
+
+    # The first reading has nothing to compare with: no speed yet, and the
+    # Blocked line is one of them -- never a zero.
+    window._sample_routes({"up": 0, "down": 0,
+                           "outbounds": {"proxy": (0, 0), "direct": (0, 0)}}, clock[0])
+    rates = window.routes_page.map._rates
+    assert rates["main"] is None and rates["direct"] is None
+    assert rates["block"] is None
+
+    # Two seconds and 4 MB on the tunnel's own outbound: 16 Mbit/s on "main".
+    clock[0] = 102.0
+    window._sample_routes({"up": 0, "down": 0,
+                           "outbounds": {"proxy": (0, 4_000_000),
+                                         "direct": (0, 250_000)}}, clock[0])
+    rates = window.routes_page.map._rates
+    assert rates["main"] == pytest.approx(16.0)
+    assert rates["direct"] == pytest.approx(1.0)
+    # And the page handed them to its own map, which is the whole of it.
+    assert window.routes_page.map._rates == rates
+
+
+def test_a_disconnect_takes_the_maps_speeds_away(window, qapp, monkeypatch):
+    """Nothing carries traffic without the tunnel: the counters are forgotten
+    and the map is cleared, so no stale number stays on a line that is off."""
+    from xrayui.core.profiles import Profile
+
+    clock = [0.0]
+    monkeypatch.setattr(main_window.time, "monotonic", lambda: clock[0])
+    profile = window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                                        port=443, id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    _connected(window, monkeypatch, profile)
+    window._refresh_routes()
+    qapp.processEvents()
+
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (0, 0)}}, clock[0])
+    clock[0] = 1.0
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (500_000, 0)}}, clock[0])
+    assert window.routes_page.map._rates["main"] == pytest.approx(4.0)
+
+    window._clear_route_rates()
+    assert window.routes_page.map._rates == {}
+    # The counters really are forgotten: a new tunnel counts from its own zero.
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (0, 0)}}, clock[0])
+    clock[0] = 2.0
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (500_000, 0)}}, clock[0])
+    assert window.routes_page.map._rates["main"] == pytest.approx(4.0)

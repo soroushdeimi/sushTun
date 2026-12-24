@@ -311,6 +311,14 @@ class RoutesPage(QWidget):
     def drag(self) -> RouteDrag:
         return self._drag
 
+    def set_rates(self, rates: dict[str, float | None]) -> None:
+        """Hand one line's speed to the map. The page decides nothing: the
+        window has already read the counters and worked out which line each
+        outbound's number belongs to."""
+        setter = getattr(self._map, "set_rates", None)
+        if setter is not None:
+            setter(rates)
+
     def show_reconnect_bar(self, on: bool) -> None:
         """Show the quiet bar. The page never decides on its own when the
         change is applied: only `reconnectRequested` reaches the window."""

@@ -14,11 +14,12 @@ count known means no count shown.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
 from ..core import localproxies, netview, sitepresets
 from ..core import routing as routing_mod
+from ..core import siteroutes as siteroutes_mod
 from ..core.lanes import ovpnrun, wgconf
 from ..core.lanes import plan as plan_mod
 from ..core.lanes import store as store_mod
@@ -63,6 +64,10 @@ class Facts:
     lanes: tuple[store_mod.LaneRecord, ...] = ()
     lane_states: dict[str, str] = field(default_factory=dict)  # uid -> state
     lane_reasons: dict[str, str] = field(default_factory=dict)  # uid -> why, in core's words
+    # uid -> the tag its outbound carries in the running config, or "" when
+    # the lane runs outside Xray (an OpenVPN lane's own device). A lane with
+    # no entry here has no outbound of its own to measure.
+    lane_tags: dict[str, str] = field(default_factory=dict)
 
     proxy_items: tuple[dict, ...] = ()   # the saved local proxy items
     site_items: tuple[dict, ...] = ()    # the saved site route items
@@ -406,6 +411,125 @@ def _preset_keys_of(item) -> list:
     """The group keys one item lists, as strings, in order."""
     keys = item.get("presets")
     return [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else []
+
+
+# -- one line's speed --------------------------------------------------------
+
+
+def lane_tag_of(facts: Facts, record: store_mod.LaneRecord) -> str:
+    """The tag a lane's own outbound carries in the running config, or "" when
+    it has none: an OpenVPN lane is carried by its own device and Xray has no
+    outbound to count. A lane the window said nothing about is measured from
+    the one it can only have, `lane-<uid>`."""
+    given = facts.lane_tags.get(record.uid)
+    if given is not None:
+        return given
+    return f"lane-{record.uid}"
+
+
+def line_rates(facts: Facts,
+               lines: Iterable[RouteLine],
+               rates: dict[str, float]) -> dict[str, float | None]:
+    """One line's Mbit/s, or None when the line is not carried by Xray.
+
+    A line is read through the outbound tags it really owns: "main" the
+    tunnel's `proxy`, "direct" the `direct` one, "block" nothing (its bytes
+    end at the block and never reach an outbound), a site line its
+    `sites-<uid>`, a local proxy its `local-<uid>`, a lane its own tag, a
+    foreign VPN nothing at all.
+
+    Two tags on one line are added, and a tag two lines both name -- the
+    running server's own `proxy`, which the main line also reads -- goes to
+    the line that really owns it, the one that names that server, and the
+    other reads None rather than the same number twice.
+
+    A tag Xray reported no speed for (its outbound is not in the counters)
+    leaves its line at None too: no reading is not a zero.
+
+    *rates* is `core.flowstats.Rates.update()`'s answer: tag -> Mbit/s.
+    """
+    owners: dict[str, str] = {}
+    for line in lines:
+        for tag in _own_tags(facts, line):
+            # A line that carries its own outbound owns that tag for good.
+            owners.setdefault(tag, line.key)
+    for line in lines:
+        for tag in _tags_of(facts, line):
+            # Only what no line owns is up for grabs, and the first line to
+            # name it takes it.
+            owners.setdefault(tag, line.key)
+    out: dict[str, float | None] = {}
+    for line in lines:
+        mine = [tag for tag in _tags_of(facts, line)
+                if owners.get(tag) == line.key and tag in rates]
+        # A line Xray does not carry at all (a foreign VPN, the Blocked one)
+        # has an unknown speed: never a zero, never a number of another's.
+        out[line.key] = sum(rates[tag] for tag in mine) if mine else None
+    return out
+
+
+def _own_tags(facts: Facts, line: RouteLine) -> list[str]:
+    """The tags one line carries under its own name alone: its server's own
+    outbound. "main" does not own the tunnel's tag -- the site and local-proxy
+    lines that share the running server do, and they are the ones the number
+    belongs to."""
+    if line.key.startswith("sites:"):
+        return _site_tags(facts, line)
+    if line.key.startswith("proxy:"):
+        return _proxy_tags(facts, line)
+    if line.key.startswith("lane:"):
+        return _lane_tags(facts, line)
+    return []
+
+
+def _site_tags(facts: Facts, line: RouteLine) -> list[str]:
+    uid = line.key[len("sites:"):]
+    profile = _profile_of(facts, uid)
+    return [] if profile is None else [siteroutes_mod.outbound_tag(profile)]
+
+
+def _proxy_tags(facts: Facts, line: RouteLine) -> list[str]:
+    item = next((item for item in facts.proxy_items
+                 if isinstance(item, dict)
+                 and item.get("port") == _int_after(line.key, "proxy:")), None)
+    profile = _profile_of(facts, str((item or {}).get("profile_uid") or ""))
+    return [] if profile is None else [localproxies.outbound_tag(profile)]
+
+
+def _lane_tags(facts: Facts, line: RouteLine) -> list[str]:
+    record = next((record for record in facts.lanes
+                   if record.uid == line.key[len("lane:"):]), None)
+    if record is None:
+        return []
+    tag = lane_tag_of(facts, record)
+    return [tag] if tag else []
+
+
+def _profile_of(facts: Facts, uid: str) -> Profile | None:
+    """The saved profile of *uid*, or None when the facts name no server for
+    it or hold none."""
+    if not uid or facts.get_profile is None:
+        return None
+    return facts.get_profile(uid)
+
+
+def _tags_of(facts: Facts, line: RouteLine) -> list[str]:
+    """Every outbound tag one line's traffic goes through. Empty when the
+    line is not carried by Xray: "block", a foreign VPN, a line whose server
+    is gone."""
+    if line.key == "main":
+        return ["proxy"]
+    if line.key == "direct":
+        return ["direct"]
+    return _own_tags(facts, line)
+
+
+def _int_after(text: str, prefix: str) -> int:
+    """The number in a "proxy:<port>" key, or -1 when there is none."""
+    try:
+        return int(text[len(prefix):])
+    except ValueError:
+        return -1
 
 
 # -- naming the rules --------------------------------------------------------

@@ -7,7 +7,7 @@ import sys
 import time
 
 from .. import paths
-from . import proc
+from . import flowstats, proc
 
 STATS_API_PORT = 10085
 IS_WIN = sys.platform == "win32"
@@ -198,7 +198,7 @@ def _query_stats_process(port: int) -> dict | None:
             up += value
         elif name.endswith(">>>downlink"):
             down += value
-    return {"up": up, "down": down}
+    return {"up": up, "down": down, "outbounds": flowstats.parse(data)}
 
 
 def query_stats(reader=None, port: int = STATS_API_PORT) -> dict | None:

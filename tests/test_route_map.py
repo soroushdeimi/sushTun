@@ -20,12 +20,12 @@ else:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QPen  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
-from xrayui.i18n import set_language, tr  # noqa: E402
+from xrayui.i18n import ltr, set_language, tr  # noqa: E402
 from xrayui.ui import route_map, theme  # noqa: E402
 from xrayui.ui.routes_model import MapState, RouteLine  # noqa: E402
 
@@ -1210,3 +1210,185 @@ def test_the_hotspot_button_comes_with_the_lines_and_emits_its_own(qapp):
     widget.set_state(MapState(phase="connected", lines=state(4).lines))
     keys = [b.property("lineKey") for b in widget.findChildren(QPushButton)]
     assert "__hotspot" in keys
+
+
+def _rates_widget(rates: dict, rtl: bool = False) -> route_map.RouteMap:
+    """A shown map with two lines -- one with a detail, one without -- and
+    *rates* handed over by `set_rates()`."""
+    widget = route_map.RouteMap()
+    widget.setLayoutDirection(Qt.RightToLeft if rtl else Qt.LeftToRight)
+    widget.set_state(MapState(
+        phase="connected",
+        lines=(RouteLine(key="a", role="lane", name="Home", caption="10.0.0.0/8",
+                         color="warn"),
+               RouteLine(key="m", role="main", name="Exit",
+                         caption="All other traffic", color="accent",
+                         country="de", detail="48 ms"))))
+    widget.resize(900, 448)
+    widget.set_rates(rates)
+    widget.show()
+    return widget
+
+
+def _painted_rows(widget: route_map.RouteMap, key: str) -> dict[int, int]:
+    """How many pixels around the line's own end block differ from the canvas
+    on each row: that line's name, detail and speed, and nothing of another's.
+    The block is read a few pixels wider and taller than it is, because the
+    speed sits under the name and the name's own box is what it starts from."""
+    picture = widget.grab().toImage()
+    track = next(t for t in widget._layout.tracks if t.key == key)
+    box = track.end
+    back = picture.pixelColor(2, 2)
+    out: dict[int, int] = {}
+    for y in range(int(box.top()) - 3, int(box.bottom()) + 4):
+        found = sum(1 for x in range(int(box.left()) - 4, int(box.right()) + 5)
+                    if picture.pixelColor(x, y) != back)
+        if found:
+            out[y] = found
+    return out
+
+
+def test_a_speed_is_painted_under_its_own_name_and_nowhere_else(qapp):
+    plain = _painted_rows(_rates_widget({"a": None}), "a")
+    with_speed = _painted_rows(_rates_widget({"a": 12.34}), "a")
+    extra = sorted(set(with_speed) - set(plain))
+    assert extra and len(extra) <= 16, extra  # one row of small text
+    assert min(extra) - max(plain) <= 6, "it belongs to the name above it"
+    # The name does not move when traffic starts, and no other line's number
+    # lands here.
+    assert {y: with_speed[y] for y in plain} == plain
+    assert _painted_rows(_rates_widget({"m": 12.34}), "a") == plain
+    cleared = _rates_widget({"a": 12.34})
+    cleared.set_rates({})
+    assert _painted_rows(cleared, "a") == plain
+
+
+def test_the_speed_text(qapp):
+    widget = _rates_widget({"a": 12.34, "m": 0.02})
+    assert widget._speed_text("a") == ltr("12.3 Mbit/s")
+    # Next to nothing is no number, and neither is a line nobody measured.
+    assert widget._speed_text("m") == widget._speed_text("zzz") == ""
+    names = {b.property("lineKey"): b.accessibleName()
+             for b in widget.findChildren(QPushButton)}
+    assert "12.3 Mbit/s" in names["a"] and "Mbit/s" not in names["m"]
+
+
+# -- the moving dots ---------------------------------------------------------
+
+def _moving(rates: dict, rtl: bool = False, blocked: str = "") -> route_map.RouteMap:
+    """A shown map of nine lines, the main one in the middle."""
+    lines = tuple(RouteLine(key=f"k{i}", name=f"Line {i}", caption=f"cap {i}",
+                            role="block" if f"k{i}" == blocked
+                            else "main" if i == 4 else "lane") for i in range(9))
+    widget = route_map.RouteMap()
+    widget.setLayoutDirection(Qt.RightToLeft if rtl else Qt.LeftToRight)
+    widget.set_state(MapState(phase="connected", lines=lines))
+    widget.resize(1100, 720)
+    widget.show()
+    widget.set_rates(rates)
+    return widget
+
+
+def test_the_table_is_the_path_in_equal_steps(qapp):
+    widget = _moving({"k2": 12.0})
+    steps = widget._steps["k2"]
+    track = next(t for t in widget._layout.tracks if t.key == "k2")
+    path = route_map.track_path(widget._layout, track)
+    assert steps[0].at == 0.0 and steps[-1].at == pytest.approx(path.length(), abs=4)
+    for step in steps[::17]:
+        here = path.pointAtPercent(step.at / path.length())
+        assert (step.x, step.y) == pytest.approx((here.x(), here.y()), abs=0.01)
+
+
+def test_no_frame_and_no_reading_walks_a_path_again(qapp, monkeypatch):
+    widget = _moving({"k2": 12.0})
+    monkeypatch.setattr(route_map, "sample_path", lambda *_a: pytest.fail("walked"))
+    widget.set_rates({"k2": 1.0, "k3": 20.0})
+    for _ in range(5):
+        widget._tick()
+        widget.grab()
+
+
+@pytest.mark.parametrize("rtl", [False, True])
+def test_the_dots_ride_the_line_evenly_and_smoothly(qapp, rtl):
+    steps = tuple(route_map.Step(at=i * 4.0, x=i * 4.0, y=9.0) for i in range(100))
+    at = [route_map.dot_points(steps, moved, rtl, 1000.0) for moved in (0.0, 1.0, 45.0)]
+    xs = [[1000 - p.x() if rtl else p.x() for p in points] for points in at]
+    assert xs[0][:3] == [0.0, 44.0, 88.0]
+    assert xs[1][:3] == [1.0, 45.0, 89.0], "one px, not a whole step of the table"
+    assert xs[2] == xs[1], "a full spacing later the picture repeats"
+    assert route_map.dot_points((), 5.0, rtl, 1000.0) == []
+
+
+@pytest.mark.parametrize("rate, expected", [
+    (None, 0.0), (0.0, 0.0), (0.049, 0.0), (0.05, 24.0), (0.99, 24.0),
+    (1.0, 48.0), (9.9, 48.0), (10.0, 90.0), (900.0, 90.0)])
+def test_the_speed_of_the_dots(rate, expected):
+    assert route_map.dot_speed(rate) == expected
+
+
+def test_only_lines_with_traffic_move_and_the_blocked_one_never(qapp):
+    widget = _moving({"k0": 5.0, "k1": 0.01, "k2": None, "k3": 5.0}, blocked="k3")
+    assert widget._moving_keys == ["k0"]
+
+
+def test_the_timer_runs_only_while_something_moves_on_screen(qapp):
+    widget = _moving({})
+    assert not widget._timer.isActive()
+    widget.set_rates({"k1": 5.0})
+    assert widget._timer.isActive() and widget._timer.interval() >= 60
+    widget.hide()
+    assert not widget._timer.isActive()
+    widget.show()
+    assert widget._timer.isActive()
+    widget.set_rates({"k1": 0.0})
+    assert not widget._timer.isActive()
+
+
+def test_a_late_frame_moves_the_whole_distance(qapp, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(route_map.time, "monotonic", lambda: clock[0])
+    widget = _moving({"k1": 20.0})
+    clock[0] += 0.1
+    widget._tick()
+    clock[0] += 1.4
+    widget._tick()
+    assert widget._travelled["k1"] == pytest.approx(90.0 * 1.5)
+
+
+def test_nobody_looking_stops_the_timer_after_a_while(qapp, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(route_map.time, "monotonic", lambda: clock[0])
+    widget = _moving({"k1": 20.0})
+    QApplication.sendEvent(widget, QEvent(QEvent.WindowDeactivate))
+    clock[0] += 29
+    widget._tick()
+    assert widget._timer.isActive()
+    clock[0] += 2
+    widget._tick()
+    assert not widget._timer.isActive()
+    # The next reading must not wake it for a window nobody looks at.
+    widget.set_rates({"k1": 21.0})
+    assert not widget._timer.isActive()
+    QApplication.sendEvent(widget, QEvent(QEvent.WindowActivate))
+    assert widget._timer.isActive()
+
+
+@pytest.mark.parametrize("rtl", [False, True])
+def test_a_frame_changes_only_its_own_strip(qapp, rtl):
+    widget = _moving({"k0": 20.0}, rtl=rtl)
+    widget._timer.stop()
+    before = widget.grab().toImage()
+    widget._travelled["k0"] = 20.0
+    after = widget.grab().toImage()
+    changed = [(x, y) for y in range(0, 720, 1) for x in range(0, 1100, 3)
+               if before.pixel(x, y) != after.pixel(x, y)]
+    assert changed and all(widget._dot_box.contains(x, y) for x, y in changed)
+    assert widget._dot_box.height() < 720 / 2
+
+
+def test_less_motion_means_no_dots_but_still_the_number(qapp, monkeypatch):
+    monkeypatch.setattr(route_map, "reduced_motion", lambda: True)
+    widget = _moving({"k0": 20.0})
+    assert widget._moving_keys == [] and not widget._timer.isActive()
+    assert widget._speed_text("k0")

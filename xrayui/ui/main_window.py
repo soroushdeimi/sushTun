@@ -34,6 +34,7 @@ from ..core import (
     alerts,
     chain_test,
     chains,
+    flowstats,
     health,
     hotspot,
     localproxies,
@@ -482,6 +483,12 @@ class MainWindow(QMainWindow):
         self._smooth_up = telemetry_mod.Smoother()
         self._idle_reads = 0
         self._telemetry_due = True
+        # Mbit/s per outbound tag, from the status tick's own reading; the
+        # map's dots and numbers come from here and nowhere else.
+        self._routes_rates = flowstats.Rates()
+        # What the map was last drawn from: gathering it reads files, which a
+        # reading every second must not do.
+        self._routes_facts_drawn: routes_state.Facts | None = None
         self._orphan_running = False
         self._orphan_check_pending = False
         self._orphan_check_at = float("-inf")
@@ -1620,6 +1627,7 @@ class MainWindow(QMainWindow):
 
     def _draw_routes(self) -> None:
         facts = self._routes_facts()
+        self._routes_facts_drawn = facts
         self.routes_page.set_state(
             routes_state.build(facts, self._routes_snapshot))
         self.routes_page.set_sites(self.settings.get("site_routes") or [])
@@ -2856,6 +2864,9 @@ class MainWindow(QMainWindow):
         # compares the store with. Read after the run, so it is the tunnel
         # that actually came up -- and cleared when nothing did.
         self._remember_running_lanes()
+        # The map's speeds are the tunnel's: a disconnect takes them off the
+        # lines with it, and a new tunnel starts counting from its own zero.
+        self._clear_route_rates()
         # The bar reads it, so redraw the page: a reconnect that made the
         # store and the tunnel agree again takes the bar away with it.
         self._refresh_routes()
@@ -3272,9 +3283,25 @@ class MainWindow(QMainWindow):
             self.status_card.set(
                 "used", f"↓ {human_bytes(result['down'])}  "
                         f"↑ {human_bytes(result['up'])}")
+            self._sample_routes(result, now)
             self._sync_telemetry(self.conn.is_connected())
 
         self._run_async(work, done)
+
+    def _sample_routes(self, stats: dict, now: float) -> None:
+        """One line's Mbit/s from the same reading the status card just took:
+        the per-outbound counters are read once, here, and handed to the map.
+        No new process and no new timer: this rides the status tick."""
+        rates = self._routes_rates.update(stats.get("outbounds") or {}, now)
+        if self._routes_facts_drawn is not None:
+            self.routes_page.set_rates(routes_state.line_rates(
+                self._routes_facts_drawn, self.routes_page.map.lines, rates))
+
+    def _clear_route_rates(self) -> None:
+        """The map shows nothing without a tunnel: no stale speed stays on a
+        line that is off."""
+        self._routes_rates.reset()
+        self.routes_page.set_rates({})
 
     # ── settings / routing ------------------------------------------------
 
