@@ -6,7 +6,8 @@ import dataclasses
 
 import pytest
 
-from xrayui.core.doctor import CLOCK_TOLERANCE_S, FAILURES, Facts, Finding, diagnose
+from xrayui.core.doctor import (CLOCK_TOLERANCE_S, FAILURES, STEPS, Facts,
+                                Finding, diagnose, run, site_host)
 
 # The good value of every field: the answer a healthy machine gives.
 _GOOD = {
@@ -169,3 +170,196 @@ def test_diagnose_is_pure():
     first = diagnose(facts)
     assert diagnose(facts) == first
     assert facts == _f(server_reachable=False, direct_internet=True)
+
+
+# -- run() --------------------------------------------------------------------
+class _Cancel:
+    """Stand-in for threading.Event.
+
+    `when` is either a bool (set from the start or not at all) or a
+    zero-argument callable asked on every is_set(): once it answers True the
+    event stays set, exactly like Event.set().
+    """
+
+    def __init__(self, when=False):
+        self._set = when is True
+        self._when = when if callable(when) else None
+
+    def is_set(self):
+        if self._when is not None and self._when():
+            self._set = True
+        return self._set
+
+
+_HEALTHY = {
+    # The healthy answer of every STEPS field. Two of them are not a plain
+    # True: a guard holding is False, and a clock skew is 0 seconds.
+    "default_route": True,
+    "connected": True,
+    "guard_holding": False,
+    "xray_alive": True,
+    "sub_expired": False,
+    "clock_skew_s": 0.0,
+    "server_reachable": True,
+    "direct_internet": True,
+    "tunnel_ok": True,
+    "dns_ok": True,
+}
+assert set(_HEALTHY) == {name for name, _label in STEPS}
+
+
+def _probes(**answers):
+    """Probe callables returning exactly the given answers.
+
+    A field the caller did not name gets no probe at all, so its answer stays
+    None -- which is what an unmeasured field must be.
+    """
+    def make(value):
+        def probe():
+            return value
+        return probe
+    return {name: make(value) for name, value in answers.items()}
+
+
+def test_run_reports_a_step_before_and_after_each_probe():
+    seen: list[tuple[str, str]] = []
+    facts, finding = run(_probes(**_HEALTHY), None,
+                         on_step=lambda label, mark: seen.append((label, mark)))
+    assert [name for name, _label in STEPS] == [
+        "default_route", "connected", "guard_holding", "xray_alive",
+        "sub_expired", "clock_skew_s", "server_reachable", "direct_internet",
+        "tunnel_ok", "dns_ok"]
+    assert seen[:2] == [("Your network", "running"), ("Your network", "ok")]
+    # The run stopped at the last field that could still close the check
+    # (tunnel_ok True with nothing bad before it): dns_ok had already been
+    # read by diagnose() on the way, so it was never probed.
+    assert facts.tunnel_ok is True
+    assert finding == Finding("ALL_OK", "speed_test")
+    # The mark of each step is what its answer means: a False reads "bad" and
+    # a True reads "ok"; a 0 s skew is neither, so that step is "unknown".
+    marks = dict(seen)
+    assert marks["The kill switch"] == "bad"   # guard_holding False
+    assert marks["Your clock"] == "unknown"    # a 0 s skew is neither
+    assert seen[-1] == ("The tunnel", "ok")
+
+
+def test_a_probe_that_raises_is_unknown_and_never_stops_the_run():
+    calls: list[str] = []
+
+    def boom():
+        calls.append("server_reachable")
+        raise OSError("no route to host")
+
+    probes = _probes(default_route=True, connected=True, xray_alive=True,
+                     sub_expired=False, guard_holding=False, clock_skew_s=0.0,
+                     server_reachable=False, direct_internet=False,
+                     tunnel_ok=True, dns_ok=True)
+    probes["server_reachable"] = boom
+    facts, finding = run(probes, None)
+    assert calls == ["server_reachable"]
+    assert facts.server_reachable is None
+    # The raising probe left its field None, so nothing was measured about
+    # the server. The run kept going and the rest answered, which is what
+    # ALL_OK means here: no failure was found, and none was invented either.
+    assert facts.direct_internet is False and facts.tunnel_ok is True
+    assert finding == Finding("ALL_OK", "speed_test")
+
+
+def test_run_stops_at_the_first_certain_finding():
+    seen: list[str] = []
+    probes = _probes(default_route=False, connected=True, xray_alive=True,
+                     sub_expired=False, tunnel_ok=True, dns_ok=True)
+    facts, finding = run(probes, None,
+                         on_step=lambda label, mark: seen.append(label))
+    assert finding == Finding("NO_NETWORK", "none")
+    assert facts.default_route is False
+    # Everything after the first certain finding is never asked.
+    assert "connected" not in seen
+
+
+def test_run_keeps_going_while_the_answer_is_not_certain():
+    # A None leaves the finding undecided, so the run asks the rest.
+    seen: list[str] = []
+    probes = _probes(default_route=True, connected=True, xray_alive=True,
+                     sub_expired=False, guard_holding=False, clock_skew_s=0.0,
+                     server_reachable=False, direct_internet=False,
+                     tunnel_ok=True, dns_ok=True)
+    probes["server_reachable"] = lambda: None
+    facts, finding = run(probes, None,
+                         on_step=lambda label, mark: seen.append(label))
+    assert facts.server_reachable is None
+    # The run did not stop at the unknown: it went on to the next probe.
+    assert "Your internet" in seen
+    assert facts.direct_internet is False
+    assert finding == Finding("ALL_OK", "speed_test")
+
+
+def test_a_cancelled_run_stops_before_the_next_probe():
+    seen: list[str] = []
+
+    def on_step(label, mark):
+        seen.append(label)
+
+    # Cancelled from the start: not one probe runs.
+    facts, _finding = run(_probes(default_route=True, connected=True), None,
+                          on_step=on_step, cancel=_Cancel(when=True))
+    assert seen == []
+    assert facts.default_route is None and facts.connected is None
+
+    # Cancelled part-way: the probes before it ran and were stored, and the
+    # probe after it never ran at all.
+    seen.clear()
+    cancel = _Cancel(when=lambda: "Your server" in seen)
+    probes = _probes(default_route=True, connected=True, xray_alive=True,
+                     sub_expired=False, guard_holding=False, clock_skew_s=0.0,
+                     server_reachable=True, direct_internet=True)
+    facts, _finding = run(probes, None, on_step=on_step, cancel=cancel)
+    assert facts.server_reachable is True
+    assert facts.direct_internet is None
+    assert "Your server" in seen and "Your internet" not in seen
+
+
+def test_a_site_is_measured_after_the_rest_and_read_against_them():
+    seen: list[str] = []
+    probes = _probes(default_route=True, connected=True, xray_alive=True,
+                     sub_expired=False, tunnel_ok=True, dns_ok=True,
+                     server_reachable=True, direct_internet=True,
+                     site_owner="direct", site_ok=False)
+    facts, finding = run(probes, "example.com",
+                         on_step=lambda label, mark: seen.append((label, mark)))
+    assert facts.site == "example.com"
+    assert facts.site_owner == "direct" and facts.site_ok is False
+    assert ("That site", "running") in seen and ("That site", "bad") in seen
+    # site_owner is a word, not an answer, so its step carries no mark.
+    assert ("Who owns that site", "running") in seen
+    assert ("Who owns that site", "ok") not in seen
+    assert finding == Finding("SITE_DIRECT", "send_through_tunnel")
+
+
+def test_run_without_a_site_probes_no_site():
+    seen: list[str] = []
+    probes = _probes(default_route=True, connected=True, xray_alive=True,
+                     sub_expired=False, tunnel_ok=True, dns_ok=True,
+                     server_reachable=True, direct_internet=True,
+                     site_owner="direct", site_ok=False)
+    facts, finding = run(probes, None,
+                         on_step=lambda label, mark: seen.append(label))
+    assert facts.site is None and facts.site_owner is None
+    assert "That site" not in seen and "Who owns that site" not in seen
+    assert finding == Finding("ALL_OK", "speed_test")
+
+
+def test_site_host_keeps_only_the_host_of_a_pasted_url():
+    assert site_host("https://news.example.com/a/b?c=1") == "news.example.com"
+    assert site_host("example.com") == "example.com"
+    assert site_host("  https://user:pw@example.com:8443/x  ") == "example.com"
+    assert site_host("") == ""
+    assert site_host("   ") == ""
+    assert site_host("https://") == ""
+
+
+def test_site_host_refuses_a_line_the_routing_page_would_drop():
+    # A whitespace typo is dropped by the routing page, so the doctor must
+    # not probe it as if it were a site.
+    assert site_host("exa mple.com") == ""
+    assert site_host("# a comment") == ""

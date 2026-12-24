@@ -11,7 +11,7 @@ Qt-free and English; the dialog translates its own sentences.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,28 @@ class Finding:
 
 
 CLOCK_TOLERANCE_S = 90.0  # a TLS certificate is not wrong by less than this
+
+# Every probe in the order it runs: (Facts field, the plain English label the
+# dialog shows). The order is the order of diagnose() -- the cheap answers
+# first, so a finding is certain before the slow probes run.
+STEPS: tuple[tuple[str, str], ...] = (
+    ("default_route", "Your network"),
+    ("connected", "sushTun"),
+    ("guard_holding", "The kill switch"),
+    ("xray_alive", "The tunnel process"),
+    ("sub_expired", "Your subscription"),
+    ("clock_skew_s", "Your clock"),
+    ("server_reachable", "Your server"),
+    ("direct_internet", "Your internet"),
+    ("tunnel_ok", "The tunnel"),
+    ("dns_ok", "Your DNS"),
+)
+
+# The codes that stop the run: a finding already certain, or the check closed
+# on its own. NOT_CONNECTED stops too -- nothing behind it can be measured
+# while there is no tunnel. SITE_OK and ALL_OK are the closed cases; a
+# CANNOT_TELL in the middle only means "ask again later", never "stop".
+_SETTLED = frozenset({"SITE_OK", "ALL_OK", "NOT_CONNECTED"})
 
 
 def diagnose(facts: Facts) -> Finding:
@@ -106,3 +128,97 @@ FAILURES = frozenset({
     "CLOCK_WRONG", "SERVER_DOWN", "NO_INTERNET", "SERVER_OR_INTERNET",
     "TUNNEL_DEAD", "SITE_BLOCKED", "SITE_DIRECT", "SITE_REFUSES", "DNS_BAD",
 })
+
+
+def _mark(value: object) -> str:
+    """One probe answer as the step list reads it: a False is bad, a True an
+    ok, anything else (including None) unknown."""
+    if value is False:
+        return "bad"
+    if value is True:
+        return "ok"
+    return "unknown"
+
+
+def site_host(text: str) -> str:
+    """The host of a pasted site, or "" when there is none.
+
+    A pasted URL keeps its host: the user, the port, the path and the query
+    are all dropped, exactly as siteroutes._normalise does -- so what the
+    doctor probes is what the routing rules match.
+    """
+    from .siteroutes import normalise_domains
+
+    found = normalise_domains([text])
+    if not found:
+        return ""
+    return found[0].removeprefix("domain:")
+
+
+def run(probes: dict, site: str | None, on_step=None,
+        cancel=None) -> tuple[Facts, Finding]:
+    """Measure in order and diagnose: (Facts, Finding).
+
+    *probes* maps a STEPS field name to a zero-argument callable. Each one is
+    called, its answer stored, and the step reported before and after it; a
+    probe that raises is None, never a crash. The run stops when *cancel* is
+    set or when a finding is already certain -- and when there is a site, the
+    site's own probe and owner come after the rest, so their answer is read
+    against everything measured.
+    """
+    facts = Facts(site=site or None)
+    for index, (name, label) in enumerate(STEPS):
+        if cancel is not None and cancel.is_set():
+            break
+        probe = probes.get(name)
+        if probe is None:
+            continue
+        if on_step is not None:
+            on_step(label, "running")
+        try:
+            value = probe()
+        except Exception:
+            value = None
+        facts = replace(facts, **{name: value})
+        if on_step is not None:
+            on_step(label, _mark(value))
+        # Stop once the finding is certain: everything left would only
+        # measure things this finding already explains. The last step of the
+        # list never stops early -- its answer is the last one to have.
+        if index == len(STEPS) - 1:
+            break
+        if diagnose(facts).code in _SETTLED:
+            break
+    if facts.site is not None:
+        facts = _site_answer(probes, facts, on_step, cancel)
+    return facts, diagnose(facts)
+
+
+def _site_answer(probes: dict, facts: Facts, on_step, cancel) -> Facts:
+    """The site's own probe and whose site it is: `site_ok` and `site_owner`.
+
+    Both come from the caller's probes under the names "site_ok" and
+    "site_owner"; a missing or raising one leaves the field None, so an
+    unmeasured site is never called refused or fine.
+    """
+    for name in ("site_ok", "site_owner"):
+        if cancel is not None and cancel.is_set():
+            break
+        probe = probes.get(name)
+        if probe is None:
+            continue
+        if on_step is not None:
+            on_step(_SITE_LABELS[name], "running")
+        try:
+            value = probe()
+        except Exception:
+            value = None
+        facts = replace(facts, **{name: value})
+        if on_step is not None:
+            # site_owner is a word, not an answer: only site_ok has a mark.
+            on_step(_SITE_LABELS[name], _mark(value) if isinstance(value, bool)
+                    else "unknown")
+    return facts
+
+
+_SITE_LABELS = {"site_ok": "That site", "site_owner": "Who owns that site"}
