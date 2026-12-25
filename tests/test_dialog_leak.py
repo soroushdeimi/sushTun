@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import traceback
 
 import pytest
 
@@ -179,12 +180,13 @@ def test_a_late_validation_result_does_not_touch_a_dead_page(qapp, monkeypatch):
 
     monkeypatch.setattr(dns_mod.xraycheck, "check_config", slow_check)
 
-    errors: list[BaseException] = []
+    errors: list[str] = []
     hook = sys.excepthook
 
     def recording(kind, value, tb):
         if kind is RuntimeError:
-            errors.append(value)
+            # Where it came from: it may be a window an earlier test left behind.
+            errors.append("".join(traceback.format_exception(kind, value, tb)))
 
     sys.excepthook = recording
     try:
@@ -199,8 +201,8 @@ def test_a_late_validation_result_does_not_touch_a_dead_page(qapp, monkeypatch):
     finally:
         sys.excepthook = hook
 
-    bad = [e for e in errors if "already deleted" in str(e)]
-    assert not bad, bad
+    bad = [e for e in errors if "already deleted" in e]
+    assert not bad, bad[0]
 
 
 @pytest.mark.parametrize("which", ["check now", "add place"])
@@ -229,3 +231,22 @@ def test_a_late_failure_does_not_touch_a_closed_settings_page(qapp, monkeypatch,
     for _ in range(20):
         qapp.processEvents()
     assert not errors, errors
+
+
+def test_a_retry_timer_that_outlives_its_window_does_nothing(qapp):
+    import shiboken6
+
+    from xrayui.ui.main_window import MainWindow
+
+    window = MainWindow(elevated=True)
+    window.settings["selfheal"] = {"enabled": True}
+    generation = window._retry_generation
+    calls = []
+    window._auto_reconnect = calls.append
+    window._fire_retry(generation)
+    assert len(calls) == 1
+    window.prepare_quit()
+    window.close()
+    shiboken6.delete(window)
+    window._fire_retry(generation)
+    assert len(calls) == 1

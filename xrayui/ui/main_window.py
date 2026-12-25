@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -1525,6 +1526,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(delay_ms, lambda: self._fire_retry(generation))
 
     def _fire_retry(self, generation: int) -> None:
+        if not shiboken6.isValid(self):
+            return  # the timer outlived the window
         if generation != self._retry_generation or self._busy:
             return
         if self._measuring():
