@@ -213,6 +213,7 @@ def test_macos_route_deletes_stay_complete_but_parallel(monkeypatch):
     from xrayui.core import _net_posix as posix
 
     monkeypatch.setattr(posix, "IS_MAC", True)
+    monkeypatch.setattr(posix, "_mac_device_exists", lambda: True)
     seen = []
     lock = threading.Lock()
 
@@ -353,3 +354,45 @@ def test_disconnect_while_busy_is_ignored(qapp, tmp_path, monkeypatch):
         win._busy = False
         win.tailer.stop()
         win.close()
+
+
+def test_no_route_command_names_a_device_that_is_gone(monkeypatch):
+    # `route` looks such a name up in DNS: 5 s when Xray, the DNS, is gone too.
+    from xrayui.core import _net_posix as posix
+
+    def missing(_name):
+        raise OSError("no interface with this name")
+
+    seen = []
+    monkeypatch.setattr(posix, "IS_MAC", True)
+    monkeypatch.setattr(posix.socket, "if_nametoindex", missing)
+    monkeypatch.setattr(posix.proc, "run", lambda cmd, **kw: seen.append(cmd))
+    posix.remove_routes("192.0.2.9")
+    assert not [c for c in seen if posix.t2s.DEVICE in c]
+    # The bridge's routes, the blackholes and the host route still go.
+    for dest in posix.MAC_SPLIT:
+        assert ["route", "-n", "delete", "-net", dest, posix.t2s.ADDRESS] in seen
+    for dest in posix.KILLSWITCH_SPLIT:
+        assert ["route", "-n", "delete", "-net", dest] in seen
+    assert ["route", "-n", "delete", "-host", "192.0.2.9"] in seen
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_macos_takes_the_routes_out_before_it_stops_xray(monkeypatch, tmp_path, fails):
+    monkeypatch.setattr(connection_mod, "IS_MAC", True)
+    conn = _connected_conn(monkeypatch, tmp_path)
+    ran = []
+
+    def routes(*_a, **_k):
+        time.sleep(0.05)
+        ran.append("routes")
+        if fails:
+            raise RuntimeError("route is missing")
+
+    monkeypatch.setattr(connection_mod.network, "remove_routes", routes)
+    monkeypatch.setattr(conn.xray, "stop", lambda: ran.append("stop"))
+    monkeypatch.setattr(conn.tun2socks, "stop", lambda: ran.append("stop"))
+    monkeypatch.setattr(connection_mod.network, "restore_dns", lambda *a, **k: True)
+    monkeypatch.setattr(connection_mod.network, "release_stranded_dns", lambda exclude=None: [])
+    assert conn._restore() is not fails
+    assert ran == ["routes", "stop", "stop"]

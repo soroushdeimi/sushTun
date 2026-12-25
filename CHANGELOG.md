@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.18.4
+
+### Fixed
+- **Disconnecting on a Mac takes about 1 second, not 6.** While disconnecting, macOS could look up the name of the tunnel's own network device in DNS, and that DNS had just been switched off with the tunnel. It then waited 5 seconds for an answer. The routes are now taken out first, so nothing is looked up.
+
+### Notes
+- Measured in the installed app on one Mac, three times each. Disconnecting took 1.2, 6.1 and 5.8 seconds before and 0.9, 0.7 and 1.2 seconds now. Connecting was not changed on purpose: the tunnel is up in 0.9 to 1.4 seconds.
+- Linux and Windows are not changed.
+
+<!-- fa -->
+
+### چی درست شده
+- **قطع شدن روی مک حدود ۱ ثانیه طول می‌کشه، نه ۶ ثانیه.** موقع قطع شدن، مک ممکن بود اسم کارت شبکه‌ی خود تونل رو از DNS بپرسه، در حالی که همون DNS با تونل خاموش شده بود. برای همین ۵ ثانیه منتظر جواب می‌موند. حالا اول مسیرها پاک می‌شن و دیگه چیزی پرسیده نمی‌شه.
+
+### نکته‌ها
+- توی خود برنامه روی یه مک اندازه گرفته شده، هر کدوم سه بار. قطع شدن قبلاً ۱٫۲، ۶٫۱ و ۵٫۸ ثانیه بود و الان ۰٫۹، ۰٫۷ و ۱٫۲ ثانیه‌ست. وصل شدن رو عمداً عوض نکردیم: تونل بین ۰٫۹ تا ۱٫۴ ثانیه بالا می‌آد.
+- لینوکس و ویندوز تغییری نکردن.
+
 ## v0.18.3
 
 ### Changed
