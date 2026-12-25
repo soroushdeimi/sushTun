@@ -79,6 +79,18 @@ def _mark_primary(button: QPushButton) -> None:
     button.style().polish(button)
 
 
+def _choice(items: list[str], current: str) -> QComboBox:
+    """A combo showing `current` even when the list does not know it: an
+    imported server must not change by being opened and saved."""
+    box = QComboBox()
+    box.addItems(items)
+    if current and current not in items:
+        box.addItem(current)
+    if current:
+        box.setCurrentText(current)
+    return box
+
+
 class ImportDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -440,20 +452,10 @@ class ProfileEditDialog(QDialog):
         self.f_id = QLineEdit(p.id)
         self.f_encryption = QLineEdit(p.encryption)
         self.f_flow = QLineEdit(p.flow)
-        self.f_vmess_security = QComboBox()
-        self.f_vmess_security.addItems(_VMESS_SECURITIES)
-        self.f_vmess_security.setCurrentText(
-            p.vmess_security if p.vmess_security in _VMESS_SECURITIES else "auto")
-        self.f_ss_method = QComboBox()
-        self.f_ss_method.addItems(_SS_METHODS)
-        if p.ss_method in _SS_METHODS:
-            self.f_ss_method.setCurrentText(p.ss_method)
-        self.f_network = QComboBox()
-        self.f_network.addItems(_NETWORKS)
-        self.f_network.setCurrentText(p.network)
-        self.f_security = QComboBox()
-        self.f_security.addItems(_SECURITIES)
-        self.f_security.setCurrentText(p.security)
+        self.f_vmess_security = _choice(_VMESS_SECURITIES, p.vmess_security)
+        self.f_ss_method = _choice(_SS_METHODS, p.ss_method)
+        self.f_network = _choice(_NETWORKS, p.network)
+        self.f_security = _choice(_SECURITIES, p.security)
         self.f_sni = QLineEdit(p.sni)
         self.f_fp = QLineEdit(p.fp)
         self.f_alpn = QLineEdit(p.alpn)
@@ -815,7 +817,8 @@ class ProfileEditDialog(QDialog):
             p.encryption = self.f_encryption.text().strip() or "none"
             p.flow = self.f_flow.text().strip()
             p.vmess_security = self.f_vmess_security.currentText()
-            p.ss_method = self.f_ss_method.currentText()
+            if p.protocol == "shadowsocks":
+                p.ss_method = self.f_ss_method.currentText()
             p.network = "tcp" if p.protocol in ("http", "socks") else self.f_network.currentText()
             p.security = "none" if p.protocol == "socks" else self.f_security.currentText()
             p.sni = self.f_sni.text().strip()
