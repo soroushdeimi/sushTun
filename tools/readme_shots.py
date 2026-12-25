@@ -7,8 +7,8 @@ stubs are the ones tools/ui_tour.py uses, so nothing touches the network.
 Run:
     QT_QPA_PLATFORM=offscreen .venv/bin/python tools/readme_shots.py [out_dir]
 
-Writes routes.png, servers.png, chains.png, routing.png and anti-filter.png (default
-out_dir: docs/screenshots).
+Writes routes.png, servers.png, speed.png, chains.png, routing.png and anti-filter.png
+(default out_dir: docs/screenshots).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import ui_tour  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 WINDOW = (1100, 720)
-ROUTES_HEIGHT = 760
+ROUTES_HEIGHT = 840
 CHAINS_HEIGHT = 790
 ROUTING_HEIGHT = 940
 SETTINGS_HEIGHT = 820
@@ -65,6 +65,7 @@ def _seed(base_dir: Path) -> None:
     settings = copy.deepcopy(app_settings.DEFAULTS)
     settings["language"] = "en"
     settings["tour_seen"] = True
+    settings["site_hint_seen"] = True
     routing = settings["routing"]
     routing.update(block_ads=True, direct_iran=True, direct_private=True,
                    bypass_domains=["intranet.example.com", "bank.example.ir", "shop.example.ir",
@@ -100,8 +101,13 @@ def _seed(base_dir: Path) -> None:
     settings["local_proxies"] = [
         {"port": 10820, "profile_uid": saved["Amsterdam"].uid, "enabled": True}]
     settings["site_routes"] = [
-        {"profile_uid": saved["Helsinki"].uid, "enabled": True,
-         "domains": ["video.example.com", "chat.example.org"]}]
+        {"profile_uid": saved["Helsinki"].uid, "enabled": True, "target": "server",
+         "domains": [], "presets": ["youtube", "telegram"]},
+        {"profile_uid": "", "enabled": True, "target": "auto",
+         "domains": [], "presets": ["ai"]},
+        {"profile_uid": "", "enabled": True, "target": "direct", "domains": [],
+         "apps": [{"key": "/applications/steam.app", "name": "Steam",
+                   "matchers": ["/Applications/Steam.app/"]}]}]
     app_settings.save(settings)
     LaneStore().save(LaneRecord(kind="wireguard", name="Office", color="warn",
                                 wants=["10.20.0.0/16", "10.30.0.0/16"]))
@@ -157,6 +163,34 @@ def _connect(win) -> None:
     win._refresh_status()
 
 
+def _speed_answer(win, path: Path) -> None:
+    """The dialog with one real outcome: a limit on every single download."""
+    from xrayui.core import speedcap
+    from xrayui.ui.speed_dialog import SpeedDialog
+
+    def run(on_step, _cancel):
+        steps = tuple(speedcap.Step(n, 10**7, 5.0, mbps, 0)
+                      for n, mbps in ((1, 4.9), (4, 17.0), (16, 53.0)))
+        for step in steps:
+            on_step(step)
+        return speedcap.Report(steps, speedcap.PER_CONNECTION)
+
+    dlg = SpeedDialog(win, is_xhttp=False, connections=0, server_name="Frankfurt",
+                      connected=True, run=run)
+    dlg.show()
+    dlg.btn_start.click()
+    end = time.monotonic() + 5
+    # The window grows to fit the answer a moment after it is written.
+    while time.monotonic() < end and (
+            dlg.measuring or dlg.message.height() < dlg.message.heightForWidth(dlg.message.width())):
+        QApplication.instance().processEvents()
+        time.sleep(0.01)
+    if dlg.measuring:
+        raise RuntimeError("the speed dialog gave no answer")
+    _save(dlg, path)
+    dlg.close()
+
+
 def render(out_dir: Path) -> None:
     from xrayui import i18n
     from xrayui.ui import main_window as mw
@@ -188,6 +222,7 @@ def render(out_dir: Path) -> None:
         win.resize(*WINDOW)
         win._show_page(mw.PAGE_SERVERS)
         _save(win, out_dir / "servers.png")
+        _speed_answer(win, out_dir / "speed.png")
 
         win.resize(WINDOW[0], CHAINS_HEIGHT)
         win._show_page(mw.PAGE_CHAINS)

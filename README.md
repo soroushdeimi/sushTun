@@ -24,11 +24,15 @@ dependencies.
 ## Screenshots
 
 <p align="center">
-  <img alt="The Routes page: one map of where your traffic goes" src="docs/screenshots/routes.png" width="100%">
+  <img alt="The Routes page: drag a site or an app onto the line it should use" src="docs/screenshots/routes.png" width="100%">
 </p>
 
 <p align="center">
   <img alt="The Servers page, connected, with exit-country flags" src="docs/screenshots/servers.png" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Why am I slow? A plain answer with the measured speeds and what helps" src="docs/screenshots/speed.png" width="460">
 </p>
 
 <table>
