@@ -2779,78 +2779,95 @@ TRANSLATIONS_FA: dict[str, str] = {
         "هنوز مکانی نیست.\n\nهر مکان یک شبکه رو به یاد می‌سپاره و می‌دونه اونجا "
         "چه اتفاقی بیفته: از کدوم سرور استفاده بشه، و خودش وصل بشه یا نه.",
     # -- ui/doctor_dialog.py: the three questions and the answer -----------
-    "Why is nothing working?": "چرا هیچی باز نمی‌شه؟",
-    "What is wrong?": "چیه؟",
+    "Why is nothing working?": "چرا هیچی کار نمی‌کنه؟",
+    "What is wrong?": "مشکل چیه؟",
     "Nothing opens": "هیچی باز نمی‌شه",
     "Checks the network, the tunnel and your server, one by one, "
     "and says where it stops.":
-        "شبکه، تونل و سرورت را یکی‌یکی بررسی می‌کند و می‌گوید کجا گیر می‌کند.",
+        "شبکه، تونل و سرورت رو یکی‌یکی بررسی می‌کنه و می‌گه کجا گیر کرده.",
     "Open this when a page you know works stays empty.":
-        "هر وقت صفحه‌ای که می‌دانی کار می‌کرد خالی ماند، این را بزن.",
-    "One site does not open": "یک سایت باز نمی‌شه",
+        "وقتی صفحه‌ای که همیشه باز می‌شد خالی موند، این رو بزن.",
+    "One site does not open": "یه سایت باز نمی‌شه",
     "Checks that one site, and whether your routing sends it "
     "somewhere it should not.":
-        "همان یک سایت را بررسی می‌کند و اینکه مسیریابی‌ات او را جایی می‌فرستد که نباید.",
+        "همون سایت رو بررسی می‌کنه و می‌بینه مسیریابی جای اشتباهی نفرستدش.",
     "Name the site that stays empty; the rest are not asked about.":
-        "آدرس سایتی که خالی می‌ماند را بنویس؛ بقیه پرسیده نمی‌شوند.",
-    "It is slow": "کند است",
+        "آدرس سایتی که باز نمی‌شه رو بنویس؛ سراغ بقیه نمی‌ریم.",
+    "It is slow": "کنده",
     "Runs the speed test on your servers, so you can see which "
     "one is quick right now.":
-        "تست سرعت را روی سرورهایت اجرا می‌کند تا ببینی کدام‌یک الان سریع‌تر است.",
+        "تست سرعت رو روی سرورهات اجرا می‌کنه تا ببینی الان کدوم سریع‌تره.",
     "Use this when pages open but take their time.":
-        "هر وقت صفحه‌ها باز می‌شوند ولی زمان می‌برند، این را بزن.",
-    "Which site?": "کدام سایت؟",
+        "وقتی صفحه‌ها باز می‌شن ولی طول می‌کشه، این رو بزن.",
+    "Which site?": "کدوم سایت؟",
     "The address of the site that does not open. A pasted "
     "link keeps its address.":
-        "آدرس سایتی که باز نمی‌شود. یک لینک چسبانده‌شده آدرسش را نگه می‌دارد.",
+        "آدرس سایتی که باز نمی‌شه. از لینکی که بچسبونی فقط آدرس سایت برداشته می‌شه.",
     "Paste the whole link; the rest of it is dropped.":
-        "کل لینک را بچسبان؛ بقیه‌اش نادیده گرفته می‌شود.",
+        "کل لینک رو بچسبون؛ بقیه‌ش کنار گذاشته می‌شه.",
     "The site to check. Leave it empty to check the whole "
     "connection instead.":
-        "سایتی که باید بررسی شود. خالی بگذارش تا کل اتصال بررسی شود.",
+        "سایتی که باید بررسی بشه. خالی بذاری، کل اتصال بررسی می‌شه.",
     "Type the address exactly as you type it in the browser.":
-        "آدرس را دقیقاً همان‌طور که در مرورگر می‌نویسی بنویس.",
-    "Could not check. Try again.": "بررسی نشد. دوباره تلاش کن.",
-    "This computer has no network route at all.":
-        "این کامپیوتر هیچ مسیر شبکه‌ای ندارد.",
+        "آدرس رو همون‌طور که توی مرورگر می‌نویسی بنویس.",
+    "Check this site": "این سایت رو بررسی کن",
+    "Could not check. Try again.": "بررسی نشد. دوباره امتحان کن.",
+    "This computer is not connected to any network. "
+    "Check the Wi-Fi or the cable.":
+        "این کامپیوتر به هیچ شبکه‌ای وصل نیست. وای‌فای یا کابل رو نگاه کن.",
     "The kill switch is blocking the internet with no tunnel up.":
-        "کیل‌سوئیچ اینترنت را بسته و تونلی روشن نیست.",
+        "تونلی روشن نیست و کیل‌سوئیچ اینترنت رو بسته.",
     "sushTun is not connected.": "sushTun وصل نیست.",
-    "The tunnel process is not running.": "فرایند تونل اجرا نمی‌شود.",
+    "The tunnel stopped running.": "تونل از کار افتاده.",
     "Your subscription has expired or its data is used up.":
-        "اشتراکت منقضی شده یا داده‌اش تمام شده.",
-    "Your clock is off, so the secure connections fail.":
-        "ساعتت عقب یا جلوتر است، برای همین اتصال‌های امن خطا می‌دهند.",
+        "اشتراکت تموم شده؛ یا وقتش یا حجمش.",
+    "Your clock is wrong, so secure connections fail. "
+    "Set the date and time, then try again.":
+        "ساعت کامپیوترت اشتباهه و اتصال‌های امن خطا می‌دن. "
+        "تاریخ و ساعت رو درست کن و دوباره امتحان کن.",
     "Your server does not answer, but the internet does.":
-        "سرورت جواب نمی‌دهد ولی اینترنت می‌دهد.",
-    "There is no internet on this computer.":
-        "روی این کامپیوتر اینترنتی نیست.",
+        "اینترنت وصله ولی سرورت جواب نمی‌ده.",
+    "Your network has no internet right now. "
+    "Check your router or your internet provider.":
+        "شبکه‌ت الان اینترنت نداره. مودم یا سرویس اینترنتت رو بررسی کن.",
     "Neither your server nor the internet answered.":
-        "نه سرورت جواب داد نه اینترنت.",
+        "نه سرورت جواب داد، نه اینترنت.",
     "Your server answers, but the tunnel carries nothing.":
-        "سرورت جواب می‌دهد ولی تونل چیزی رد نمی‌کند.",
-    "Names are not being looked up: your DNS is the problem.":
-        "نام‌ها پیدا نمی‌شوند: مشکل از DNS توست.",
+        "سرورت جواب می‌ده ولی چیزی از تونل رد نمی‌شه.",
+    "Site names cannot be looked up right now.":
+        "الان آدرس سایت‌ها پیدا نمی‌شه (مشکل از DNS).",
     "Your own routing rules block that site.":
-        "قانون‌های مسیریابی خودت همان سایت را بسته‌اند.",
+        "قانون‌های مسیریابی خودت این سایت رو بستن.",
     "That site is set to go direct, without the tunnel.":
-        "آن سایت روی حالت مستقیم است، بدون تونل.",
+        "این سایت روی «مستقیم» تنظیم شده و از تونل رد نمی‌شه.",
     "That site refuses this server; another one may open it.":
-        "آن سایت این سرور را قبول ندارد؛ سرور دیگری شاید بازش کند.",
+        "این سایت این سرور رو قبول نمی‌کنه؛ شاید با یه سرور دیگه باز بشه.",
     "That site opens and everything else is fine.":
-        "آن سایت باز می‌شود و بقیه هم درست است.",
-    "Everything measured is fine.": "هرچه بررسی شد درست بود.",
+        "این سایت باز می‌شه و بقیه چیزها هم درسته.",
+    "Everything measured is fine.": "هر چی بررسی شد درست بود.",
     "I could not check everything, so I can't say what is wrong. "
     "Try again in a moment.":
-        "همه‌چیز را نتوانستم بررسی کنم، پس نمی‌توانم بگویم مشکل کجاست. "
-        "کمی بعد دوباره تلاش کن.",
+        "نتونستم همه‌چیز رو بررسی کنم، برای همین معلوم نیست مشکل کجاست. "
+        "یه کم دیگه دوباره امتحان کن.",
     "Something is wrong; here is what to do about it.":
-        "چیزی درست نیست؛ این کاری است که می‌توانی بکنی.",
-    "Try another server": "سرور دیگری امتحان کن",
+        "یه چیزی درست نیست؛ این کار رو می‌تونی بکنی.",
+    "Try another server": "یه سرور دیگه امتحان کن",
     "Open subscriptions": "باز کردن اشتراک‌ها",
     "Open routes": "باز کردن مسیرها",
     "Send it through the tunnel": "از تونل ردش کن",
-    "Run the speed test": "اجرای تست سرعت",
+    "Run the speed test": "تست سرعت بگیر",
+    "Your network": "شبکه‌ت",
+    "The kill switch": "کیل‌سوئیچ",
+    "The tunnel process": "برنامه‌ی تونل",
+    "Your subscription": "مدت اشتراک",
+    "Your data": "حجم اشتراک",
+    "Your clock": "ساعت کامپیوتر",
+    "Your server": "سرورت",
+    "Your internet": "اینترنتت",
+    "The tunnel": "تونل",
+    "Your DNS": "پیدا کردن آدرس‌ها (DNS)",
+    "Where that site goes": "مسیر این سایت",
+    "That site": "خود سایت",
     # -- tickets.py: the row of site tickets --------------------------------
     "Previous tickets": "بلیت‌های قبلی",
     "Next tickets": "بلیت‌های بعدی",

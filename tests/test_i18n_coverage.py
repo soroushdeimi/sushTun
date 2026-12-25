@@ -233,6 +233,8 @@ _APP_NOTE_KEYS = {value for name, value in vars(apps_mod).items()
 _DOCTOR_SENTENCE_KEYS = (set(doctor_dialog_mod._SENTENCES.values())
                          | {doctor_dialog_mod._FALLBACK})
 _DOCTOR_ACTION_KEYS = set(doctor_dialog_mod._ACTION_LABELS.values())
+# The step list translates the labels core/doctor reports.
+_DOCTOR_STEP_KEYS = set(doctor_dialog_mod.doctor.STEP_LABELS)
 
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
@@ -241,7 +243,7 @@ _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                  | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS
                  | _SITEPRESET_NAME_KEYS
                  | _APP_NOTE_KEYS
-                 | _DOCTOR_SENTENCE_KEYS | _DOCTOR_ACTION_KEYS)
+                 | _DOCTOR_SENTENCE_KEYS | _DOCTOR_ACTION_KEYS | _DOCTOR_STEP_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():

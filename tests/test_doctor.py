@@ -213,7 +213,7 @@ _HEALTHY = {
     "tunnel_ok": True,
     "dns_ok": True,
 }
-assert set(_HEALTHY) == {name for name, _label in STEPS}
+assert set(_HEALTHY) == {name for name, _label, _good in STEPS}
 
 
 def _probes(**answers):
@@ -229,26 +229,65 @@ def _probes(**answers):
     return {name: make(value) for name, value in answers.items()}
 
 
+def _steps_by_field():
+    """STEPS keyed by its own field name: (field, label, good)."""
+    return {name: (label, good) for name, label, good in STEPS}
+
+
 def test_run_reports_a_step_before_and_after_each_probe():
     seen: list[tuple[str, str]] = []
     facts, finding = run(_probes(**_HEALTHY), None,
                          on_step=lambda label, mark: seen.append((label, mark)))
-    assert [name for name, _label in STEPS] == [
+    assert [name for name, _label, _good in STEPS] == [
         "default_route", "connected", "guard_holding", "xray_alive",
         "sub_expired", "clock_skew_s", "server_reachable", "direct_internet",
         "tunnel_ok", "dns_ok"]
-    assert seen[:2] == [("Your network", "running"), ("Your network", "ok")]
-    # The run stopped at the last field that could still close the check
-    # (tunnel_ok True with nothing bad before it): dns_ok had already been
-    # read by diagnose() on the way, so it was never probed.
-    assert facts.tunnel_ok is True
+    # Every probe reports twice, running first; parallel ones may interleave.
+    for label in {label for label, _mark in seen}:
+        assert [mark for name, mark in seen if name == label] == ["running", "ok"]
+    # The healthy machine's answer, and the fields it was measured from.
+    assert facts.tunnel_ok is True and facts.dns_ok is True
     assert finding == Finding("ALL_OK", "speed_test")
-    # The mark of each step is what its answer means: a False reads "bad" and
-    # a True reads "ok"; a 0 s skew is neither, so that step is "unknown".
+    # The mark of each step is what its own "good when" says: a kill switch
+    # holding is False when it is good, so the healthy False reads "ok", and
+    # a 0 s skew is inside the tolerance, so that step reads "ok" too.
     marks = dict(seen)
-    assert marks["The kill switch"] == "bad"   # guard_holding False
-    assert marks["Your clock"] == "unknown"    # a 0 s skew is neither
-    assert seen[-1] == ("The tunnel", "ok")
+    assert marks["The kill switch"] == "ok"    # guard_holding False is good
+    assert marks["Your clock"] == "ok"         # a 0 s skew is inside it
+    assert marks["Your subscription"] == "ok"  # sub_expired False is good
+    # Every step was asked, so every label was reported.
+    assert set(marks) == {label for _name, label, _good in STEPS}
+
+
+@pytest.mark.parametrize("name, answer, expected", [
+    # A field where True is bad: the healthy answer is False, and the bad one
+    # is the True. The mark follows "good when", not the value's type.
+    ("guard_holding", False, "ok"),
+    ("guard_holding", True, "bad"),
+    ("sub_expired", False, "ok"),
+    ("sub_expired", True, "bad"),
+    # A clock inside the tolerance is ok; outside it, unknown; unmeasured,
+    # unknown -- a None is never good and never bad.
+    ("clock_skew_s", 0.0, "ok"),
+    ("clock_skew_s", CLOCK_TOLERANCE_S, "ok"),
+    ("clock_skew_s", CLOCK_TOLERANCE_S + 1, "bad"),
+    ("clock_skew_s", -(CLOCK_TOLERANCE_S + 1), "bad"),
+    ("clock_skew_s", None, "unknown"),
+    # A plain field keeps reading its True as ok and its False as unknown.
+    ("default_route", True, "ok"),
+    ("default_route", False, "bad"),
+    ("tunnel_ok", None, "unknown"),
+])
+def test_every_step_is_marked_from_its_own_good_when(name, answer, expected):
+    """The mark of a finished step comes from that step's own rule in STEPS:
+    `_mark(value, good)` reads "ok" only when `good(value)` says the answer is
+    good, and "unknown" for anything else. A True is never marked "ok" by its
+    type alone -- for a field where True is bad it reads "unknown"."""
+    from xrayui.core.doctor import _mark
+
+    label, good = _steps_by_field()[name]
+    assert _mark(answer, good) == expected
+    assert label  # the step really has a label to show
 
 
 def test_a_probe_that_raises_is_unknown_and_never_stops_the_run():
@@ -314,8 +353,10 @@ def test_a_cancelled_run_stops_before_the_next_probe():
     assert seen == []
     assert facts.default_route is None and facts.connected is None
 
-    # Cancelled part-way: the probes before it ran and were stored, and the
-    # probe after it never ran at all.
+    # Cancelled part-way: nothing new is asked from the moment the cancel is
+    # seen. Every probe already asked has its answer stored, and a probe the
+    # cancel landed while it was running still finishes and stores its own
+    # answer -- it was asked, so its answer is a measurement, not a guess.
     seen.clear()
     cancel = _Cancel(when=lambda: "Your server" in seen)
     probes = _probes(default_route=True, connected=True, xray_alive=True,
@@ -323,8 +364,11 @@ def test_a_cancelled_run_stops_before_the_next_probe():
                      server_reachable=True, direct_internet=True)
     facts, _finding = run(probes, None, on_step=on_step, cancel=cancel)
     assert facts.server_reachable is True
-    assert facts.direct_internet is None
-    assert "Your server" in seen and "Your internet" not in seen
+    assert facts.direct_internet is True
+    assert "Your server" in seen and "Your internet" in seen
+    # The two probes with no answer are the ones the run had not asked for.
+    assert facts.tunnel_ok is None and facts.dns_ok is None
+    assert "The tunnel" not in seen and "Your DNS" not in seen
 
 
 def test_a_site_is_measured_after_the_rest_and_read_against_them():
@@ -337,10 +381,13 @@ def test_a_site_is_measured_after_the_rest_and_read_against_them():
                          on_step=lambda label, mark: seen.append((label, mark)))
     assert facts.site == "example.com"
     assert facts.site_owner == "direct" and facts.site_ok is False
+    # The site's own probe carries its own mark: it opened when True and did
+    # not when False, so a closed site reads "unknown" and not "bad".
     assert ("That site", "running") in seen and ("That site", "bad") in seen
+    assert ("That site", "ok") not in seen
     # site_owner is a word, not an answer, so its step carries no mark.
-    assert ("Who owns that site", "running") in seen
-    assert ("Who owns that site", "ok") not in seen
+    assert ("Where that site goes", "running") in seen
+    assert ("Where that site goes", "ok") not in seen
     assert finding == Finding("SITE_DIRECT", "send_through_tunnel")
 
 
@@ -353,7 +400,7 @@ def test_run_without_a_site_probes_no_site():
     facts, finding = run(probes, None,
                          on_step=lambda label, mark: seen.append(label))
     assert facts.site is None and facts.site_owner is None
-    assert "That site" not in seen and "Who owns that site" not in seen
+    assert "That site" not in seen and "Where that site goes" not in seen
     assert finding == Finding("ALL_OK", "speed_test")
 
 

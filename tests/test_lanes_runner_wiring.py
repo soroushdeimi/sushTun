@@ -267,7 +267,9 @@ def test_a_connect_with_no_lane_makes_no_runner(world):
     assert world.conn.is_connected()
     assert world.runners == []
     assert world.conn._lanes_runner is None
-    assert world.procs == []
+    # Popen is patched for the whole process, so a late thread of another test
+    # may land here too: only a lane's own process counts.
+    assert [p.argv for p in world.procs if "openvpn" in str(p.argv[0])] == []
 
 
 def test_the_runner_is_started_after_connected_with_one_lane(one_lane):
