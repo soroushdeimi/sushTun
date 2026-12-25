@@ -1,5 +1,55 @@
 # Changelog
 
+## v0.18.0
+
+### Added
+- **Put a site or an app on its own line, with the mouse.** On the Routes page, drag YouTube, Telegram, the AI sites or any address onto a line: a server, Direct, or Blocked. A click or the keyboard works too, and Undo takes it back. The new Apps tab does the same for the programs on your computer, for example the bank app directly and Telegram through Paris.
+- **The Automatic line.** Sites on it always use the best of your tested servers. When that server dies, or another one is clearly faster for a while, they move by themselves without reconnecting. It moves as rarely as it can, because every move changes your address and some sites then ask you to log in again.
+- **"Fix it for me".** One button checks your network, server, tunnel, DNS, clock and subscription, says in plain words what is wrong, and offers one button to fix it. You can also ask why one site does not open.
+- **"Why am I slow?"** Measures one, four and sixteen downloads at once. If each connection is slow but many together are fast, one button lets an XHTTP server use more connections. It uses up to 150 MB and starts only when you say so.
+- **Live traffic on the map.** Dots move along every line that carries traffic, with its speed under its name.
+- **Places** (off by default). sushTun can remember home, work or a cafe, and choose the server, connect by itself or turn on the kill switch there. A place can only add protection, never turn yours off.
+- **Number of connections for XHTTP servers**, in the server's own settings.
+
+### Changed
+- The live speed is read from Xray directly instead of starting a program for every reading, so it costs far less.
+
+### Fixed
+- **Your own routing rules for programs did nothing for up to a minute after connecting** (seen on Linux). They now work from the start.
+- Closing Settings or the update window while it was still waiting for an answer could raise a hidden error.
+
+### Notes
+- Checked on a Linux virtual machine with a real tunnel: sites and apps on their lines, a blocked app, the Automatic line leaving a server that was switched off, and nothing leaving with the real address when Xray dies, with the kill switch turned on by you or by a place.
+- The Automatic line checks its servers once a minute, so it needs one to two minutes to notice a dead one.
+- Safari, Flatpak and Snap apps cannot be told apart; the app says so. On macOS with the tun2socks fallback app rules are left out.
+- The speed check was run on a real connection on macOS. The one-click fixes were tested automatically, not on a live connection.
+- **0.18 was not run with a real tunnel on macOS or on a real Windows machine.** There, only the automated tests were run.
+
+<!-- fa -->
+
+### چی اضافه شده
+- **هر سایت یا برنامه رو با موس بذار روی خط خودش.** توی صفحه‌ی مسیرها، یوتیوب، تلگرام، سایت‌های AI یا هر آدرسی رو بکش روی یه خط: یه سرور، مستقیم یا مسدود. با کلیک و کیبورد هم می‌شه و دکمه‌ی برگردوندن هم داره. تب جدید «برنامه‌ها» همین کار رو برای برنامه‌های کامپیوترت می‌کنه، مثلاً برنامه‌ی بانک مستقیم بره و تلگرام از پاریس.
+- **خط «خودکار».** سایت‌هایی که روشن همیشه از بهترین سروری که تست کردی رد می‌شن. اگه اون سرور بمیره، یا یکی دیگه یه مدت واضحاً سریع‌تر باشه، خودشون بدون اتصال دوباره جابه‌جا می‌شن. تا جایی که بشه کم جابه‌جا می‌شه، چون هر بار آدرست عوض می‌شه و بعضی سایت‌ها دوباره ازت ورود می‌خوان.
+- **«برام درستش کن».** یه دکمه که شبکه، سرور، تونل، DNS، ساعت و اشتراکت رو چک می‌کنه، ساده می‌گه مشکل کجاست و یه دکمه برای درست کردنش می‌ذاره جلوت. می‌تونی بپرسی چرا فلان سایت باز نمی‌شه.
+- **«چرا سرعتم کمه؟»** با یک، چهار و شونزده دانلود هم‌زمان سرعتت رو می‌سنجه. اگه هر اتصال تنهایی کند باشه ولی با هم سریع باشن، یه دکمه تعداد اتصال سرور XHTTP رو زیاد می‌کنه. تا ۱۵۰ مگابایت مصرف داره و فقط وقتی خودت بگی شروع می‌شه.
+- **ترافیک زنده روی نقشه.** روی هر خطی که ترافیک داره نقطه‌ها حرکت می‌کنن و سرعتش زیر اسمش نوشته می‌شه.
+- **مکان‌ها** (پیش‌فرض خاموش). sushTun می‌تونه خونه، محل کار یا کافه رو یادش بمونه و اونجا سرور رو عوض کنه، خودش وصل بشه یا kill switch رو روشن کنه. مکان فقط محافظت اضافه می‌کنه و هیچ‌وقت محافظت خودت رو خاموش نمی‌کنه.
+- **تعداد اتصال برای سرورهای XHTTP**، توی تنظیمات خود سرور.
+
+### چی عوض شده
+- سرعت لحظه‌ای مستقیم از خود Xray خونده می‌شه و دیگه برای هر بار خوندن یه برنامه‌ی جدا باز نمی‌شه، پس خیلی سبک‌تره.
+
+### چی درست شده
+- **قانون‌های مسیریابی خودت برای برنامه‌ها تا یک دقیقه بعد از اتصال کار نمی‌کردن** (روی لینوکس دیده شد). حالا از همون اول کار می‌کنن.
+- اگه تنظیمات یا پنجره‌ی به‌روزرسانی رو قبل از رسیدن جواب می‌بستی، ممکن بود یه خطای پنهان پیش بیاد.
+
+### نکته‌ها
+- روی یه ماشین مجازی لینوکس با تونل واقعی تست شده: سایت‌ها و برنامه‌ها روی خط خودشون، برنامه‌ی مسدود، رفتن خط خودکار از روی سروری که خاموش شده، و این‌که وقتی Xray می‌میره چیزی با آدرس واقعیت بیرون نمی‌ره، چه kill switch رو خودت روشن کرده باشی چه یه مکان.
+- خط خودکار هر یک دقیقه سرورهاش رو چک می‌کنه، پس یکی دو دقیقه طول می‌کشه تا بفهمه یکی مرده.
+- Safari و برنامه‌های Flatpak و Snap رو نمی‌شه جدا کرد و خود برنامه هم این رو می‌گه. روی مک، وقتی از tun2socks استفاده می‌شه، قانون برنامه‌ها کنار گذاشته می‌شن.
+- سنجش سرعت روی اینترنت واقعی توی مک اجرا شده. دکمه‌های درست کردن فقط با تست خودکار چک شدن، نه روی اتصال واقعی.
+- **نسخه‌ی 0.18 با تونل واقعی روی مک و روی ویندوز واقعی اجرا نشده.** اونجا فقط تست‌های خودکار اجرا شدن.
+
 ## v0.17.1
 
 ### Fixed

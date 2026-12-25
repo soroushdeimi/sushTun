@@ -145,3 +145,15 @@ def test_it_sits_after_the_name_and_can_be_hidden(panel):
     action = next(a for a in panel._build_header_menu().actions() if a.text() == "Used for")
     action.setChecked(False)
     assert panel.table.isColumnHidden(COL_USED)
+
+
+def test_apps_on_a_server_are_counted_and_named(panel):
+    app = {"key": "/opt/x", "name": "X", "matchers": ["/opt/x/"]}
+    items = [{"profile_uid": "b", "domains": ["a.com"], "apps": [app], "enabled": True},
+             {"profile_uid": "c", "domains": [], "apps": [app, app], "enabled": True},
+             {"profile_uid": "", "target": "block", "domains": [], "apps": [app],
+              "enabled": True}]
+    panel.set_uses(routes_state.server_uses([], items))
+    assert used(panel, "b") == "1 site · 1 app"
+    assert used(panel, "c") == "2 apps"
+    assert used(panel, "d") == "—"

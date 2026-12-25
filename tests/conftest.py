@@ -193,3 +193,19 @@ def win_net(monkeypatch):
     monkeypatch.setattr(module.proc, "powershell", unexpected)
     monkeypatch.setattr(module.proc, "ps_lines", unexpected)
     return module
+
+
+def pytest_sessionfinish():
+    # Windows the tests left behind are otherwise destroyed by PySide at
+    # interpreter exit in no particular order, a child before its parent,
+    # which sometimes crashed the run after every test had passed.
+    try:
+        import shiboken6
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return
+    if not isinstance(QApplication.instance(), QApplication):
+        return
+    for widget in QApplication.topLevelWidgets():
+        if shiboken6.isValid(widget) and widget.parent() is None:
+            shiboken6.delete(widget)

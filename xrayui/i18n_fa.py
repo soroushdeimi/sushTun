@@ -41,6 +41,8 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Port {port}": "پورت {port}",
     "1 site": "۱ سایت",
     "{count} sites": "{count} سایت",
+    "1 app": "۱ برنامه",
+    "{count} apps": "{count} برنامه",
     "What this server does right now: the main tunnel, a local proxy "
     "port, or the sites you send through it.":
         "این سرور الان چه کاری می‌کنه: تونل اصلی، پورت پراکسی، یا سایت‌هایی که ازش رد می‌کنی.",

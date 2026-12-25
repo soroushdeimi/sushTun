@@ -111,6 +111,7 @@ class ServerUse:
 
     port: int = 0    # its local proxy's port, 0 for none
     sites: int = 0   # how many sites go through it
+    apps: int = 0    # how many apps go through it
     color: str = ""  # its line's colour on the Routes page, "#rrggbb"
 
 
@@ -235,6 +236,9 @@ class ProfileTableModel(QAbstractTableModel):
             if use.sites:
                 parts.append(tr("1 site") if use.sites == 1
                              else tr("{count} sites", count=use.sites))
+            if use.apps:
+                parts.append(tr("1 app") if use.apps == 1
+                             else tr("{count} apps", count=use.apps))
         return " · ".join(parts) or "—"
 
     def _mark(self, uid: str) -> str:

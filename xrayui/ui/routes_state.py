@@ -458,10 +458,12 @@ def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
         uid = item.get("profile_uid")
         count = len([d for d in item.get("domains") or [] if d])
         count += len(_preset_keys_of(item))
-        if not uid or not count:
+        apps = item.get("apps")
+        apps = len(apps) if isinstance(apps, list) else 0
+        if not uid or not (count or apps):
             continue
         old = uses.get(uid, ServerUse(color=LINE_HEX[COLORS[(index + 2) % len(COLORS)]]))
-        uses[uid] = replace(old, sites=old.sites + count)
+        uses[uid] = replace(old, sites=old.sites + count, apps=old.apps + apps)
     return uses
 
 
