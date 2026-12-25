@@ -906,7 +906,10 @@ def remove_routes(server_ip: str | None = None, keep_killswitch: bool = False) -
         # `route` asks DNS for a device name it does not find. With Xray gone
         # nothing answers, and that took 5 s. The routes went with the device.
         variants = (True, False) if _mac_device_exists() else (False,)
-        for dest in (*MAC_SPLIT, *_MAC_OLD_SPLIT):
+        # The old /1s are the blackholes' own prefixes, and macOS deletes by
+        # prefix whatever gateway is named: held blackholes would go with them.
+        old = () if keep_killswitch else _MAC_OLD_SPLIT
+        for dest in (*MAC_SPLIT, *old):
             for native in variants:
                 cmds.append(["route", "-n", "delete", "-net", dest, *_mac_via(native)])
         if not keep_killswitch:
