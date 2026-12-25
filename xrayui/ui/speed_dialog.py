@@ -48,6 +48,7 @@ class SpeedDialog(QDialog):
     fixRequested = Signal(int)
     undoRequested = Signal()
     testServersRequested = Signal()
+    measured = Signal(str)  # one line for the log: the verdict and the figures
     # A step lands on the worker thread; the bars are filled on the UI thread.
     _stepped = Signal(object)
 
@@ -202,7 +203,20 @@ class SpeedDialog(QDialog):
         if self._cancel.is_set():
             return
         self._settle()
-        if report.error or report.verdict in (speedcap.MIXED, speedcap.UNKNOWN):
+        self.measured.emit(_log_line(report))
+        if report.error or not any(s.bytes for s in report.steps):
+            self._answer(tr("The test file did not open, so nothing could be "
+                            "measured. If pages open for you, try again in a "
+                            "minute."), tr("Try again"), "retry")
+        elif report.verdict == speedcap.MIXED:
+            usable = [s for s in report.steps if speedcap._usable(s)]
+            self._answer(
+                tr("One download gets {one}, many together get {many}. More at "
+                   "once helps a little; the rest is the limit of this server "
+                   "or your internet.", one=_rate(usable[0].mbps),
+                   many=_rate(max(s.mbps for s in usable))),
+                tr("Test my other servers"), "test")
+        elif report.verdict == speedcap.UNKNOWN:
             self._unclear()
         elif report.verdict == speedcap.LINE:
             best = max(s.mbps for s in report.steps if speedcap._usable(s))
@@ -217,10 +231,11 @@ class SpeedDialog(QDialog):
             self._per_connection(report.steps)
 
     @Slot(str)
-    def _failed(self, _error: str) -> None:
+    def _failed(self, error: str) -> None:
         if self._cancel.is_set():
             return
         self._settle()
+        self.measured.emit(f"Speed check failed: {error}")
         self._unclear()
 
     def _per_connection(self, steps) -> None:
@@ -291,6 +306,12 @@ class SpeedDialog(QDialog):
         self._cancel.set()
         self.measuring = False
         super().done(result)
+
+
+def _log_line(report) -> str:
+    figures = ", ".join(f"{s.connections}x: {s.mbps:.1f} Mbit/s ({s.failed} failed)"
+                        for s in report.steps)
+    return f"Speed check: {report.error or report.verdict}; {figures or 'no figures'}"
 
 
 def _rate(mbps: float) -> str:

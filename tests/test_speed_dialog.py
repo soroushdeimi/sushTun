@@ -120,7 +120,7 @@ def test_disconnected_intro_says_plain_internet(qapp, lang):
 @pytest.mark.parametrize("rates, action", [
     ((4, 16, 40), "Fix it"),
     ((40, 41, 42), "Test my other servers"),
-    ((10, 18, 20), "Try again"),     # mixed
+    ((10, 18, 20), "Test my other servers"),  # mixed
     ((4,), "Try again"),             # unknown
 ])
 def test_each_verdict_has_one_button(qapp, lang, rates, action):
@@ -129,12 +129,14 @@ def test_each_verdict_has_one_button(qapp, lang, rates, action):
     assert_language(dialog, lang)
 
 
-@pytest.mark.parametrize("result", [
-    RuntimeError("boom"), report(error="no candidate URL answered")])
-def test_error_says_it_could_not_tell(qapp, lang, result):
+@pytest.mark.parametrize("result, says", [
+    (RuntimeError("boom"), "I could not tell what is slowing you down."),
+    (report(error="no candidate URL answered"),
+     "The test file did not open, so nothing could be measured. If pages open "
+     "for you, try again in a minute.")])
+def test_error_says_what_is_missing(qapp, lang, result, says):
     dialog = answered(qapp, result)
-    assert dialog.message.text() == i18n.tr(
-        "I could not tell what is slowing you down.")
+    assert dialog.message.text() == i18n.tr(says)
     assert [r.text() for r in dialog.rates] == ["—"] * 3
     assert all(bar.maximum() == 1000 for bar in dialog.bars)
     assert_language(dialog, lang)
@@ -281,3 +283,30 @@ def test_enter_on_not_now_does_not_start(qapp):
     QTest.keyClick(dialog.btn_later, Qt.Key_Return)
     settle(qapp)
     assert run.calls == 0 and not dialog.isVisible()
+
+
+def test_a_limit_between_the_two_still_gets_an_answer_with_the_figures(qapp, lang):
+    dialog = answered(qapp, report(10, 18, 20))
+    assert dialog.message.text() == i18n.tr(
+        "One download gets {one}, many together get {many}. More at once helps a "
+        "little; the rest is the limit of this server or your internet.",
+        one=i18n.ltr("10 Mbit/s"), many=i18n.ltr("20 Mbit/s"))
+    assert_language(dialog, lang)
+
+
+@pytest.mark.parametrize("result, line", [
+    (report(4, 16, 40), "Speed check: per_connection; 1x: 4.0 Mbit/s (0 failed), "
+                        "4x: 16.0 Mbit/s (0 failed), 16x: 40.0 Mbit/s (0 failed)"),
+    (report(error="no candidate URL answered"),
+     "Speed check: no candidate URL answered; no figures"),
+    (RuntimeError("boom"), "Speed check failed: boom")])
+def test_every_run_leaves_its_figures_for_the_log(qapp, result, line):
+    dialog = make(Fake(result))
+    lines = []
+    dialog.measured.connect(lines.append)
+    dialog.btn_start.click()
+    wait = time.monotonic() + 15
+    while not lines and time.monotonic() < wait:
+        qapp.processEvents()
+    assert lines == [line]
+    dialog.reject()

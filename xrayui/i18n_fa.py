@@ -2960,6 +2960,14 @@ TRANSLATIONS_FA: dict[str, str] = {
         "این سرور یا اینترنتت الان بیشتر از {speed} نمی‌ده.",
     "Your internet gives no more than {speed} right now, measured without the tunnel.":
         "اینترنتت الان بیشتر از {speed} نمی‌ده (بدون تونل اندازه گرفته شد).",
+    "The test file did not open, so nothing could be measured. If pages open for you, "
+    "try again in a minute.":
+        "فایل تست باز نشد، برای همین چیزی اندازه‌گیری نشد. اگه سایت‌ها برات باز می‌شن، "
+        "یه دقیقه دیگه دوباره امتحان کن.",
+    "One download gets {one}, many together get {many}. More at once helps a little; "
+    "the rest is the limit of this server or your internet.":
+        "یه دانلود تنها {one} می‌گیره و چند تا با هم {many}. چند تا با هم یه کم بهتره؛ "
+        "بقیه‌ش سقف همین سرور یا اینترنتته.",
     "I could not tell what is slowing you down.":
         "نتونستم بفهمم چی سرعتت رو کم کرده.",
     "The setting could not be changed.": "تنظیم عوض نشد.",

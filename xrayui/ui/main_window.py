@@ -4235,6 +4235,7 @@ class MainWindow(QMainWindow):
             dialog.fixRequested.connect(lambda n: self._fix_speed(uid, n))
             dialog.undoRequested.connect(self._undo_speed)
             dialog.testServersRequested.connect(self._test_from_speed)
+            dialog.measured.connect(lambda line: self.log.append_line(f">> {line}"))
             dialog.finished.connect(self._speed_closed)
             self._speed_dialog = dialog
         self._speed_dialog.show()
