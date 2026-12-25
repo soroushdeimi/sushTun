@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from .help import set_help
+from .mac import form_layout
 
 _PROTOCOLS = ["http", "tls", "bittorrent"]
 
@@ -101,7 +101,7 @@ class RuleEditorDialog(QDialog):
         r = self._rule
         layout = QVBoxLayout(self)
 
-        form = QFormLayout()
+        form = form_layout()
         self.remarks = QLineEdit(r.get("remarks", ""))
         set_help(self.remarks,
                  tr("Your own note about what this rule is for."),
@@ -154,7 +154,7 @@ class RuleEditorDialog(QDialog):
         layout.addWidget(self.ips, 1)
 
         adv_widget = QWidget()
-        adv_form = QFormLayout(adv_widget)
+        adv_form = form_layout(adv_widget)
         self.port = QLineEdit(r.get("port", ""))
         self.port.setPlaceholderText("443 or 1000-2000 or 80,443,8000-9000")
         set_help(self.port,

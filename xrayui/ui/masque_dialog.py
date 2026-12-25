@@ -9,7 +9,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLineEdit,
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from .help import set_help
+from .mac import form_layout
 
 _HTTP_VERSIONS = ["h2", "h3"]
 
@@ -50,7 +50,7 @@ class MasquePanel(QGroupBox):
 
         self.btn_test = QPushButton(tr("Test endpoint"))
 
-        form = QFormLayout(self)
+        form = form_layout(self)
         form.addRow(tr("HTTP version"), self.f_http_version)
         form.addRow(tr("Private key"), self.f_private_key)
         form.addRow(tr("Public key"), self.f_public_key)
