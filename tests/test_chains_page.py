@@ -157,3 +157,14 @@ def test_reload_chains_accepts_preloaded_profiles(tmp_path, monkeypatch):
     assert len(win.chains_page.cards) == 0
     win.close()
     win.deleteLater()
+
+
+def test_a_chain_saved_without_a_name_still_has_one():
+    from PySide6.QtWidgets import QApplication
+
+    from xrayui.ui.pages.chains_page import ChainEditor
+
+    QApplication.instance() or QApplication([])
+    editor = ChainEditor([], {})
+    editor.name.setText("   ")
+    assert editor.result_chain().name == "Chain"
