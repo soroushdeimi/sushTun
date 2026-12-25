@@ -19,11 +19,11 @@
 - Closing Settings or the update window while it was still waiting for an answer could raise a hidden error.
 
 ### Notes
-- Checked on a Linux virtual machine with a real tunnel: sites and apps on their lines, a blocked app, the Automatic line leaving a server that was switched off, and nothing leaving with the real address when Xray dies, with the kill switch turned on by you or by a place.
+- Checked with a real tunnel on a Linux virtual machine and on a Mac: sites and apps on their lines, a blocked app, the Automatic line, and nothing leaving with the real address when Xray dies with the kill switch on. Leaving a dead server, and a place turning the kill switch on, were checked on Linux only.
 - The Automatic line checks its servers once a minute, so it needs one to two minutes to notice a dead one.
 - Safari, Flatpak and Snap apps cannot be told apart; the app says so. On macOS with the tun2socks fallback app rules are left out.
-- The speed check was run on a real connection on macOS. The one-click fixes were tested automatically, not on a live connection.
-- **0.18 was not run with a real tunnel on macOS or on a real Windows machine.** There, only the automated tests were run.
+- The speed check was run in the real app on macOS. The one-click fixes were tested automatically, not on a live connection.
+- **0.18 was not run on a real Windows machine.** The Windows builds are made, and only the automated tests were run, not on Windows.
 
 <!-- fa -->
 
@@ -44,11 +44,11 @@
 - اگه تنظیمات یا پنجره‌ی به‌روزرسانی رو قبل از رسیدن جواب می‌بستی، ممکن بود یه خطای پنهان پیش بیاد.
 
 ### نکته‌ها
-- روی یه ماشین مجازی لینوکس با تونل واقعی تست شده: سایت‌ها و برنامه‌ها روی خط خودشون، برنامه‌ی مسدود، رفتن خط خودکار از روی سروری که خاموش شده، و این‌که وقتی Xray می‌میره چیزی با آدرس واقعیت بیرون نمی‌ره، چه kill switch رو خودت روشن کرده باشی چه یه مکان.
+- با تونل واقعی روی یه ماشین مجازی لینوکس و روی مک تست شده: سایت‌ها و برنامه‌ها روی خط خودشون، برنامه‌ی مسدود، خط خودکار، و این‌که وقتی Xray با kill switch روشن می‌میره چیزی با آدرس واقعیت بیرون نمی‌ره. جابه‌جا شدن از روی سرور خاموش و روشن شدن kill switch با مکان فقط روی لینوکس تست شده.
 - خط خودکار هر یک دقیقه سرورهاش رو چک می‌کنه، پس یکی دو دقیقه طول می‌کشه تا بفهمه یکی مرده.
 - Safari و برنامه‌های Flatpak و Snap رو نمی‌شه جدا کرد و خود برنامه هم این رو می‌گه. روی مک، وقتی از tun2socks استفاده می‌شه، قانون برنامه‌ها کنار گذاشته می‌شن.
-- سنجش سرعت روی اینترنت واقعی توی مک اجرا شده. دکمه‌های درست کردن فقط با تست خودکار چک شدن، نه روی اتصال واقعی.
-- **نسخه‌ی 0.18 با تونل واقعی روی مک و روی ویندوز واقعی اجرا نشده.** اونجا فقط تست‌های خودکار اجرا شدن.
+- سنجش سرعت توی خود برنامه روی مک اجرا شده. دکمه‌های درست کردن فقط با تست خودکار چک شدن، نه روی اتصال واقعی.
+- **نسخه‌ی 0.18 روی ویندوز واقعی اجرا نشده.** نسخه‌ی ویندوز ساخته می‌شه، ولی فقط تست‌های خودکار اجرا شدن، اون هم نه روی ویندوز.
 
 ## v0.17.1
 
