@@ -56,6 +56,11 @@ dependencies.
   keeps using your main server. It never takes the default route or a range that already
   belongs to your own network or to another VPN. OpenVPN needs the `openvpn` program on
   the computer (the package on Linux, OpenVPN's installer on Windows, MacPorts on macOS).
+- **Sites and apps on their own line** — drag YouTube, Telegram, the AI sites or a program from
+  your computer onto a server, Direct or Blocked. The Automatic line keeps its sites on the best
+  of your tested servers and moves them when that server dies.
+- **"Fix it for me" and "Why am I slow?"** — plain answers, each with a button that does the fix.
+- **Places** — connect by itself or turn on the kill switch in a cafe, and leave home as it is.
 - **Routes page** — one map of where your traffic goes: the main tunnel, each VPN, what goes
   direct, what is blocked, local proxies and the hotspot. Click a line to change it.
 - **Network details** — the network cards and routes of this computer and who owns each one,
