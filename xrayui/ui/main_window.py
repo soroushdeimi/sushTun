@@ -396,6 +396,9 @@ def _drop_duplicates(
         fresh.append(p)
     return fresh, len(profiles) - len(fresh)
 
+# How long after launch the daily checks (geo data, a new version) first run.
+FIRST_CHECK_MS = 60_000
+
 
 class MainWindow(QMainWindow):
     stepReceived = Signal(str)
@@ -583,7 +586,7 @@ class MainWindow(QMainWindow):
         self.geo_timer.setTimerType(Qt.VeryCoarseTimer)
         self.geo_timer.timeout.connect(self._maybe_auto_update_geo)
         self.geo_timer.start(60 * 60_000)
-        QTimer.singleShot(60_000, self._maybe_auto_update_geo)
+        QTimer.singleShot(FIRST_CHECK_MS, self._maybe_auto_update_geo)
         # Started and stopped by _sync_health_timer; never by the window being
         # shown or hidden -- a dead tunnel must be found from the tray too.
         self._health_timer = QTimer(self)
@@ -600,7 +603,7 @@ class MainWindow(QMainWindow):
         self.update_check_timer.setTimerType(Qt.VeryCoarseTimer)
         self.update_check_timer.timeout.connect(self._maybe_check_updates)
         self.update_check_timer.start(24 * 60 * 60_000)
-        QTimer.singleShot(60_000, self._maybe_check_updates)
+        QTimer.singleShot(FIRST_CHECK_MS, self._maybe_check_updates)
         self._apply_polling_policy()
 
         self._reload_profiles()

@@ -195,6 +195,18 @@ def win_net(monkeypatch):
     return module
 
 
+@pytest.fixture(autouse=True)
+def _no_first_minute_checks(monkeypatch):
+    # A window an earlier test left behind ran them a minute later, inside
+    # another test, and saved its own old settings over that test's file. Only
+    # a machine slow enough to take a minute ever saw it.
+    try:
+        from xrayui.ui import main_window
+    except ImportError:
+        return
+    monkeypatch.setattr(main_window, "FIRST_CHECK_MS", 24 * 60 * 60 * 1000)
+
+
 def pytest_sessionfinish():
     # Windows the tests left behind are otherwise destroyed by PySide at
     # interpreter exit in no particular order, a child before its parent,
