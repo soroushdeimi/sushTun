@@ -19,11 +19,12 @@
 - Closing Settings or the update window while it was still waiting for an answer could raise a hidden error.
 
 ### Notes
-- Checked with a real tunnel on a Linux virtual machine and on a Mac: sites and apps on their lines, a blocked app, the Automatic line, and nothing leaving with the real address when Xray dies with the kill switch on. Leaving a dead server, and a place turning the kill switch on, were checked on Linux only.
+- Checked with a real tunnel on a Linux virtual machine, a Mac and a Windows PC: sites and apps on their lines, a blocked app, the Automatic line, and nothing leaving with the real address when Xray dies with the kill switch on. Leaving a dead server, and a place turning the kill switch on, were checked on Linux only.
 - The Automatic line checks its servers once a minute, so it needs one to two minutes to notice a dead one.
 - Safari, Flatpak and Snap apps cannot be told apart; the app says so. On macOS with the tun2socks fallback app rules are left out.
 - The speed check was run in the real app on macOS. The one-click fixes were tested automatically, not on a live connection.
-- **0.18 was not run on a real Windows machine.** The Windows builds are made, and only the automated tests were run, not on Windows.
+- On the Windows PC, a site or an app on a second server was not checked, because it had no second address to compare with. Dragging and the speed check were tried by hand on the Mac only.
+- Windows: if Setup says it could not close sushTun, wait a few seconds and press Retry. 0.17 can need longer than Windows allows to put your network back.
 
 <!-- fa -->
 
@@ -44,11 +45,12 @@
 - اگه تنظیمات یا پنجره‌ی به‌روزرسانی رو قبل از رسیدن جواب می‌بستی، ممکن بود یه خطای پنهان پیش بیاد.
 
 ### نکته‌ها
-- با تونل واقعی روی یه ماشین مجازی لینوکس و روی مک تست شده: سایت‌ها و برنامه‌ها روی خط خودشون، برنامه‌ی مسدود، خط خودکار، و این‌که وقتی Xray با kill switch روشن می‌میره چیزی با آدرس واقعیت بیرون نمی‌ره. جابه‌جا شدن از روی سرور خاموش و روشن شدن kill switch با مکان فقط روی لینوکس تست شده.
+- با تونل واقعی روی یه ماشین مجازی لینوکس، روی مک و روی یه ویندوز واقعی تست شده: سایت‌ها و برنامه‌ها روی خط خودشون، برنامه‌ی مسدود، خط خودکار، و این‌که وقتی Xray با kill switch روشن می‌میره چیزی با آدرس واقعیت بیرون نمی‌ره. جابه‌جا شدن از روی سرور خاموش و روشن شدن kill switch با مکان فقط روی لینوکس تست شده.
 - خط خودکار هر یک دقیقه سرورهاش رو چک می‌کنه، پس یکی دو دقیقه طول می‌کشه تا بفهمه یکی مرده.
 - Safari و برنامه‌های Flatpak و Snap رو نمی‌شه جدا کرد و خود برنامه هم این رو می‌گه. روی مک، وقتی از tun2socks استفاده می‌شه، قانون برنامه‌ها کنار گذاشته می‌شن.
 - سنجش سرعت توی خود برنامه روی مک اجرا شده. دکمه‌های درست کردن فقط با تست خودکار چک شدن، نه روی اتصال واقعی.
-- **نسخه‌ی 0.18 روی ویندوز واقعی اجرا نشده.** نسخه‌ی ویندوز ساخته می‌شه، ولی فقط تست‌های خودکار اجرا شدن، اون هم نه روی ویندوز.
+- روی ویندوز، فرستادن سایت یا برنامه روی سرور دوم چک نشده، چون سرور دومی با آدرس متفاوت نداشت. کشیدن با موس و سنجش سرعت هم فقط روی مک با دست امتحان شدن.
+- ویندوز: اگه نصب‌کننده گفت نتونسته sushTun رو ببنده، چند ثانیه صبر کن و Retry بزن. 0.17 گاهی برای برگردوندن شبکه‌ت بیشتر از مهلت ویندوز وقت می‌خواد.
 
 ## v0.17.1
 
