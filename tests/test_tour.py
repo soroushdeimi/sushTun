@@ -41,6 +41,8 @@ def win(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "state_dir", lambda: tmp_path / "state")
     monkeypatch.setattr(paths, "profiles_dir", lambda: tmp_path / "profiles")
     paths.ensure_dirs()
+    # The full tour, on whatever system the tests run.
+    monkeypatch.setattr(mw.hotspot, "supported", lambda: True)
     window = mw.MainWindow(elevated=True)
     window.show()
     qapp.processEvents()
@@ -364,3 +366,21 @@ def test_last_button_reads_finish_in_persian(fa_win, qapp):
     tour.go_to(tour.step_count() - 1)
     assert tour.next_button.text() == "تمام"
     assert tour.next_button.text() != tr("Done")
+
+
+def test_the_tour_offers_no_hotspot_where_there_is_none(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from xrayui import paths
+    from xrayui.ui import main_window as mw
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(paths, "base_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path / "state")
+    monkeypatch.setattr(paths, "profiles_dir", lambda: tmp_path / "profiles")
+    paths.ensure_dirs()
+    win = mw.MainWindow(elevated=True)
+    for supported, expected in ((False, False), (True, True)):
+        monkeypatch.setattr(mw.hotspot, "supported", lambda s=supported: s)
+        assert ("Hotspot" in [step.title for step in win._tour_steps()]) is expected
+    win.close()

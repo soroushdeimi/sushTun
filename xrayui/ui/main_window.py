@@ -3775,6 +3775,12 @@ class MainWindow(QMainWindow):
         app_settings.save(self.settings)
 
     def _tour_steps(self) -> list[Step]:
+        # Where this system cannot share a hotspot (macOS), do not offer one.
+        sharing = [Step(tr("Hotspot"),
+                        tr("Share the tunnel with your phone: turn this on and join your "
+                           "computer's Wi-Fi hotspot."),
+                        lambda: self.sidebar._hotspot_row, PAGE_SERVERS)
+                   ] if hotspot.supported() else []
         return [
             Step(tr("Welcome to sushTun"),
                  tr("sushTun sends your computer's internet through a server you "
@@ -3808,10 +3814,7 @@ class MainWindow(QMainWindow):
                  tr("Put servers in a row so your traffic hops through each one. "
                     "Test tells you where you exit and which link breaks."),
                  lambda: self.sidebar.item_chains, PAGE_SERVERS),
-            Step(tr("Hotspot"),
-                 tr("Share the tunnel with your phone: turn this on and join your "
-                    "computer's Wi-Fi hotspot."),
-                 lambda: self.sidebar._hotspot_row, PAGE_SERVERS),
+            *sharing,
             Step(tr("Protect your real IP"),
                  tr("sushTun can stop your real IP from leaking to AI sites. "
                     "Recommended for AI accounts: the kill switch, strict mode "
