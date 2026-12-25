@@ -772,3 +772,24 @@ def rig_macos(monkeypatch, tmp_path):
 def _rig(rig):
     """A Rig whose kill switch/firewall settings were changed in place."""
     return rig
+
+
+@pytest.mark.parametrize("device", [True, False])
+def test_macos_a_held_kill_switch_survives_the_route_sweep(monkeypatch, device):
+    # macOS deletes a route by its prefix and ignores the gateway in the
+    # command (checked live), so the table here does the same.
+    from xrayui.core import _net_posix as posix
+
+    table = {*posix.MAC_SPLIT, *posix.KILLSWITCH_SPLIT, *posix.KILLSWITCH_V6_SPLIT}
+
+    def run(cmd, **_kw):
+        if cmd[:3] == ["route", "-n", "delete"]:
+            table.discard(next(part for part in cmd if "/" in part) if "-net" in cmd else cmd[-1])
+
+    monkeypatch.setattr(posix, "IS_MAC", True)
+    monkeypatch.setattr(posix, "_mac_device_exists", lambda: device)
+    monkeypatch.setattr(posix.proc, "run", run)
+    posix.remove_routes("192.0.2.9", keep_killswitch=True)
+    assert table == {*posix.KILLSWITCH_SPLIT, *posix.KILLSWITCH_V6_SPLIT}
+    posix.remove_routes("192.0.2.9")
+    assert not table
