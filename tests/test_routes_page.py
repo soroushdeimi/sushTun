@@ -1998,3 +1998,23 @@ def test_a_disconnect_takes_the_maps_speeds_away(window, qapp, monkeypatch):
     clock[0] = 2.0
     window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (500_000, 0)}}, clock[0])
     assert window.routes_page.map._rates["main"] == pytest.approx(4.0)
+
+
+def test_a_tunnel_file_that_cannot_be_used_says_why_and_is_not_saved(qapp, tmp_path,
+                                                                     monkeypatch):
+    path = tmp_path / "peerless.conf"
+    path.write_text("[Interface]\nPrivateKey = x\n", encoding="utf-8")
+    parsed = lane_dialog.read_file(path)
+    assert parsed.error
+    said: list = []
+    monkeypatch.setattr(lane_dialog.QMessageBox, "warning", lambda *a: said.append(a[2]))
+    dlg = lane_dialog.LaneDialog()
+    dlg._read_path = path
+    dlg._on_read(path, parsed)
+    assert dlg.notes_label.text() == parsed.error
+    assert dlg.no_ranges.isHidden()
+    dlg.range_edit.setText("10.1.0.0/16")
+    dlg._add_range()
+    dlg._accept()
+    assert said == [parsed.error] and dlg.result_record is None
+    dlg.deleteLater()
