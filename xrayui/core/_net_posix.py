@@ -347,9 +347,13 @@ def _claim_tun_dns(attempts: int = 5) -> bool:
         # the DHCP servers it still holds for other links.
         proc.run(["resolvectl", "domain", TUN_NAME, "~."])
         proc.run(["resolvectl", "default-route", TUN_NAME, "yes"])
-        time.sleep(1.0)  # resolved may not have picked up a brand-new link yet
-        if _tun_dns_applied():
-            applied = True
+        deadline = time.monotonic() + 1.0
+        while not (applied := _tun_dns_applied()):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.05, remaining))
+        if applied:
             break
     proc.run(["resolvectl", "flush-caches"])
     return applied
@@ -631,7 +635,7 @@ def mac_wait_for_device(timeout: float = 15.0, alive: Callable[[], bool] | None 
             return True
         if alive is not None and not alive():
             return False
-        time.sleep(0.3)
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
     return False
 
 
@@ -930,7 +934,7 @@ def wait_for_tun(name: str = TUN_NAME, timeout: float = 30.0,
             return index
         if alive is not None and not alive():
             return None
-        time.sleep(1.0)
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
     return None
 
 

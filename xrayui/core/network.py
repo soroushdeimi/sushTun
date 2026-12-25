@@ -420,7 +420,7 @@ def wait_for_tun(name: str = TUN_NAME, timeout: float = 30.0,
                 return int(ln)
         if alive is not None and not alive():
             return None
-        time.sleep(1.0)
+        time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
     return None
 
 

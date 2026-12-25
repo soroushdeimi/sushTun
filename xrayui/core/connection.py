@@ -7,11 +7,14 @@ import json
 import secrets
 import socket
 import sys
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from queue import Empty, Queue
 
 from .. import paths
 from ..i18n import tr
@@ -71,6 +74,39 @@ class ConnectError(Exception):
     pass
 
 
+class _Timing:
+    def __init__(self, phase: str = "") -> None:
+        self.phase = phase
+        self.elapsed: dict[str, float] = {}
+        try:
+            self.last = time.monotonic() if phase else None
+        except Exception:
+            self.last = None
+
+    def switch(self, phase: str) -> str:
+        previous = self.phase
+        if self.last is not None:
+            try:
+                now = time.monotonic()
+                self.elapsed[previous] = self.elapsed.get(previous, 0.0) + (now - self.last)
+                self.last = now
+                self.phase = phase
+            except Exception:
+                self.last = None
+        return previous
+
+    def log(self, action: str, log: Callable[[str], None]) -> None:
+        self.switch("")
+        if self.last is not None:
+            self.last = None
+            try:
+                phases = ", ".join(f"{phase} {seconds:.1f}"
+                                   for phase, seconds in self.elapsed.items())
+                log(f"{action} took {sum(self.elapsed.values()):.1f} s: {phases}")
+            except Exception:
+                pass
+
+
 def _protected_settings() -> dict:
     """The saved settings plus what the current place adds. O(places).
 
@@ -117,18 +153,19 @@ def _resolve(host: str) -> str:
 def _wait_port(host: str, port: int, timeout: float = 15.0,
                alive: Callable[[], bool] | None = None) -> bool:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while (remaining := deadline - time.monotonic()) > 0:
         if alive is not None and not alive():
             return False
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(1.0)
+        s.settimeout(min(1.0, remaining))
         try:
             s.connect((host, port))
             return True
         except OSError:
-            time.sleep(0.5)
+            pass
         finally:
             s.close()
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
     return False
 
 
@@ -331,6 +368,9 @@ class Connection:
         # Last address each host resolved to. While the guard is held nothing
         # can be looked up any more, so the answer is remembered.
         self._resolved: dict[str, str] = {}
+        self._connect_names: dict[str, str] = {}
+        self._name_warnings: set[str] = set()
+        self._connect_timing = _Timing()
         # The runner of the OpenVPN lanes of the live connection, and the
         # gateway its routes were pinned to: a replug() has to know where to
         # put them back. None when there are no lanes.
@@ -447,6 +487,9 @@ class Connection:
             self._resolved[address] = ip
 
     def connect(self, profile: Profile | chains.Chain | chains.ResolvedChain) -> None:
+        self._connect_names = {}
+        self._name_warnings = set()
+        self._connect_timing = _Timing("prepare")
         entry, plan = self._check(profile)
         only = serverless.is_only(entry)
         if not only and serverless.enabled(app_settings.load().get("serverless")):
@@ -479,6 +522,8 @@ class Connection:
             server_ip = ""
             self._log("Serverless only: no server; sites see this network's own IP.")
         else:
+            timing = self._connect_timing
+            previous = timing.switch("names")
             try:
                 server_ip = _resolve(profile.address)
             except OSError as exc:
@@ -494,6 +539,9 @@ class Connection:
                 server_ip = remembered
             else:
                 self._resolved[profile.address] = server_ip
+                self._connect_names[profile.address] = server_ip
+            finally:
+                timing.switch(previous)
             if not only and _is_ipv6(server_ip):
                 # Only a hostname can reach here with an IPv6 answer: the
                 # literal was refused above, before anything was touched.
@@ -693,6 +741,57 @@ class Connection:
         # the fixed utun on macOS (native or tun2socks bridge both use it).
         return t2s.DEVICE if IS_MAC else network.TUN_NAME
 
+    def _lookup_firewall_names(self, names: list[str]) -> dict[str, str]:
+        memo = self._connect_names
+        pending = deque(name for name in names if name not in memo)
+        if not pending:
+            return memo.copy()
+
+        deadline = time.monotonic() + 5.0
+        results: Queue[tuple[str, str | OSError]] = Queue()
+
+        def lookup() -> None:
+            while time.monotonic() < deadline:
+                try:
+                    name = pending.popleft()
+                except IndexError:
+                    return
+                try:
+                    answer = _resolve(name)
+                except OSError as exc:
+                    answer = exc
+                if time.monotonic() < deadline:
+                    results.put((name, answer))
+
+        count = len(pending)
+        for _ in range(min(8, count)):
+            threading.Thread(target=lookup, daemon=True).start()
+
+        # Only the caller can update the memo, even if a lookup outlives it.
+        failures = {}
+        for _ in range(count):
+            try:
+                name, answer = results.get(timeout=max(0.0, deadline - time.monotonic()))
+            except Empty:
+                break
+            if isinstance(answer, OSError):
+                failures[name] = answer
+            else:
+                memo[name] = answer
+                self._resolved[name] = answer
+
+        resolved = memo.copy()
+        for name in names:
+            if name in resolved:
+                continue
+            if name in self._resolved:
+                resolved[name] = self._resolved[name]
+            elif name not in self._name_warnings:
+                self._name_warnings.add(name)
+                error = failures.get(name, "lookup timed out")
+                self._log(f"WARNING: could not resolve {name}: {error}")
+        return resolved
+
     def _firewall_server_ips(self, server_ip: str, exits, dns_cfg,
                              others=(), lanes: list | None = None) -> list[str]:
         # Every IP Xray dials directly out the physical NIC (not through the
@@ -703,15 +802,21 @@ class Connection:
         # or it would break the connection itself.
         ips = [server_ip] if server_ip else []
         profiles = [e.profile for e in exits or []] + list(others)
-        for profile in profiles:
-            if not profile.address:
-                continue
+        addresses = dict.fromkeys(p.address for p in profiles if p.address)
+        literals = {host: _literal(host) for host in addresses}
+        names = [host for host, ip in literals.items() if ip is None]
+        resolved = {}
+        if names:
+            timing = self._connect_timing
+            previous = timing.switch("names")
             try:
-                ips.append(_resolve(profile.address))
-            except OSError as exc:
-                # A name the firewall cannot resolve is dropped silently, so
-                # it is resolved here and reported when it fails.
-                self._log(f"WARNING: could not resolve {profile.address}: {exc}")
+                resolved = self._lookup_firewall_names(names)
+            finally:
+                timing.switch(previous)
+        for profile in profiles:
+            ip = literals.get(profile.address) or resolved.get(profile.address)
+            if ip:
+                ips.append(ip)
         for lane in lanes or []:
             for address in _lane_server_ips(lane):
                 if address and address not in ips:
@@ -776,6 +881,7 @@ class Connection:
         self._log(f"Local proxy shared on the LAN at {iface.ipv4}:{port}{suffix}")
 
     def _connect_generic(self, profile: Profile | chains.ResolvedChain, iface, server_ip: str, dns) -> None:
+        timing = self._connect_timing
         self._log("Building runtime config...")
         cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
@@ -818,11 +924,13 @@ class Connection:
         self._log("Starting Xray...")
         _remove_routes(server_ip, self._guard_held)
         if self._guard_held:
+            timing.switch("firewall")
             # The allow-list still names the old server; the firewall must
             # name the new one before Xray dials it. The lanes are on it too:
             # a guarded reconnect keeps the lockdown, so a lane whose endpoint
             # is missing from the list would be dead from here on.
             self._install_firewall(server_ip, exits, dns_cfg, others=others, lanes=lanes)
+        timing.switch("xray")
         # Pin the server route first: Xray dials the moment it starts, and
         # until this exists that dial races the default route out of the box.
         # An IPv6 server needs none: the tunnel only takes IPv4 routes.
@@ -835,6 +943,7 @@ class Connection:
         self._retry_without_extras(build, exits, forwards, server_ip,
                                    proxies, routes)
 
+        timing.switch("adapter")
         self._log("Waiting for TUN adapter...")
         tun = network.wait_for_tun(alive=self.xray.is_running)
         if tun is None:
@@ -862,6 +971,7 @@ class Connection:
         # traffic; it must happen before the kill switch (which blocks
         # everything off the tunnel). The backend pins rules to the adapter
         # by name, not by the index wait_for_tun returned.
+        timing.switch("firewall")
         self._ai_lock_up(network.TUN_NAME, server_ip, exits, dns_cfg, others, lanes)
         # After the tunnel routes are in: the blackholes only win once those
         # are gone, so they must exist by the time the connection is live.
@@ -874,6 +984,7 @@ class Connection:
 
         # Persist backup + a boot restore task BEFORE hijacking DNS. Static
         # 127.0.0.1 survives a power-off; the task puts the adapter back.
+        timing.switch("dns")
         self.state.save(iface, server_ip, tun, dns,
                         profile_uid=profile.exit.uid if isinstance(profile, chains.ResolvedChain)
                         else profile.uid,
@@ -893,9 +1004,11 @@ class Connection:
         if dns_ok is False:
             self._log("WARNING: DNS could not be routed through the tunnel — "
                       "lookups will leave unencrypted via the local network.")
+        timing.switch("finish")
         self._owned = True
         self._setup_gateway()
         self._open_telemetry()
+        timing.log("Connect", self._log)
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
@@ -1286,6 +1399,7 @@ class Connection:
         if other:
             self._log(f"Another VPN is active on {other}; sushTun's routes take priority, "
                       "and that VPN keeps only its own narrower routes.")
+        timing = self._connect_timing
         self._log("Building runtime config...")
         cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
@@ -1329,6 +1443,7 @@ class Connection:
         self._log("Starting Xray...")
         _remove_routes(server_ip, self._guard_held)
         if self._guard_held:
+            timing.switch("firewall")
             # The allow-list still names the old server; the firewall must
             # name the new one before Xray dials it. The lanes are on it too:
             # a guarded reconnect keeps the lockdown, so a lane whose endpoint
@@ -1336,6 +1451,7 @@ class Connection:
             self._install_firewall(server_ip, exits, dns_cfg,
                                    iface_alias=iface.alias, others=others,
                                    lanes=lanes)
+        timing.switch("xray")
         t2s.kill_stale()  # a crashed bridge session would still hold the device
         # An IPv6 server needs no pinned host route: the tunnel takes IPv4 only.
         if server_ip and not _is_ipv6(server_ip):
@@ -1345,15 +1461,18 @@ class Connection:
         self._start_xray(cfg, server_ip)
         self._retry_without_extras(build, exits, forwards, server_ip,
                                    proxies, routes)
+        timing.switch("adapter")
         if not network.mac_wait_for_device(alive=self.xray.is_running):
             why = (_last_log_line() if not self.xray.is_running()
                    else f"{t2s.DEVICE} did not appear")
             self._log(f"Native TUN unavailable ({why}); using the tun2socks bridge.")
             native = False
+            timing.switch("xray")
             self.xray.stop()
             self._start_macos_bridge(build, exits, forwards, core_cfg, server_ip,
                                      proxies, routes)
 
+        timing.switch("dns")
         self.state.save(iface, server_ip, 0, dns,
                         profile_uid=profile.exit.uid if isinstance(profile, chains.ResolvedChain)
                         else profile.uid,
@@ -1374,6 +1493,7 @@ class Connection:
         if dns_ok is False:
             self._log("WARNING: DNS could not be routed through the tunnel — "
                       "lookups will leave unencrypted via the local network.")
+        timing.switch("adapter")
         try:
             network.mac_add_split_routes(native)
         except (OSError, RuntimeError) as exc:
@@ -1389,6 +1509,7 @@ class Connection:
                                "more specific routes; disconnect it first")
         # The tunnel is confirmed carrying traffic: release the AI lock and
         # then install the blackholes that take over if it dies.
+        timing.switch("firewall")
         self._ai_lock_up(t2s.DEVICE, server_ip, exits, dns_cfg, others, lanes)
         self._install_killswitch()
         self._block_ipv6(server_ip)
@@ -1396,8 +1517,10 @@ class Connection:
         self._install_firewall(server_ip, exits, dns_cfg,
                                iface_alias=iface.alias, others=others,
                                    lanes=lanes)
+        timing.switch("finish")
         self._owned = True
         self._open_telemetry()
+        timing.log("Connect", self._log)
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
@@ -1418,6 +1541,7 @@ class Connection:
             if not self.xray.is_running():
                 self._fail_connect(server_ip, f"Xray exited during startup: {_last_log_line()}")
             self._fail_connect(server_ip, "Xray SOCKS inbound did not come up")
+        self._connect_timing.switch("adapter")
         self._log("Starting tun2socks bridge...")
         self.tun2socks.start(SOCKS_HOST, socks_port)
         if not t2s.bring_up_device(alive=self.tun2socks.is_running):
@@ -1678,6 +1802,7 @@ class Connection:
         # `guarded`: tear the tunnel down but keep the protection up, for a
         # reconnect that must not show the real IP.
         guarded = self._guard_held if guarded is None else guarded
+        timing = _Timing("prepare")
         self._log("Disconnecting...")
         # Lock the AI domains again before anything is torn down; it never
         # raises.
@@ -1720,6 +1845,7 @@ class Connection:
                 return f"WARNING: teardown operation failed: {exc}"
             return None
 
+        timing.switch("teardown")
         with ThreadPoolExecutor(max_workers=len(actions)) as pool:
             for warning in pool.map(run_action, actions):
                 if warning is not None:
@@ -1730,7 +1856,9 @@ class Connection:
         # A guarded restore keeps it: the blackholes are up and nothing is
         # allowed to leak out while the new tunnel is still being built.
         if not guarded:
+            timing.switch("firewall")
             self._remove_firewall()
+        timing.switch("dns")
         restored = True
         try:
             if alias:
@@ -1751,6 +1879,7 @@ class Connection:
             except Exception as exc:
                 cleanup_ok = False
                 self._log(f"WARNING: stranded DNS release failed: {exc}")
+            timing.switch("cleanup")
             self._uninstall_boot_if_done()
         finally:
             try:
@@ -1761,6 +1890,7 @@ class Connection:
                     self._killswitch_active = False
                 paths.runtime_config().unlink(missing_ok=True)
         if restored and cleanup_ok and not self.state.pending():
+            timing.log("Disconnect", self._log)
             self._log("Network restored.")
         return restored and cleanup_ok
 
