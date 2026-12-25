@@ -91,7 +91,7 @@ def test_one_rule_per_item_for_every_target_in_order():
 
 def test_a_deleted_server_blocks_its_apps():
     cfg, _, _ = _render(items=[{"profile_uid": "gone", "apps": [TG]}])
-    assert _app_rules(cfg) == [{"type": "field", "process": TG["matchers"],
+    assert _app_rules(cfg) == [{"type": "field", "source": ["0.0.0.0/0"], "process": TG["matchers"],
                                 "outboundTag": "block"}]
 
 
@@ -126,3 +126,16 @@ def test_xray_accepts_app_rules(tmp_path, monkeypatch):
                         include_tun=False)
     assert _app_rules(cfg)
     assert xraycheck.check_config(json.dumps(cfg)) is None
+
+
+def test_every_process_rule_waits_for_an_ipv4_source():
+    """Without it the first IPv6 packet hides every app for a minute (Linux)."""
+    from xrayui.core import routing
+
+    mine = routing.convert_user_rule({"process": ["/opt/x/"], "outbound": "direct"})
+    routes, _ = siteroutes.prepare(
+        [{"profile_uid": "", "domains": [], "enabled": True, "target": "block",
+          "apps": [{"key": "/opt/x", "name": "X", "matchers": ["/opt/x/"]}]}], lambda _uid: None)
+    rules, _ = siteroutes.apply({"outbounds": []}, routes, None, None)
+    for rule in [*mine, *rules]:
+        assert rule["process"] and rule["source"] == ["0.0.0.0/0"]

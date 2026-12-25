@@ -35,7 +35,7 @@ from . import localproxies as localproxies_mod
 from . import sitepresets
 from .autoroute import BALANCER_TAG
 from .profiles import Profile
-from .routing import _sanitize_simple_domain
+from .routing import PROCESS_SOURCE, _sanitize_simple_domain
 
 # Where an item's sites leave, when it says so. "server" is the default: the
 # item's own profile_uid, exactly what an item without the key has always
@@ -476,7 +476,7 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
                           **_leave_by(tag)})
         if route.apps:
             matchers = dict.fromkeys(m for app in route.apps for m in app["matchers"])
-            app_rules.append({"type": "field", "process": list(matchers),
+            app_rules.append({"type": "field", **PROCESS_SOURCE, "process": list(matchers),
                               **_leave_by(tag)})
         for order, (key, domains, ips) in enumerate(route.groups):
             for kind, values in (("domain", domains), ("ip", ips)):
