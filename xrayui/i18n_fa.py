@@ -2950,8 +2950,16 @@ TRANSLATIONS_FA: dict[str, str] = {
     "One download alone": "یه دانلود تنها",
     "{n} downloads at once": "{n} دانلود هم‌زمان",
     "Measuring…": "دارم اندازه می‌گیرم…",
-    "Each download is slow, but many together are fast.":
-        "هر دانلود تکی کنده، ولی چند تا با هم سریع‌ان.",
+    "Your internet is fine: it reaches {best}. But something between you and this server "
+    "holds every single download to about {one}.":
+        "اینترنتت خوبه و تا {best} می‌رسه. ولی یه چیزی بین تو و این سرور، هر دانلود تکی رو "
+        "روی حدود {one} نگه می‌داره.",
+    "Your internet reaches {best}, but every single download is held to about {one}.":
+        "اینترنتت تا {best} می‌رسه، ولی هر دانلود تکی روی حدود {one} می‌مونه.",
+    "What helps: another server. For big files, a download manager that uses several "
+    "connections.":
+        "چی کمک می‌کنه: یه سرور دیگه. برای فایل‌های بزرگ هم یه دانلود منیجر که با چند "
+        "اتصال دانلود کنه.",
     "Fix it": "درستش کن",
     "Test my other servers": "بقیه‌ی سرورهام رو تست کن",
     "This was your plain internet, without the tunnel.":

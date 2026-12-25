@@ -239,7 +239,17 @@ class SpeedDialog(QDialog):
         self._unclear()
 
     def _per_connection(self, steps) -> None:
-        text = tr("Each download is slow, but many together are fast.")
+        usable = [s for s in steps if speedcap._usable(s)]
+        one = _rate(usable[0].mbps)
+        best = _rate(max(s.mbps for s in usable))
+        if self._connected:
+            # Where the limit sits is not known, only that it is per connection.
+            text = tr("Your internet is fine: it reaches {best}. But something "
+                      "between you and this server holds every single download "
+                      "to about {one}.", best=best, one=one)
+        else:
+            text = tr("Your internet reaches {best}, but every single download "
+                      "is held to about {one}.", best=best, one=one)
         if self._connected and self._is_xhttp:
             self._wanted = fix_count(steps, self._connections)
             if self._wanted > self._connections:
@@ -248,7 +258,10 @@ class SpeedDialog(QDialog):
                     "sushTun reconnects by itself.", n=self._wanted)
                 self._answer(text, tr("Fix it"), "fix")
                 return
-        if not self._connected:
+        if self._connected:
+            text += "\n\n" + tr("What helps: another server. For big files, a "
+                                "download manager that uses several connections.")
+        else:
             text += "\n\n" + tr("This was your plain internet, without the "
                                 "tunnel.")
         self._answer(text, tr("Test my other servers"), "test")

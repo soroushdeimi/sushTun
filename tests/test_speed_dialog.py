@@ -310,3 +310,14 @@ def test_every_run_leaves_its_figures_for_the_log(qapp, result, line):
         qapp.processEvents()
     assert lines == [line]
     dialog.reject()
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_a_limit_on_each_download_is_explained_with_what_to_do(qapp, lang, connected):
+    dialog = answered(qapp, report(4.6, 14, 47), connected=connected, is_xhttp=False)
+    text = dialog.message.text()
+    assert "4.6 Mbit/s" in text and "47 Mbit/s" in text
+    helps = i18n.tr("What helps: another server. For big files, a download "
+                    "manager that uses several connections.")
+    assert (helps in text) is connected
+    assert_language(dialog, lang)
