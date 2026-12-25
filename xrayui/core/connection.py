@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import paths
+from ..i18n import tr
 from . import (
     ai_lock,
     autoroute,
@@ -28,6 +29,7 @@ from . import (
     render,
     routing,
     serverless,
+    warp,
 )
 from . import exits as exits_mod
 from . import forwards as forwards_mod
@@ -601,6 +603,24 @@ class Connection:
             self._log(f"WARNING: {warning}")
         return proxies
 
+    def _warp(self, cfgs: dict, server_ip: str) -> warp.Identity | None:
+        """The WARP account when WARP is on. On without one is a failure: going
+        on would show the server's address to a user who asked not to."""
+        if not (cfgs.get("warp") or {}).get("enabled"):
+            return None
+        identity = warp.load()
+        if identity is None:
+            self._fail_connect(server_ip, tr("WARP is on but its account is missing. "
+                                             "Turn WARP off and on again."))
+        self._log("WARP: sites see a Cloudflare address, not your server's.")
+        return identity
+
+    def _built(self, build, server_ip: str, *extras) -> Path:
+        try:
+            return build(*extras)
+        except ValueError as exc:  # WARP cannot run on this server or these settings
+            self._fail_connect(server_ip, str(exc))
+
     def _site_routes(self, cfgs: dict) -> list[siteroutes_mod.SiteRoute]:
         routes, warnings = siteroutes_mod.prepare(cfgs.get("site_routes"),
                                                   ProfileStore().get)
@@ -775,6 +795,7 @@ class Connection:
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
 
         self.metrics_port = _free_metrics_port()
+        warp_identity = self._warp(cfgs, server_ip)
 
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
@@ -788,9 +809,10 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes, metrics_port=self.metrics_port)
+                                lanes=lanes, metrics_port=self.metrics_port,
+                                warp_identity=warp_identity)
 
-        cfg = build(exits, forwards, proxies, routes)
+        cfg = self._built(build, server_ip, exits, forwards, proxies, routes)
         self._log_lan_share(cfgs.get("core") or {}, iface)
 
         self._log("Starting Xray...")
@@ -1284,6 +1306,7 @@ class Connection:
         self.apps_off = False
 
         self.metrics_port = _free_metrics_port()
+        warp_identity = self._warp(cfgs, server_ip)
 
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
@@ -1298,9 +1321,10 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes, metrics_port=self.metrics_port)
+                                lanes=lanes, metrics_port=self.metrics_port,
+                                warp_identity=warp_identity)
 
-        cfg = build(exits, forwards, proxies, routes)
+        cfg = self._built(build, server_ip, exits, forwards, proxies, routes)
         self._log_lan_share(core_cfg, iface)
         self._log("Starting Xray...")
         _remove_routes(server_ip, self._guard_held)

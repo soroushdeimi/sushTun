@@ -3064,4 +3064,47 @@ TRANSLATIONS_FA: dict[str, str] = {
         "کلیک کن و بگو کجایی.",
     "Cafe":
         "کافه",
+    "Cloudflare refused the request (HTTP {status}).":
+        "کلودفلر درخواست رو رد کرد (HTTP {status}).",
+    "Cloudflare sent an answer sushTun did not expect.":
+        "کلودفلر جوابی داد که برنامه انتظارش رو نداشت.",
+    "Xray could not make the keys.":
+        "Xray نتونست کلیدها رو بسازه.",
+    "Cloudflare could not be reached. Connect to your server first, then press WARP again.":
+        "به کلودفلر نرسیدیم. اول به سرورت وصل شو، بعد دوباره WARP رو بزن.",
+    "WARP needs a server to go through. Pick a server, or turn WARP off.":
+        "\u200fWARP باید از یه سرور رد بشه. یه سرور انتخاب کن یا WARP رو خاموش کن.",
+    "The config template already uses a tag that starts with warp-.":
+        "قالب کانفیگ از قبل تگی داره که با warp- شروع می‌شه.",
+    "WARP does not work with Multiplexing. Turn one of them off.":
+        "\u200fWARP با Multiplexing کار نمی‌کنه. یکیشون رو خاموش کن.",
+    "WARP does not work with this server, because it has no encryption of its own. "
+    "Pick another server, or turn WARP off.":
+        "\u200fWARP با این سرور کار نمی‌کنه، چون خود سرور رمزنگاری نداره. یه سرور دیگه انتخاب کن "
+        "یا WARP رو خاموش کن.",
+    "WARP is on but its account is missing. Turn WARP off and on again.":
+        "\u200fWARP روشنه ولی اکانتش نیست. یه بار خاموش و روشنش کن.",
+    "Adds Cloudflare after your server: you, then your server, then Cloudflare, then the site. "
+    "Sites see a Cloudflare address instead of your server's.":
+        "کلودفلر رو بعد از سرورت اضافه می‌کنه: تو، بعد سرورت، بعد کلودفلر، بعد سایت. "
+        "سایت‌ها به‌جای آدرس سرورت، آدرس کلودفلر رو می‌بینن.",
+    "A site blocks your server or keeps asking if you are a robot? Turn this on.":
+        "سایتی سرورت رو بسته یا هی می‌پرسه رباتی؟ این رو روشن کن.",
+    "sushTun makes a free, anonymous WARP account for this computer. You type nothing in.\n\n"
+    "• Sites will see a Cloudflare address instead of your server's.\n"
+    "• Cloudflare then carries your traffic, and its WARP terms apply:\n"
+    "  cloudflare.com/application/terms":
+        "برنامه یه اکانت WARP رایگان و ناشناس برای این کامپیوتر می‌سازه. لازم نیست چیزی وارد کنی.\n\n"
+        "• سایت‌ها به‌جای آدرس سرورت، آدرس کلودفلر رو می‌بینن.\n"
+        "• ترافیکت از کلودفلر رد می‌شه و شرایط WARP خودش رو داره:\n"
+        "  cloudflare.com/application/terms",
+    "Agree and turn on": "قبوله، روشن کن",
+    "WARP could not be turned on.": "\u200fWARP روشن نشد.",
+    "WARP turned on": "\u200fWARP روشن شد",
+    "WARP turned off": "\u200fWARP خاموش شد",
+    "WARP is not answering. Turn it off and reconnect.":
+        "\u200fWARP جواب نمی‌ده. خاموشش کن و دوباره وصل شو.",
+    "WARP": "WARP",
+    "WARP: sites see a Cloudflare address, not your server's.":
+        "\u200fWARP: سایت‌ها آدرس کلودفلر رو می‌بینن، نه آدرس سرورت رو.",
 }

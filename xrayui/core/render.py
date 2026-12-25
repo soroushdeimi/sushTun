@@ -23,6 +23,7 @@ from . import serverless as serverless_mod
 from . import settings as app_settings
 from . import siteroutes as siteroutes_mod
 from . import strict as strict_mod
+from . import warp as warp_mod
 from .lanes import xraywg as xraywg_mod
 from .metrics import STATS_API_PORT
 from .profiles import Profile
@@ -172,6 +173,7 @@ def build_text(
     site_routes: list[siteroutes_mod.SiteRoute] | None = None,
     lanes: list[xraywg_mod.Lane] | None = None,
     metrics_port: int | None = None,
+    warp_identity: warp_mod.Identity | None = None,
 ) -> str:
     tmpl_path = template_path or paths.config_template()
     cfg = json.loads(tmpl_path.read_text(encoding="utf-8"))
@@ -326,6 +328,12 @@ def build_text(
         entry = plan.entry if plan else profile_entry
         if serverless_mod.problem(entry) is None:
             serverless_mod.apply(cfg, entry.address, server_ip)
+    if warp_identity:
+        # After every rule and outbound is in: it moves all that is left on "proxy".
+        why = warp_mod.problem(cfg, serverless_mod.is_only(profile_entry))
+        if why:
+            raise ValueError(why)
+        warp_mod.apply(cfg, warp_identity)
     if tun_mtu:
         _apply_mtu(cfg, tun_mtu)
     _apply_iface_alias(cfg, iface_alias)
@@ -357,6 +365,7 @@ def build(
     site_routes: list[siteroutes_mod.SiteRoute] | None = None,
     lanes: list[xraywg_mod.Lane] | None = None,
     metrics_port: int | None = None,
+    warp_identity: warp_mod.Identity | None = None,
 ) -> Path:
     out = paths.runtime_config()
     # Forward by keyword: a positional forward silently mis-binds the next time
@@ -386,5 +395,6 @@ def build(
         site_routes=site_routes,
         lanes=lanes,
         metrics_port=metrics_port,
+        warp_identity=warp_identity,
     ))
     return out

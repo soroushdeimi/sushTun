@@ -49,6 +49,7 @@ from ..core import (
     serverless,
     siteroutes,
     speedtest,
+    warp,
 )
 from ..core import autostart as autostart_mod
 from ..core import (
@@ -98,6 +99,8 @@ _MAX_TRAY_SERVERS = 20
 # stops while the window is hidden; the route-health check supervises the
 # tunnel from the tray, so hidden it slows to a minute instead of stopping.
 _STATUS_MS = 2000
+# WARP's tunnels are probed every 15 s; two dead rounds are no slow start.
+WARP_WAIT_S = 35.0
 _ROUTE_MS = 15_000
 _ROUTE_HIDDEN_MS = 60_000
 _ROAM_COOLDOWN_S = 60
@@ -184,6 +187,27 @@ def _ask_serverless_only(parent) -> tuple[bool, bool]:
     box.setDefaultButton(connect)
     box.exec()
     return box.clickedButton() is connect, never.isChecked()
+
+
+def _ask_warp(parent) -> bool:
+    """Making the account accepts Cloudflare's terms, so the user says yes first."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Question)
+    box.setWindowTitle(tr("WARP"))
+    box.setText(tr(
+        "sushTun makes a free, anonymous WARP account for this computer. You type nothing in.\n\n"
+        "• Sites will see a Cloudflare address instead of your server's.\n"
+        "• Cloudflare then carries your traffic, and its WARP terms apply:\n"
+        "  cloudflare.com/application/terms"))
+    go = box.addButton(tr("Agree and turn on"), QMessageBox.AcceptRole)
+    box.addButton(QMessageBox.Cancel).setText(tr("Cancel"))
+    box.setDefaultButton(go)
+    box.exec()
+    return box.clickedButton() is go
+
+
+def _warp_down_text() -> str:
+    return tr("WARP is not answering. Turn it off and reconnect.")
 
 
 def _tunnel_device_name() -> str:
@@ -355,10 +379,12 @@ def _saved_proxy_ports(cfgs: dict) -> set[int]:
 
 
 def _running_candidates() -> tuple[str, ...]:
-    """The tags the running config's balancer chooses among, () without one."""
+    """The tags the Automatic line's balancer chooses among, () without one.
+    Not the observatory's list: WARP's tunnels are watched there too."""
     try:
         config = json.loads(paths.runtime_config().read_text(encoding="utf-8"))
-        return tuple(config["observatory"]["subjectSelector"])
+        return next((tuple(b["selector"]) for b in config["routing"]["balancers"]
+                     if b["tag"] == autoroute.BALANCER_TAG), ())
     except (OSError, ValueError, KeyError, TypeError):
         return ()
 
@@ -732,6 +758,10 @@ class MainWindow(QMainWindow):
         self.status_card.set_serverless(bool((self.settings.get("serverless") or {}).get("enabled")))
         self.status_card.serverlessToggled.connect(self._toggle_serverless)
         self.status_card.serverlessOnlyRequested.connect(self._connect_serverless_only)
+        self.status_card.set_warp(bool((self.settings.get("warp") or {}).get("enabled")))
+        self.status_card.warpToggled.connect(self._toggle_warp)
+        self._warp_down_since: float | None = None
+        self._warp_said = False
 
         # btn_cleanup: no longer a standalone button; menu-only in the ⋯
         # menu.  Keep a reference so _set_busy doesn't crash.
@@ -1662,6 +1692,7 @@ class MainWindow(QMainWindow):
 
     def _reset_steering(self) -> None:
         """A new connection, or none: the automatic choice is forgotten."""
+        self._warp_down_since, self._warp_said = None, False
         self._steering, self._steering_read = None, False
         self.routes_page.clear_news()
 
@@ -3422,6 +3453,7 @@ class MainWindow(QMainWindow):
             decision = result.get("decision")
             if decision is not None and steering is self._steering:
                 self._announce_auto(decision)
+            self._watch_warp(result.get("observatory") or {}, now)
             self._sample_routes(result, now)
             self._sync_telemetry(self.conn.is_connected())
 
@@ -3459,6 +3491,47 @@ class MainWindow(QMainWindow):
         if self.conn.state.profile_uid == serverless.ONLY_UID:
             return  # no server to apply it to
         self._needs_reconnect(tr("Serverless turned on") if on else tr("Serverless turned off"))
+
+    def _toggle_warp(self, on: bool) -> None:
+        if on and warp.load() is None:
+            self.status_card.set_warp(False)
+            if not _ask_warp(self):
+                return
+            self.status_card.set_warp(True, working=True)
+            self.log.append_line("WARP: making an account…")
+            self._run_async(lambda: warp.save(warp.register()), self._on_warp_account)
+            return
+        self._set_warp(on)
+
+    def _on_warp_account(self, result=None, error=None) -> None:
+        if error is not None:
+            self.status_card.set_warp(False)
+            self.log.append_line(f"WARP: no account: {error}")
+            QMessageBox.warning(self, tr("WARP"), tr("WARP could not be turned on.") + f"\n\n{error}")
+            return
+        self._set_warp(True)
+
+    def _set_warp(self, on: bool) -> None:
+        self.settings["warp"] = {"enabled": on}
+        app_settings.save(self.settings)
+        self.status_card.set_warp(on)
+        self._needs_reconnect(tr("WARP turned on") if on else tr("WARP turned off"))
+
+    def _watch_warp(self, observatory: dict, now: float) -> None:
+        """With every tunnel dead nothing gets through, and nothing else on the
+        screen would say why. New tunnels often need a second try, so wait first.
+        Said once: a later notice (WARP turned off, say) is not written over."""
+        tunnels = [seen[0] for tag, seen in observatory.items() if tag.startswith(warp.PREFIX)]
+        if not tunnels or any(tunnels):
+            if self._warp_said and self.status_card.notice() == _warp_down_text():
+                self.status_card.hide_reconnect()
+            self._warp_down_since, self._warp_said = None, False
+            return
+        if self._warp_down_since is None:
+            self._warp_down_since = now
+        if now - self._warp_down_since >= WARP_WAIT_S and not self._warp_said:
+            self._warp_said = True
+            self.status_card.show_reconnect(_warp_down_text())
 
     def _connect_serverless_only(self) -> None:
         if self._busy or self.conn.is_connected():

@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.18.1
+
+### Added
+- **WARP behind your server.** Press WARP next to Connect: your traffic goes to your own server, from there to Cloudflare, and then to the site. Sites see a Cloudflare address, not your server's, which helps when a site blocks your server or keeps asking if you are a robot. sushTun makes the free account itself after you agree to Cloudflare's terms.
+- WARP works with one server or a chain. Sites and apps you sent Direct, to Blocked or to another server keep their own line.
+
+### Fixed
+- Persian notices on the connection card were laid out left to right. They now read the right way.
+
+### Notes
+- If WARP dies, traffic waits. It does not fall back to your server's address. sushTun says so after about half a minute, and WARP comes back by itself when it can.
+- Press WARP the first time while connected: the account is made through your server.
+- WARP does not work with Multiplexing, with Serverless only, or with a server that has no encryption of its own. sushTun says which one it is.
+- Checked with a real tunnel on a Linux virtual machine: web, DNS over UDP, a direct and a blocked site, WARP cut off and back, and Xray killed with the kill switch on. Also run in the real app on a Mac: the button, the account, WARP on and off, web and UDP. Not yet run on Windows.
+- WARP costs speed, and how much varies. On one connection the installed app gave 12.8 Mbit/s with WARP and 31.6 without it; test runs outside the app gave 21 to 25 against 28.
+
+<!-- fa -->
+
+### چی اضافه شده
+- **WARP پشت سرور خودت.** دکمه‌ی WARP رو کنار دکمه‌ی اتصال بزن: ترافیکت می‌ره به سرور خودت، از اونجا به کلودفلر و بعد به سایت. سایت‌ها آدرس کلودفلر رو می‌بینن، نه آدرس سرورت رو. وقتی سایتی سرورت رو بسته یا هی می‌پرسه رباتی، به درد می‌خوره. اکانت رایگانش رو هم بعد از این‌که شرایط کلودفلر رو قبول کردی خود برنامه می‌سازه.
+- WARP هم با یه سرور کار می‌کنه هم با زنجیره. سایت‌ها و برنامه‌هایی که گذاشتی روی مستقیم، مسدود یا یه سرور دیگه، روی خط خودشون می‌مونن.
+
+### چی درست شده
+- پیام‌های فارسی کارت اتصال از چپ به راست چیده می‌شدن. حالا درست خونده می‌شن.
+
+### نکته‌ها
+- اگه WARP قطع بشه، ترافیک صبر می‌کنه و با آدرس سرورت بیرون نمی‌ره. بعد از حدود نیم دقیقه برنامه بهت می‌گه، و هر وقت WARP برگرده خودش دوباره کار می‌کنه.
+- بار اول وقتی وصلی WARP رو بزن، چون اکانتش از راه سرورت ساخته می‌شه.
+- WARP با Multiplexing، با «فقط سرورلس» و با سروری که خودش رمزنگاری نداره کار نمی‌کنه. برنامه بهت می‌گه مشکل کدومه.
+- با تونل واقعی روی یه ماشین مجازی لینوکس تست شده: وب، DNS روی UDP، سایت مستقیم و مسدود، قطع و وصل شدن WARP، و کشته شدن Xray با kill switch روشن. روی مک هم توی خود برنامه اجرا شده: دکمه، ساختن اکانت، روشن و خاموش کردن WARP، وب و UDP. روی ویندوز هنوز اجرا نشده.
+- WARP سرعت رو کم می‌کنه و مقدارش ثابت نیست. روی یه اتصال، خود برنامه با WARP حدود ۱۲٫۸ مگابیت داد و بدونش ۳۱٫۶. تست‌های بیرون از برنامه ۲۱ تا ۲۵ در برابر ۲۸ بودن.
+
 ## v0.18.0
 
 ### Added

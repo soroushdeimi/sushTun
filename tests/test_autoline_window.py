@@ -77,7 +77,8 @@ def tags(window) -> list[str]:
 
 
 def connect(window, monkeypatch, auto=True, probed=True) -> Listener:
-    config = {"observatory": {"subjectSelector": tags(window)}} if auto else {}
+    config = {"routing": {"balancers": [
+        {"tag": "auto", "selector": tags(window)}]}} if auto else {}
     paths.runtime_config().write_text(json.dumps(config), encoding="utf-8")
     window.conn.state.save(Interface("eth0", "192.0.2.2", "192.0.2.1"), "203.0.113.1", 7,
                            DnsState(), profile_uid=window.servers[0].uid)

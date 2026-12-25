@@ -188,6 +188,8 @@ DEFAULTS: dict = {
     "places_enabled": False,
     # Serverless entry (core/serverless.py). Off: nothing is rendered for it.
     "serverless": {"enabled": False, "skip_only_warning": False},
+    # Cloudflare WARP behind the server (core/warp.py); the account is warp.json.
+    "warp": {"enabled": False},
     # Kill switch: when on, a connect also installs blackhole routes that are
     # less preferred than the tunnel routes, so the moment the tunnel routes
     # vanish (Xray dies, the app crashes) traffic is dropped instead of

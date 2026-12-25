@@ -7,6 +7,7 @@ launcher) that proves the framing and the size/timeout bounds.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shlex
@@ -404,6 +405,9 @@ def _roundtrip(request: bytes, monkeypatch, *, peer_uid=_UNSET, console_uid=_UNS
         b.sendall(request)
     except (BrokenPipeError, ConnectionResetError):
         pass
+    except OSError as exc:  # macOS also says it this way, when the close is just landing
+        if exc.errno != errno.ENOTCONN:
+            raise
     chunks = []
     while True:
         try:
