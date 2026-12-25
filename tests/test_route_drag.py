@@ -222,3 +222,71 @@ def test_every_line_is_judged_once_per_pick(page, monkeypatch):
     hold(page, "preset:ai", *[page.map.mapToGlobal(QPoint(200 + i, 60 + 4 * i))
                               for i in range(40)])
     assert calls == [1]
+
+
+# -- the automatic line -------------------------------------------------------
+
+
+@pytest.mark.parametrize("by", ["drag", "click", "keys"])
+def test_the_automatic_line_takes_a_site_and_a_group(page, by):
+    for key, what in (("preset:youtube", {"preset": "youtube"}),
+                      ("site:example.com", {"site": "example.com"})):
+        show(page, auto_count=2)
+        button = ticket(page, key)
+        if by == "drag":
+            at = on_line(page, "auto")
+            hold(page, key, at)
+            let_go(page, key, at)
+        elif by == "click":
+            QTest.mouseClick(button, Qt.LeftButton)
+            sheet = page.map.findChild(route_drag.Sheet)
+            QTest.mouseClick(sheet, Qt.LeftButton,
+                             pos=sheet.mapFromGlobal(on_line(page, "auto")))
+        else:
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key_Space)
+            sheet = page.map.findChild(route_drag.Sheet)
+            for _ in range(10):
+                if page.drag.target == "auto":
+                    break
+                QTest.keyClick(sheet, Qt.Key_Down)
+            QTest.keyClick(sheet, Qt.Key_Return)
+        assert owner(page, **what) == ("auto", "")
+        assert page.drag.state == route_drag.IDLE
+
+
+@pytest.mark.parametrize("by", ["drag", "click", "keys"])
+def test_without_two_tested_servers_the_line_offers_the_test(page, by):
+    saved = [*SAVED, {"profile_uid": "", "domains": ["domain:auto.org"],
+                      "enabled": True, "target": "auto"}]
+    show(page, saved, auto_count=1)
+    asked = []
+    page.testRequested.connect(lambda: asked.append(1))
+    button = ticket(page, "preset:youtube")
+    if by == "drag":
+        at = on_line(page, "auto")
+        hold(page, "preset:youtube", at)
+        let_go(page, "preset:youtube", at)
+    else:
+        QTest.mouseClick(button, Qt.LeftButton)
+    sheet = page.map.findChild(route_drag.Sheet)
+    if by == "click":
+        QTest.mouseClick(sheet, Qt.LeftButton, pos=sheet.mapFromGlobal(on_line(page, "auto")))
+    if by == "keys":
+        for _ in range(10):
+            if page.drag.target == "auto":
+                break
+            QTest.keyClick(sheet, Qt.Key_Down)
+    assert page.drag.state == route_drag.PICKED and page.saved == []
+    assert page.pick_bar.label.text() == i18n.tr(
+        "Test your servers first: this needs two that answer.")
+    assert page.pick_bar.btn_test.isVisible()
+    # On the way to the button the reason stays.
+    QTest.mouseMove(sheet, QPoint(sheet.width() // 2, sheet.height() - 2))
+    assert page.pick_bar.btn_test.isVisible()
+    if by == "keys":
+        QTest.keyClick(sheet, Qt.Key_Return)
+    else:
+        QTest.mouseClick(page.pick_bar.btn_test, Qt.LeftButton)
+    assert asked == [1] and page.saved == []
+    assert page.drag.state == route_drag.IDLE and page.pick_bar.btn_test.isHidden()

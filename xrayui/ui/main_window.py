@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import secrets
 import sys
 import threading
@@ -29,9 +30,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, elevate
+from .. import __version__, elevate, paths
 from ..core import (
     alerts,
+    autoroute,
     chain_test,
     chains,
     flowstats,
@@ -345,6 +347,15 @@ def _saved_proxy_ports(cfgs: dict) -> set[int]:
             and not isinstance(item.get("port"), bool)}
 
 
+def _running_candidates() -> tuple[str, ...]:
+    """The tags the running config's balancer chooses among, () without one."""
+    try:
+        config = json.loads(paths.runtime_config().read_text(encoding="utf-8"))
+        return tuple(config["observatory"]["subjectSelector"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
+
+
 def _own_sites(site_routes, uid: str) -> list:
     """The hand-typed sites one server's own item holds. A group's hosts are
     not typed sites, so they are not in here; a direct/block item has no
@@ -489,6 +500,11 @@ class MainWindow(QMainWindow):
         # What the map was last drawn from: gathering it reads files, which a
         # reading every second must not do.
         self._routes_facts_drawn: routes_state.Facts | None = None
+        # The automatic server, for as long as one connection lives; None when
+        # the running config has no automatic route.
+        self._steering: autoroute.Steering | None = None
+        self._steering_read = False
+        self._routes_testing = False
         self._orphan_running = False
         self._orphan_check_pending = False
         self._orphan_check_at = float("-inf")
@@ -803,6 +819,7 @@ class MainWindow(QMainWindow):
         # A drop saved a site route: the window saves the list, refreshes
         # the map and the badges, and shows the receipt.
         self.routes_page.siteRoutesChanged.connect(self._save_site_routes)
+        self.routes_page.testRequested.connect(self._test_my_servers)
         # The receipt's Undo: the exact list from before the drop.
         self.routes_page.undoRequested.connect(self._undo_site_routes)
         # The first-use hint of the strip, dismissed once and remembered.
@@ -1557,6 +1574,7 @@ class MainWindow(QMainWindow):
         ends it, because the tunnel that just came up has proven nothing.
         """
         self._auto_pending = False
+        self._reset_steering()
         self._apply_polling_policy()
         self._refresh_status()
         self._reload_chains()
@@ -1574,8 +1592,11 @@ class MainWindow(QMainWindow):
         # traffic while it is up, else the selected server.
         profile = self._connected_profile() or self._active_profile()
         ping = None
+        results = self.results.load()
+        steering = self._auto_steering()
+        chosen = steering.chooser.current if steering else None
         if profile is not None:
-            delay = (self.results.load().get(profile.uid) or {}).get("delay_ms")
+            delay = (results.get(profile.uid) or {}).get("delay_ms")
             if isinstance(delay, (int, float)) and not isinstance(delay, bool):
                 ping = float(delay)
         lanes = tuple(self.lane_store.list())
@@ -1594,6 +1615,10 @@ class MainWindow(QMainWindow):
             lane_states={uid: status.state for uid, status in said.items()},
             lane_reasons={uid: status.reason for uid, status in said.items()},
             running_lanes=self._running_lanes,
+            auto_count=len(autoroute.pick_candidates(
+                self.store.list(), results, core_cfg=self.settings.get("core"))),
+            auto_tags=steering.chooser.candidates if steering else (),
+            auto_server=self._tag_server(chosen) if chosen else "",
             proxy_items=tuple(self.settings.get("local_proxies") or []),
             site_items=tuple(self.settings.get("site_routes") or []),
             get_profile=self.store.get,
@@ -1604,6 +1629,49 @@ class MainWindow(QMainWindow):
             server_ips=tuple(rec.server_ip for rec in lanes if rec.server_ip),
             hotspot_on=bool((self.settings.get("gateway") or {}).get("enabled")),
         )
+
+    # ── the automatic server ──────────────────────────────────────────────
+
+    def _reset_steering(self) -> None:
+        """A new connection, or none: the automatic choice is forgotten."""
+        self._steering, self._steering_read = None, False
+        self.routes_page.clear_news()
+
+    def _auto_steering(self) -> autoroute.Steering | None:
+        """This connection's Steering, from one read of the config it runs."""
+        if not self._steering_read and not self._busy and self.conn.is_connected():
+            self._steering_read = True
+            tags = _running_candidates()
+            self._steering = autoroute.Steering(tags) if tags else None
+        return self._steering
+
+    def _tag_server(self, tag: str) -> str:
+        """The name of the server behind an outbound tag. O(servers)."""
+        if tag == "proxy":
+            profile = self._connected_profile() or self._active_profile()
+        else:
+            profile = next((p for p in self.store.list()
+                            if siteroutes.outbound_tag(p) == tag), None)
+        return (profile.name or profile.address) if profile is not None else ""
+
+    def _announce_auto(self, decision: autoroute.Decision) -> None:
+        """The line shows the new server, and one quiet line says why."""
+        self._draw_routes()
+        if decision.kind != "all_down" and self.routes_page.can_undo():
+            return  # the map already says it; the user's Undo stays
+        text = tr(decision.reason)
+        server = self._routes_facts_drawn.auto_server
+        if decision.tag is not None and server:
+            text = f"{text} {tr('Now on {server}', server=server)}."
+        self.routes_page.show_news(text, test=decision.kind == "all_down")
+
+    def _test_my_servers(self) -> None:
+        """The existing real delay test, over every saved server."""
+        uids = [p.uid for p in self.store.list()]
+        if uids and self._test_cancel is None:
+            self._routes_testing = True
+            self.routes_page.show_news(tr("Testing your servers…"))
+            self._start_test(uids, True)
 
     def _refresh_routes(self) -> None:
         """Read this machine's network off the UI thread, then draw the map.
@@ -2113,9 +2181,13 @@ class MainWindow(QMainWindow):
         def done(result=None, error=None):
             self._test_cancel = None
             self.profiles.set_testing(False)
-            self.step_label.setText(
-                tr("Test failed: {error}", error=error)
-                if error else tr("Test finished."))
+            text = (tr("Test failed: {error}", error=error)
+                    if error else tr("Test finished."))
+            self.step_label.setText(text)
+            if self._routes_testing:
+                self._routes_testing = False
+                self.routes_page.show_news(text)
+            self._draw_routes()  # tested servers may open the automatic line
 
         self._run_async(work, done)
 
@@ -2859,6 +2931,7 @@ class MainWindow(QMainWindow):
 
     def _on_conn_done(self, result=None, error: str | None = None) -> None:
         self._reconnect_to_active = False
+        self._reset_steering()
         self._set_busy(False)
         # Whatever the tunnel now carries is the reference the quiet bar
         # compares the store with. Read after the run, so it is the tunnel
@@ -3220,6 +3293,8 @@ class MainWindow(QMainWindow):
         at once, which is why _apply_polling_policy also calls this.
         """
         if not connected or self._quitting:
+            if self._steering_read:
+                self._reset_steering()
             self._telemetry_timer.stop()
             self._idle_reads = 0
             # The next tunnel counts from its own zero.
@@ -3254,11 +3329,15 @@ class MainWindow(QMainWindow):
         """One read of Xray's counters, off the UI thread."""
         self._sampling = True
         reader = getattr(self.conn, "telemetry", None)
+        steering = self._auto_steering()
 
         def work():
             from ..core import metrics
 
-            return metrics.query_stats(reader=reader)
+            stats = metrics.query_stats(reader=reader)
+            if stats and steering is not None:
+                stats["decision"] = steering.tick(stats.get("observatory"), time.monotonic())
+            return stats
 
         def done(result=None, error=None):
             self._sampling = False
@@ -3283,6 +3362,9 @@ class MainWindow(QMainWindow):
             self.status_card.set(
                 "used", f"↓ {human_bytes(result['down'])}  "
                         f"↑ {human_bytes(result['up'])}")
+            decision = result.get("decision")
+            if decision is not None and steering is self._steering:
+                self._announce_auto(decision)
             self._sample_routes(result, now)
             self._sync_telemetry(self.conn.is_connected())
 

@@ -107,7 +107,8 @@ def test_the_process_is_asked_only_after_three_failures_and_then_rarely(monkeypa
 
 def test_the_outbounds_reach_the_caller(reader):
     assert metrics.query_stats(reader=reader) == {
-        "up": 5, "down": 100, "outbounds": {"proxy": (4, 90), "direct": (1, 0)}}
+        "up": 5, "down": 100, "outbounds": {"proxy": (4, 90), "direct": (1, 0)},
+        "observatory": {"proxy": (True, 48, 7, 8), "sites-b": (False, 0, 0, 9)}}
 
 
 def test_the_smoothing_does_not_depend_on_the_interval():

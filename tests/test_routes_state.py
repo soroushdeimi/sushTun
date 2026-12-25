@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 
-from xrayui.core import netview
+from xrayui.core import netview, siteroutes
 from xrayui.core.lanes import ovpnrun
 from xrayui.core.lanes import store as store_mod
 from xrayui.core.profiles import Profile
@@ -734,3 +734,57 @@ def test_the_speed_of_every_line_of_one_map_is_answered():
     assert got == {"main": 12.5, "direct": 3.0, "block": None,
                    "lane:L1": 2.0, "proxy:10820": 5.0, "sites:srv": 7.0}
     assert set(got) == {line.key for line in lines}
+
+
+# -- the automatic line -------------------------------------------------------
+
+
+def auto_item(**kw) -> dict:
+    return {"profile_uid": "", "domains": ["domain:example.com"], "enabled": True,
+            "target": "auto", **kw}
+
+
+def auto_of(facts):
+    return next((line for line in lines_of(routes_state.build(facts))
+                 if line.key == "auto"), None)
+
+
+def test_the_automatic_line_needs_two_candidates_or_a_saved_item():
+    server = Profile(uid="a", name="A", protocol="vless", address="203.0.113.1", port=443)
+    assert auto_of(routes_state.Facts(profile=server, auto_count=1)) is None
+    assert auto_of(routes_state.Facts(profile=server, auto_count=2)) is not None
+    saved = auto_of(routes_state.Facts(profile=server, site_items=(auto_item(),)))
+    assert saved.caption == "example.com"
+    assert saved.color not in set(routes_state.FIXED_COLORS.values()) | set(routes_state.COLORS)
+
+
+def test_the_automatic_line_says_what_it_is_on():
+    off = auto_of(routes_state.Facts(auto_count=2, site_items=()))
+    assert off is None  # a first run draws nothing
+    server = Profile(uid="a", name="A", protocol="vless", address="203.0.113.1", port=443)
+    off = auto_of(routes_state.Facts(profile=server, auto_count=2))
+    assert off.caption == "Always the best server"
+    assert off.detail == "Picks when you connect"
+    on = auto_of(routes_state.Facts(profile=server, auto_count=2, connected=True,
+                                    auto_server="Frankfurt"))
+    assert on.detail == "Now on Frankfurt" and on.state == "up"
+
+
+def test_an_automatic_item_makes_no_server_line_and_no_badge():
+    state = routes_state.build(routes_state.Facts(site_items=(auto_item(),)))
+    assert [k for k in keys_of(state) if k.startswith("sites:")] == []
+    assert routes_state.server_uses([], [auto_item()]) == {}
+
+
+def test_the_automatic_speed_is_what_no_other_line_owns():
+    server = Profile(uid="b", name="B", protocol="vless", address="203.0.113.2", port=443)
+    own = siteroutes.outbound_tag(server)
+    facts = routes_state.Facts(
+        connected=True, auto_tags=("proxy", own, "sites-c"),
+        site_items=(auto_item(), {"profile_uid": "b", "domains": ["domain:x.org"]}),
+        get_profile={"b": server}.get)
+    lines = routes_state.build(facts).lines
+    rates = routes_state.line_rates(facts, lines, {"proxy": 1.0, own: 2.0, "sites-c": 4.0})
+    assert rates["main"] == 1.0
+    assert rates["sites:b"] == 2.0
+    assert rates["auto"] == 4.0

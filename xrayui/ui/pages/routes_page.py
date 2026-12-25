@@ -46,6 +46,7 @@ class RoutesPage(QWidget):
     networkDetailsRequested = Signal()
     openPageRequested = Signal(str)
     reconnectRequested = Signal()   # the quiet bar's button
+    testRequested = Signal()        # "Test my servers"
     # A saved site route changed, by the drag: the window saves the list,
     # refreshes the map and the badges, and offers the reconnect.
     siteRoutesChanged = Signal(list, str)  # the list, what the receipt says
@@ -122,6 +123,7 @@ class RoutesPage(QWidget):
         self._drag.dropped.connect(self._site_dropped)
         self._drag.anotherRequested.connect(self._choose_server)
         self._drag.started.connect(self._first_picked)
+        self._drag.testRequested.connect(self.testRequested)
         self.tickets.addressEntered.connect(lambda host: self._drag.pick(f"site:{host}"))
 
         # A file dropped anywhere on the page. AcceptDrops is on the page, not
@@ -185,6 +187,12 @@ class RoutesPage(QWidget):
         self.btn_receipt_reconnect.setObjectName("Primary")
         self.btn_receipt_reconnect.clicked.connect(self.reconnectRequested)
         receipt_row.addWidget(self.btn_receipt_reconnect)
+        self.btn_receipt_test = QPushButton(tr("Test my servers"))
+        self.btn_receipt_test.setObjectName("Primary")
+        self.btn_receipt_test.clicked.connect(self.testRequested)
+        self.btn_receipt_test.hide()
+        receipt_row.addWidget(self.btn_receipt_test)
+        self._news = False   # the bar holds news, not a saved change
         outer.addWidget(self.receipt)
 
         # -- the map in a sunken frame, like the Servers table's; the
@@ -327,7 +335,8 @@ class RoutesPage(QWidget):
     def show_receipt(self, text: str, connected: bool = False,
                      undo: bool = True) -> None:
         """What a drop saved, and when it takes effect. "" hides the bar."""
-        self._receipt_text = text
+        self._receipt_text, self._news = text, False
+        self.btn_receipt_test.hide()
         when = tr("It takes effect after a reconnect.") if connected \
             else tr("It applies the next time you connect.")
         self.receipt_label.setText(f"{text} {when}")
@@ -335,9 +344,27 @@ class RoutesPage(QWidget):
         self.btn_receipt_reconnect.setVisible(connected)
         self.receipt.setVisible(bool(text))
 
+    def show_news(self, text: str, test: bool = False) -> None:
+        """One quiet line in the receipt's place: nothing to undo or apply."""
+        self._news = True
+        self.receipt_label.setText(text)
+        self.btn_undo.hide()
+        self.btn_receipt_reconnect.hide()
+        self.btn_receipt_test.setVisible(test)
+        self.receipt.show()
+
+    def can_undo(self) -> bool:
+        """A saved change still offers its Undo in the bar."""
+        return not self.receipt.isHidden() and not self.btn_undo.isHidden()
+
+    def clear_news(self) -> None:
+        if self._news:
+            self._news = False
+            self.receipt.hide()
+
     def receipt_applied(self) -> None:
         """The running tunnel carries it now."""
-        if not self.receipt.isHidden():
+        if not self.receipt.isHidden() and not self._news:
             self.receipt_label.setText(f"✓ {self._receipt_text} {tr('It is active now.')}")
             self.btn_receipt_reconnect.setVisible(False)
 

@@ -21,12 +21,13 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QPen  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from xrayui.i18n import ltr, set_language, tr  # noqa: E402
 from xrayui.ui import route_map, theme  # noqa: E402
+from xrayui.ui.route_map import stop_rows  # noqa: E402
 from xrayui.ui.routes_model import MapState, RouteLine  # noqa: E402
 
 
@@ -1392,3 +1393,13 @@ def test_less_motion_means_no_dots_but_still_the_number(qapp, monkeypatch):
     widget = _moving({"k0": 20.0})
     assert widget._moving_keys == [] and not widget._timer.isActive()
     assert widget._speed_text("k0")
+
+
+def test_a_long_speed_and_detail_take_two_rows_instead_of_cutting_the_detail(qapp):
+    metrics = QFontMetrics(QFont())
+    speed, detail = "11.5 Mbit/s", "Now on Amsterdam"
+    wide = metrics.horizontalAdvance(f"{speed} · {detail}") + 1
+    assert stop_rows(speed, detail, metrics, wide, True) == [f"{speed} · {detail}"]
+    assert stop_rows(speed, detail, metrics, wide - 20, True) == [detail, speed]
+    assert stop_rows(speed, detail, metrics, wide - 20, False) == [f"{speed} · {detail}"]
+    assert stop_rows("", "", metrics, wide, True) == []

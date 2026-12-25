@@ -386,6 +386,16 @@ def layout(state: MapState, width: int, height: int,
                      hotspot=QPointF(guest_x, guest_y))
 
 
+def stop_rows(speed: str, detail: str, metrics: QFontMetrics, width: float,
+              tall: bool) -> list[str]:
+    """The small rows under an end's name: speed and detail on one, or the
+    detail above the speed when one row would cut it off. O(text)."""
+    joined = " · ".join(filter(None, (speed, detail)))
+    if tall and speed and detail and metrics.horizontalAdvance(joined) > width:
+        return [detail, speed]
+    return [joined] if joined else []
+
+
 def _caption_rect(label_x: float, exit_y: float, text: str,
                   metrics: QFontMetrics, main: bool, end: float) -> QRectF:
     """The caption's box: it starts at `label_x`, is as wide as its text and
@@ -1482,14 +1492,14 @@ class RouteMap(QWidget):
         small = QFont(self.font())
         small.setPixelSize(CAPTION_SMALL)
         small_metrics = QFontMetrics(small)
-        # The name and the detail are centred on the line together.
         detail = line.detail if not map_layout.dense else ""
-        y = box.center().y() - (metrics.height()
-                                + (small_metrics.height() if detail else 0)) / 2
-        # The speed joins the detail's row, right under its own name. A line
-        # without a detail has it there alone, and its name does not move.
         speed = self._speed_text(line.key)
-        detail = " · ".join(filter(None, (speed, detail)))
+        rows = stop_rows(speed, detail, small_metrics, name_width,
+                         box.height() >= END_BLOCK_HEIGHT)
+        # The name and the detail are centred on the line together; a speed
+        # without a detail sits under the name and does not move it.
+        centred = len(rows) if detail else 0
+        y = box.center().y() - (metrics.height() + centred * small_metrics.height()) / 2
         if line.country:
             pix = flags.flag_pixmap(line.country, FLAG_W, FLAG_H)
             if pix is not None:
@@ -1513,14 +1523,14 @@ class RouteMap(QWidget):
             else Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter
         painter.drawText(QRectF(tx, y, text_width, metrics.height()),
                          align, elided)
-        if detail:
-            painter.setFont(small)
-            detail = small_metrics.elidedText(detail, Qt.ElideRight,
-                                              int(name_width))
-            painter.setPen(QColor(MUTED))
-            painter.drawText(QRectF(start if not rtl else start - name_width,
-                                    y + metrics.height(), name_width,
-                                    small_metrics.height()), align, detail)
+        painter.setFont(small)
+        painter.setPen(QColor(MUTED))
+        for index, row in enumerate(rows):
+            painter.drawText(
+                QRectF(start if not rtl else start - name_width,
+                       y + metrics.height() + index * small_metrics.height(),
+                       name_width, small_metrics.height()),
+                align, small_metrics.elidedText(row, Qt.ElideRight, int(name_width)))
 
     def _paint_guest_label(self, painter: QPainter, map_layout: MapLayout,
                            rtl: bool) -> None:

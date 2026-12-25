@@ -2919,4 +2919,23 @@ TRANSLATIONS_FA: dict[str, str] = {
         "یه بلیت رو بگیر و بکش روی یه خط.",
     "This server no longer exists.": "این سرور دیگه وجود نداره.",
     "Another server...": "یه سرور دیگه...",
+
+    # -- the automatic line -------------------------------------------------
+    "Always the best server": "همیشه بهترین سرور",
+    "Now on {server}": "الان روی {server}",
+    "Picks when you connect": "وقتی وصل شی انتخاب می‌کنه",
+    "Test my servers": "سرورهام رو تست کن",
+    "Test your servers first: this needs two that answer.":
+        "اول سرورهات رو تست کن: دست‌کم دو تا باید جواب بدن.",
+    "{name} always goes through the best server.":
+        "{name} همیشه از بهترین سرور رد می‌شه.",
+    "{name} is on the automatic line.": "{name} رفت روی خط خودکار.",
+    "Testing your servers…": "دارم سرورهات رو تست می‌کنم…",
+    "Picked a server for you.": "یه سرور برات انتخاب شد.",
+    "Your server stopped answering, so sushTun moved to another one.":
+        "سرورت دیگه جواب نمی‌داد، sushTun رفت سراغ یکی دیگه.",
+    "Another server has been clearly faster for a while, so sushTun moved to it.":
+        "یه سرور دیگه مدتیه خیلی سریع‌تره، sushTun رفت سراغ اون.",
+    "None of your servers is answering. sushTun stays put and keeps trying.":
+        "هیچ‌کدوم از سرورهات جواب نمی‌دن. sushTun همین‌جا می‌مونه و دوباره امتحان می‌کنه.",
 }

@@ -54,6 +54,7 @@ class Offer:
     sentence: str = ""                   # before the drop, or why it may not
     new_site_routes: list | None = None  # the list to save
     receipt: str = ""                    # after the drop
+    test: bool = False                   # refused until the servers are tested
 
 
 class Sheet(QWidget):
@@ -161,6 +162,7 @@ class PickBar(QFrame):
 
     chosen = Signal(str)
     cancelled = Signal()
+    testAsked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -175,6 +177,11 @@ class PickBar(QFrame):
         self.label = QLabel("")
         self.label.setWordWrap(True)
         row.addWidget(self.label, 1)
+        self.btn_test = self._button(tr("Test my servers"))
+        self.btn_test.setObjectName("Primary")
+        self.btn_test.clicked.connect(self.testAsked)
+        self.btn_test.hide()
+        row.addWidget(self.btn_test)
         self.targets: dict[str, QPushButton] = {}
         for key, text in ((ANOTHER_KEY, tr("Another server...")),
                           (BLOCK_KEY, tr("Block it"))):
@@ -201,8 +208,9 @@ class PickBar(QFrame):
                 return key
         return ""
 
-    def show_target(self, key: str, sentence: str) -> None:
+    def show_target(self, key: str, sentence: str, test: bool = False) -> None:
         self.label.setText(sentence)
+        self.btn_test.setVisible(test)
         for name, button in self.targets.items():
             button.setProperty("aimed", name == key)
             button.style().unpolish(button)
@@ -216,6 +224,7 @@ class RouteDrag(QObject):
     anotherRequested = Signal(str)         # ticket: the page shows the servers
     started = Signal(str)
     cancelled = Signal()
+    testRequested = Signal()
 
     def __init__(self, strip, map: QWidget, bar: PickBar,
                  judge: Callable[[str, Iterable[str]], dict[str, Offer]],
@@ -237,6 +246,7 @@ class RouteDrag(QObject):
         self._sheet.cancelled.connect(self.cancel)
         bar.chosen.connect(self._drop)
         bar.cancelled.connect(self.cancel)
+        bar.testAsked.connect(self._ask_test)
 
     @property
     def state(self) -> str:
@@ -289,6 +299,7 @@ class RouteDrag(QObject):
         self._map.set_pick(None)
         self._sheet.hide()
         self._bar.hide()
+        self._bar.btn_test.hide()
         self._strip.set_picked(None)
         self._strip.focus_ticket(key)
 
@@ -325,7 +336,10 @@ class RouteDrag(QObject):
         self._press = None
         if self._state == AIMING:
             self._aim(at)
-            self._drop(self._target)
+            if self._needs_test(self._target):
+                self._state = PICKED  # stays up, so the button can be pressed
+            else:
+                self._drop(self._target)
 
     # -- the mouse, free: the sheet gets the events --------------------------
 
@@ -347,6 +361,13 @@ class RouteDrag(QObject):
     def _allowed(self, key: str) -> bool:
         return key in self._offers and self._offers[key].allowed
 
+    def _needs_test(self, key: str) -> bool:
+        return key in self._offers and self._offers[key].test
+
+    def _ask_test(self) -> None:
+        self.cancel()
+        self.testRequested.emit()
+
     def _aim(self, at: QPoint) -> None:
         pos = self._map.mapFromGlobal(at)
         key = self._bar.target_at(at)
@@ -363,8 +384,12 @@ class RouteDrag(QObject):
         side = 1 if self._map.layoutDirection() == Qt.RightToLeft else -1
         self._sheet.draw(self._source_point(), end or pos,
                          side * WIRE_ASIDE if end is not None else 0.0)
-        self._bar.show_target(
-            key, self._offers[key].sentence if key else tr("Pick a line for it."))
+        # Off every line, the reason and its button stay: the pointer is on
+        # its way to them.
+        if key:
+            self._bar.show_target(key, self._offers[key].sentence, self._needs_test(key))
+        elif self._bar.btn_test.isHidden():
+            self._bar.show_target(key, tr("Pick a line for it."))
         self._reveal(end or pos)
 
     def _reveal(self, point: QPointF | None) -> None:
@@ -375,13 +400,18 @@ class RouteDrag(QObject):
             area.ensureVisible(int(point.x()), int(point.y()), 0, 40)
 
     def _step(self, by: int) -> None:
-        keys = [key for key in self._offers if self._allowed(key)]
+        keys = [key for key in self._offers
+                if self._allowed(key) or self._needs_test(key)]
         if self._state == PICKED and keys:
             at = keys.index(self._target) if self._target in keys else (-1 if by > 0 else 0)
             self._show(keys[(at + by) % len(keys)])
 
     def _accept(self) -> None:
-        if self._state == PICKED and self._target:
+        if self._state != PICKED or not self._target:
+            return
+        if self._needs_test(self._target):
+            self._ask_test()
+        else:
             self._drop(self._target)
 
     def _source_point(self) -> QPointF:
@@ -477,6 +507,15 @@ def _offer(facts, it: _Subject, key: str) -> Offer:
             before = tr("{name} opens without the VPN.", name=it.name)
             after = tr("{name} will open without the VPN.", name=it.name)
         return Offer(True, before, _moved(facts, it, key), after)
+    if key == "auto":
+        if it.owner is not None and it.owner[0] == "auto":
+            return Offer(False, tr("It is already here."))
+        if facts.auto_count < 2:
+            return Offer(False, tr("Test your servers first: this needs two that answer."),
+                         test=True)
+        return Offer(True, tr("{name} always goes through the best server.", name=it.name),
+                     _moved(facts, it, "auto"),
+                     tr("{name} is on the automatic line.", name=it.name))
     uid = _server_of(facts, key)
     if uid is None:
         return Offer(False)

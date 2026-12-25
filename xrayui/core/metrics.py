@@ -202,7 +202,8 @@ def _query_stats_process(port: int) -> dict | None:
 
 
 def query_stats(reader=None, port: int = STATS_API_PORT) -> dict | None:
-    """Total inbound traffic since connect, in up/down bytes.
+    """Total inbound traffic since connect, in up/down bytes, with the
+    outbounds apart and, from the listener only, the observatory.
 
     Reads the metrics listener through *reader* while it answers; the process
     call is the fallback, and only after FALLBACK_AFTER reads in a row failed
@@ -214,7 +215,7 @@ def query_stats(reader=None, port: int = STATS_API_PORT) -> dict | None:
             _STATE["fails"] = 0
             _STATE["at"] = time.monotonic()
             return {"up": sample.inbound[0], "down": sample.inbound[1],
-                    "outbounds": sample.outbound}
+                    "outbounds": sample.outbound, "observatory": sample.observatory}
         _STATE["fails"] += 1
         now = time.monotonic()
         if (_STATE["fails"] < FALLBACK_AFTER

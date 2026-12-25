@@ -6,7 +6,7 @@ the local proxies, the site routes, the routing settings, the netview
 snapshot (when one was read) and the hotspot -- and returns one `MapState`.
 
 The drawing order is fixed: blocked, external VPN, lanes, main, direct,
-proxies. A line that is off keeps its place, so a state change never moves a
+automatic, proxies. A line that is off keeps its place, so a state change never moves a
 line. Inside one role the stored order is kept.
 
 No number is invented: no ping known means no ping shown, and no device
@@ -31,7 +31,7 @@ from .theme import WARN
 
 # The drawing order. "proxy" is last and covers both the local proxy ports
 # and the site routes.
-ORDER = ("block", "external", "lane", "main", "direct", "proxy")
+ORDER = ("block", "external", "lane", "main", "direct", "auto", "proxy")
 
 # The line colours the detail panel offers, in the order it offers them.
 # A colour another line already holds is disabled there, with its owner's
@@ -41,6 +41,8 @@ LINE_HEX = {"purple": "#bf5af2", "pink": "#ff375f", "indigo": "#5e5ce6", "warn":
 
 # The fixed lines keep their colour and never take one away from a lane.
 FIXED_COLORS = {"main": "accent", "direct": "muted", "block": "muted"}
+# No swatch and no free colour is teal, so no line ever takes it from "auto".
+AUTO_COLOR = "teal"
 
 
 @dataclass
@@ -83,6 +85,12 @@ class Facts:
     lan_subnets: tuple[str, ...] = ()
     foreign_routes: tuple[tuple[str, str], ...] = ()
     server_ips: tuple[str, ...] = ()
+
+    # The automatic line: how many saved servers could be candidates, the
+    # outbound tags the running balancer chooses among, and the chosen name.
+    auto_count: int = 0
+    auto_tags: tuple[str, ...] = ()
+    auto_server: str = ""
 
     hotspot_on: bool = False
     hotspot_devices: int | None = None
@@ -183,6 +191,11 @@ def lane_note(facts: Facts, record: store_mod.LaneRecord) -> str:
 # -- the lines ---------------------------------------------------------------
 
 
+def _bare_domain(entry) -> str:
+    """The matcher's own prefix is for Xray, not for reading."""
+    return str(entry).removeprefix("domain:").removeprefix("full:")
+
+
 def _target_names(facts: Facts, target: str) -> list[str]:
     """The names the saved site items of one target carry: their hand-typed
     sites and their groups, translated."""
@@ -192,7 +205,7 @@ def _target_names(facts: Facts, target: str) -> list[str]:
             continue
         if item.get("enabled", True) is False:
             continue
-        out.extend(str(d) for d in (item.get("domains") or []) if d)
+        out.extend(_bare_domain(d) for d in (item.get("domains") or []) if d)
         out.extend(_preset_names(item))
     return _unique(out)
 
@@ -307,6 +320,33 @@ def direct_line(facts: Facts) -> RouteLine:
     )
 
 
+def auto_line(facts: Facts) -> RouteLine | None:
+    """The automatic line, while two servers could carry it or a saved item
+    asks for it. O(items)."""
+    saved = any(isinstance(item, dict) and item.get("target") == "auto"
+                for item in facts.site_items)
+    if not saved and facts.auto_count < 2:
+        return None
+    groups = _target_names(facts, "auto")
+    if not facts.connected:
+        detail = tr("Picks when you connect")
+    elif facts.auto_server:
+        detail = tr("Now on {server}", server=facts.auto_server)
+    else:
+        detail = ""
+    caption = summarise(groups) or tr("Always the best server")
+    return RouteLine(
+        key="auto",
+        role="auto",
+        name=tr("Automatic"),
+        caption=caption,
+        detail=detail,
+        color=AUTO_COLOR,
+        state="up" if facts.connected else "off",
+        full=" · ".join(groups) or caption,
+    )
+
+
 def proxy_lines(facts: Facts) -> list[RouteLine]:
     """One line per saved local proxy port, in the stored order. The port is
     the whole point of the line, so it is shown and never hidden."""
@@ -348,24 +388,20 @@ def _preset_names(item) -> list[str]:
 def site_lines(facts: Facts) -> list[RouteLine]:
     """One line per saved site route, in the stored order. A route whose
     server was deleted keeps its line: its sites still go nowhere, and
-    dropping it would hide that. A direct/block item has no server line: its
-    names join the Direct and the Blocked lines' captions instead."""
+    dropping it would hide that. A direct/block/auto item has no server line:
+    its names join the Direct, Blocked or Automatic line instead."""
     out: list[RouteLine] = []
     for index, item in enumerate(facts.site_items):
         if not isinstance(item, dict):
             continue
-        # The matcher's own prefix is for Xray, not for reading.
-        domains = [str(d).removeprefix("domain:").removeprefix("full:")
-                   for d in (item.get("domains") or []) if d]
+        domains = [_bare_domain(d) for d in (item.get("domains") or []) if d]
         groups = _preset_names(item)
         if not domains and not groups:
             continue
         uid = item.get("profile_uid") or ""
         profile = facts.get_profile(uid) if facts.get_profile is not None else None
-        if item.get("target") in ("direct", "block"):
-            # No server of its own: the Direct and the Blocked lines carry
-            # these names (blocked_line/direct_line read them off the items).
-            continue
+        if item.get("target") in ("direct", "block", "auto"):
+            continue  # no server of its own: its shared line carries it
         name = (profile.name if profile is not None else "") or uid or tr("Nowhere")
         shown = groups + domains
         out.append(RouteLine(
@@ -395,7 +431,7 @@ def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
     for index, item in enumerate(site_items):
         if not isinstance(item, dict) or item.get("enabled", True) is False:
             continue
-        if item.get("target") in ("direct", "block"):
+        if item.get("target") in ("direct", "block", "auto"):
             continue
         uid = item.get("profile_uid")
         count = len([d for d in item.get("domains") or [] if d])
@@ -442,6 +478,8 @@ def line_rates(facts: Facts,
     running server's own `proxy`, which the main line also reads -- goes to
     the line that really owns it, the one that names that server, and the
     other reads None rather than the same number twice.
+
+    "auto" reads the candidates' tags that no other line owns.
 
     A tag Xray reported no speed for (its outbound is not in the counters)
     leaves its line at None too: no reading is not a zero.
@@ -521,6 +559,8 @@ def _tags_of(facts: Facts, line: RouteLine) -> list[str]:
         return ["proxy"]
     if line.key == "direct":
         return ["direct"]
+    if line.key == "auto":
+        return list(facts.auto_tags)
     return _own_tags(facts, line)
 
 
@@ -611,6 +651,9 @@ def build(facts: Facts, snapshot: netview.Snapshot | None = None) -> MapState:
     lines.extend(lane_lines(facts))
     lines.append(main_line(facts))
     lines.append(direct_line(facts))
+    automatic = auto_line(facts)
+    if automatic is not None:
+        lines.append(automatic)
     lines.extend(proxy_lines(facts))
     lines.extend(site_lines(facts))
     # The order above, kept inside each role: a line never changes place
