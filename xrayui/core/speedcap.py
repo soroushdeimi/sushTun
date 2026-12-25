@@ -108,7 +108,8 @@ def _default_opener():
     return geo_exit.build_opener(None)
 
 
-def pick_url(opener=None, timeout: float = 6.0) -> str | None:
+def pick_url(opener=None, timeout: float = 6.0,
+             cancel: threading.Event | None = None) -> str | None:
     """The first URL that answers 200 or 206 and yields at least 64 KiB.
 
     Never raises: a dead host, an answer that is not 200 or 206, or a body
@@ -117,6 +118,8 @@ def pick_url(opener=None, timeout: float = 6.0) -> str | None:
     """
     handle = opener if opener is not None else _default_opener()
     for url in URLS:
+        if cancel is not None and cancel.is_set():
+            return None
         try:
             with handle.open(url, timeout=timeout) as resp:
                 if getattr(resp, "status", None) not in (200, 206):
@@ -217,16 +220,19 @@ def run(on_step, cancel: threading.Event, *, opener=None) -> Report:
     `on_step` once per completed step.
     """
     handle = opener if opener is not None else _default_opener()
-    url = pick_url(opener=handle)
+    url = pick_url(opener=handle, cancel=cancel)
     if url is None:
         return Report((), UNKNOWN, "no candidate URL answered")
-    budget = Budget(MAX_BYTES)
+    left = MAX_BYTES
     steps: list[Step] = []
-    for connections in STEPS:
-        if cancel.is_set() or budget.room() <= 0:
+    for index, connections in enumerate(STEPS):
+        if cancel.is_set() or left <= 0:
             break
+        # An even share of what is left, so a fast first step cannot use it all.
+        budget = Budget(left // (len(STEPS) - index))
         step = measure(url, connections, STEP_S, budget=budget, cancel=cancel,
                        opener=handle)
+        left -= budget.used
         steps.append(step)
         on_step(step)
     return Report(tuple(steps), verdict(steps))

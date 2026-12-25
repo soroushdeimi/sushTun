@@ -396,18 +396,22 @@ def test_run_stops_early_on_cancel():
         server.close()
 
 
-def test_run_stops_when_the_budget_is_used():
+def test_a_fast_first_step_leaves_data_for_the_others():
     server = _Server(rate=250_000, body=b"a" * (64 * CHUNK))
     seen: list[speedcap.Step] = []
     original = (speedcap.URLS, speedcap.STEP_S, speedcap.MAX_BYTES)
     speedcap.URLS = (server.url,)
     speedcap.STEP_S = 5.0
-    speedcap.MAX_BYTES = 2 * speedcap.CHUNK  # two chunks: one step, then stop
+    speedcap.MAX_BYTES = 9 * speedcap.CHUNK
     try:
         report = speedcap.run(seen.append, threading.Event(),
                               opener=_direct_opener())
-        assert len(report.steps) == 1
-        assert report.steps[0].bytes <= 3 * speedcap.CHUNK  # one read overshoot
+        assert [step.connections for step in report.steps] == list(speedcap.STEPS)
+        # Over its share by one chunk per connection at most.
+        left = 9 * speedcap.CHUNK
+        for parts, step in zip((3, 2, 1), report.steps, strict=True):
+            assert 0 < step.bytes <= left // parts + step.connections * speedcap.CHUNK
+            left -= step.bytes
     finally:
         speedcap.URLS, speedcap.STEP_S, speedcap.MAX_BYTES = original
         server.close()
@@ -421,3 +425,13 @@ def test_the_module_defaults_are_the_measured_ones():
         "https://dl.google.com/go/go1.23.0.linux-amd64.tar.gz",
         "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz")
     assert all(url.startswith("https://") for url in speedcap.URLS)
+
+
+def test_a_cancelled_search_opens_no_address():
+    class Opener:
+        def open(self, *_args, **_kwargs):
+            raise AssertionError("opened after cancel")
+
+    cancel = threading.Event()
+    cancel.set()
+    assert speedcap.pick_url(opener=Opener(), cancel=cancel) is None

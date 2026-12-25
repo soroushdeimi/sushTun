@@ -2938,4 +2938,31 @@ TRANSLATIONS_FA: dict[str, str] = {
         "یه سرور دیگه مدتیه خیلی سریع‌تره، sushTun رفت سراغ اون.",
     "None of your servers is answering. sushTun stays put and keeps trying.":
         "هیچ‌کدوم از سرورهات جواب نمی‌دن. sushTun همین‌جا می‌مونه و دوباره امتحان می‌کنه.",
+    # -- speed_dialog.py --------------------------------------------------
+    "Why am I slow?": "چرا سرعتم کمه؟",
+    "Start": "شروع",
+    "Measuring your speed through {server} takes about 20 seconds and uses up to {mb} MB.":
+        "اندازه گرفتن سرعتت از طریق {server} حدود 20 ثانیه طول می‌کشه و حداکثر {mb} مگابایت مصرف می‌کنه.",
+    "You are not connected, so this measures your plain internet without the tunnel; it takes about 20 seconds and uses up to {mb} MB.":
+        "وصل نیستی، پس اینترنت خودت رو بدون تونل اندازه می‌گیره؛ حدود 20 ثانیه طول می‌کشه و حداکثر {mb} مگابایت مصرف می‌کنه.",
+    "One download alone": "یه دانلود تنها",
+    "{n} downloads at once": "{n} دانلود هم‌زمان",
+    "Measuring…": "دارم اندازه می‌گیرم…",
+    "Each download is slow, but many together are fast.":
+        "هر دانلود تکی کنده، ولی چند تا با هم سریع‌ان.",
+    "“Fix it” lets this server use {n} connections at once. You need to reconnect afterwards.":
+        "«درستش کن» اجازه می‌ده این سرور {n} اتصال هم‌زمان داشته باشه. بعدش باید دوباره وصل شی.",
+    "Fix it": "درستش کن",
+    "Test my other servers": "بقیه‌ی سرورهام رو تست کن",
+    "This was your plain internet, without the tunnel.":
+        "این اینترنت خودت بود، بدون تونل.",
+    "This server or your internet gives no more than {speed} right now.":
+        "این سرور یا اینترنتت الان بیشتر از {speed} نمی‌ده.",
+    "Your internet gives no more than {speed} right now, measured without the tunnel.":
+        "اینترنتت الان بیشتر از {speed} نمی‌ده (بدون تونل اندازه گرفته شد).",
+    "I could not tell what is slowing you down.":
+        "نتونستم بفهمم چی سرعتت رو کم کرده.",
+    "Changed. Reconnect for it to take effect.":
+        "عوض شد. برای اینکه اعمال شه دوباره وصل شو.",
+    "The setting could not be changed.": "تنظیم عوض نشد.",
 }
