@@ -574,3 +574,116 @@ def test_xray_test_accepts_every_group_on_its_own_target(tmp_path, monkeypatch):
     ], include_tun=False)
     assert logged == []
     assert xraycheck.check_config(json.dumps(out)) is None
+
+
+# -- the automatic target -------------------------------------------------------------
+def _auto_render(candidates, items=None, **kw):
+    """Render the saved items with *candidates* on every automatic route."""
+    real = siteroutes.prepare
+
+    def filled(saved, get_profile):
+        routes, warnings = real(saved, get_profile)
+        for route in routes:
+            if route.target == "auto":
+                route.candidates = list(candidates)
+        return routes, warnings
+
+    siteroutes.prepare = filled
+    try:
+        return _render(items=items or AUTO_ITEMS, **kw)
+    finally:
+        siteroutes.prepare = real
+
+
+def _server(uid, host):
+    return Profile(**{**DE.__dict__, "uid": uid, "name": uid, "address": host})
+
+
+AUTO_ITEMS = [{"target": "auto", "domains": ["youtube.com"], "presets": ["ai"]},
+              {"profile_uid": "de1", "domains": ["example.org"]}]
+
+
+def test_assign_release_and_owner_take_the_automatic_target():
+    items = siteroutes.assign([], site="youtube.com", target="auto")
+    items = siteroutes.assign(items, preset="ai", target="auto", profile_uid="ignored")
+    assert len(items) == 1
+    assert siteroutes.owner(items, site="youtube.com")[0] == "auto"
+    assert siteroutes.release(siteroutes.release(items, site="youtube.com"),
+                              preset="ai") == []
+    routes, warnings = _prepare(items + [{"profile_uid": "de1",
+                                          "domains": ["youtube.com"]}])
+    assert routes[0].target == "auto" and routes[0].profile is None
+    assert warnings == ["Site route: 'domain:youtube.com' already goes through "
+                        "the automatic line."]
+
+
+def test_automatic_sites_share_one_balancer_over_their_candidates():
+    other = _server("nl1", "nl.example")
+    cfg, _, logged = _auto_render([MAIN, DE, other])
+    assert not logged
+    tags = ["proxy", "sites-de1", "sites-nl1"]
+    assert cfg["routing"]["balancers"] == [{
+        "tag": "auto", "selector": tags, "strategy": {"type": "leastPing"},
+        "fallbackTag": "proxy"}]
+    assert cfg["observatory"] == {
+        "subjectSelector": tags, "probeURL": siteroutes.PROBE_URL,
+        "probeInterval": "60s", "enableConcurrency": True}
+    assert cfg["api"]["services"] == ["StatsService", "RoutingService"]
+    assert [o["tag"] for o in cfg["outbounds"]].count("sites-de1") == 1
+    balanced = [r for r in cfg["routing"]["rules"] if r.get("balancerTag") == "auto"]
+    assert len(balanced) >= 2 and not any("outboundTag" in r for r in balanced)
+
+
+def test_no_automatic_item_leaves_the_config_without_any_balancer():
+    cfg, _, _ = _render(items=AUTO_ITEMS[1:])
+    assert "observatory" not in cfg and "balancers" not in cfg["routing"]
+    assert cfg["api"]["services"] == ["StatsService"]
+
+
+def test_no_candidate_keeps_the_sites_on_the_main_server():
+    for candidates in ([], [PLAIN]):
+        cfg, _, logged = _auto_render(candidates)
+        assert "observatory" not in cfg and cfg["api"]["services"] == ["StatsService"]
+        rule = next(r for r in cfg["routing"]["rules"]
+                    if "domain:youtube.com" in r.get("domain", []))
+        assert rule["outboundTag"] == "proxy" and "balancerTag" not in rule
+        assert any("no server is ready" in line for line in logged)
+
+
+def test_a_tag_that_starts_another_tag_never_pulls_in_a_stranger():
+    short, long = _server("ab", "ab.example"), _server("abc", "abc.example")
+    items = [AUTO_ITEMS[0], {"profile_uid": "abc", "domains": ["example.org"]}]
+    PROFILES["abc"] = long
+    try:
+        cfg, _, _ = _auto_render([short, DE], items)
+    finally:
+        del PROFILES["abc"]
+    tags = cfg["observatory"]["subjectSelector"]
+    assert tags == cfg["routing"]["balancers"][0]["selector"] == ["sites-de1"]
+    every = [o["tag"] for o in cfg["outbounds"]]
+    assert [t for t in every if any(t.startswith(s) for s in tags)] == tags
+
+
+def test_automatic_candidates_reach_the_firewall_list():
+    routes, _ = _prepare(AUTO_ITEMS)
+    routes[0].candidates = [MAIN, DE]
+    assert connection._extra_profiles([], routes) == [MAIN, DE]
+
+
+def test_the_connection_fills_the_automatic_candidates(monkeypatch):
+    monkeypatch.setattr(connection.ProfileStore, "list", lambda _s: [DE, PLAIN])
+    monkeypatch.setattr(connection.ProfileStore, "get", lambda _s, uid: PROFILES.get(uid))
+    monkeypatch.setattr(connection.ResultStore, "load",
+                        lambda _s: {"de1": {"delay_ms": 90}, "pl1": {"delay_ms": 10}})
+    conn = connection.Connection()
+    routes = conn._site_routes({"site_routes": AUTO_ITEMS, "core": _core()})
+    assert routes[0].candidates == [DE] and routes[1].candidates == []
+
+
+def test_xray_accepts_the_automatic_config(tmp_path, monkeypatch):
+    if not paths.xray_exe().exists():
+        pytest.skip("bundled xray binary not present")
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    cfg, _, _ = _auto_render([MAIN, DE], include_tun=False)
+    assert cfg["observatory"]
+    assert xraycheck.check_config(json.dumps(cfg)) is None

@@ -17,8 +17,9 @@ Two optional keys, both ignored by an item that has neither:
 - `presets`: ready-made groups (core/sitepresets.py). One item owns a group
   like a site; its rules render after every hand-typed site rule, the github
   group last, because the AI group holds some GitHub Copilot hosts.
-- `target`: "server" (the default), "direct" or "block". The last two need no
-  profile_uid and never count as a deleted server.
+- `target`: "server" (the default), "direct", "block" or "auto". The last three
+  need no profile_uid and never count as a deleted server. "auto" sites share
+  one balancer over the route's candidates (core/autoroute.py).
 """
 from __future__ import annotations
 
@@ -27,13 +28,18 @@ from dataclasses import dataclass, field
 from . import exits as exits_mod
 from . import localproxies as localproxies_mod
 from . import sitepresets
+from .autoroute import BALANCER_TAG
 from .profiles import Profile
 from .routing import _sanitize_simple_domain
 
 # Where an item's sites leave, when it says so. "server" is the default: the
 # item's own profile_uid, exactly what an item without the key has always
 # meant.
-TARGETS = ("server", "direct", "block")
+TARGETS = ("server", "direct", "block", "auto")
+
+# Matched by prefix in both places, so only exact outbound tags go in.
+PROBE_URL = "https://www.gstatic.com/generate_204"
+PROBE_INTERVAL = "60s"
 
 
 @dataclass
@@ -43,8 +49,8 @@ class SiteRoute:
     *domains* is the hand-typed sites; *groups* is one (key, domains, ips)
     tuple per group, in the stored order. The two never share a rule: a
     hand-typed site rule always comes first, then every group rule with the
-    github group last. *target* is where they leave: "direct" and "block"
-    need no server; a *profile* of None is a deleted server, which goes to
+    github group last. *target* is where they leave: "direct", "block" and
+    "auto" need no server (*candidates* are the servers "auto" picks among); a *profile* of None is a deleted server, which goes to
     block like the sites of today.
     """
 
@@ -53,6 +59,7 @@ class SiteRoute:
     blocked: bool = False
     target: str = "server"
     groups: list[tuple[str, list[str], list[str]]] = field(default_factory=list)
+    candidates: list[Profile] = field(default_factory=list)
 
 
 def outbound_tag(profile: Profile) -> str:
@@ -283,8 +290,8 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
             continue
         uid = item.get("profile_uid")
         profile = get_profile(uid) if uid else None
-        if target in ("direct", "block"):
-            who = "the direct line" if target == "direct" else "the blocked line"
+        if target != "server":
+            who = _SLOTS[target][1]
         elif profile is None:
             who = uid or "Nowhere"
         else:
@@ -305,7 +312,7 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
                 continue  # the first enabled item keeps the group whole
             claimed[key] = who
             groups.append((key, list(preset.domains), list(preset.ips)))
-        if target in ("direct", "block"):
+        if target != "server":
             # No server for these: the target is the whole answer.
             if not all_domains and not groups:
                 warnings.append("Site route skipped: add at least one site.")
@@ -313,12 +320,11 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
             domains = [d for d in all_domains if d not in owner]
             for d in all_domains:
                 if d in owner:
-                    warnings.append(
-                        f"Site route: '{d}' "
-                        f"{'goes direct' if owner[d] is _DIRECT else 'is already blocked'}"
-                        f" already.")
+                    state = ("goes direct" if owner[d] is _DIRECT else
+                             "is automatic" if owner[d] is _AUTO else "is already blocked")
+                    warnings.append(f"Site route: '{d}' {state} already.")
             for d in domains:
-                owner[d] = _DIRECT if target == "direct" else _BLOCKED
+                owner[d] = _SLOTS[target][0]
             kept.append(SiteRoute(None, domains, target=target, groups=groups))
             continue
         if profile is None:
@@ -346,33 +352,35 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
     return kept, warnings
 
 
-# The two ownership slots the direct and block targets claim: a site belongs
+# The ownership slots the serverless targets claim: a site belongs
 # to one item, and these stand in for "the direct line" and "the blocked
 # line" in prepare()'s map. Only their names in the warning matter.
 _DIRECT = Profile(name="direct", protocol="", address="", port=0)
 _BLOCKED = Profile(name="block", protocol="", address="", port=0)
+_AUTO = Profile(name="the automatic line", protocol="", address="", port=0)
+_SLOTS = {"direct": (_DIRECT, "the direct line"), "block": (_BLOCKED, "the blocked line"),
+          "auto": (_AUTO, "the automatic line")}
 
 
 def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
           active: Profile | None, on_legacy: bool = False) -> tuple[list[dict], list[str]]:
     """One outbound per server the sites leave through, and their rules.
 
-    A route whose server the running core cannot carry sends its sites to
-    `block` instead, with a warning: silently moving them to the default
-    outbound would answer a question the user already asked. A route with a
-    `target` of direct or block needs no server at all. The rules come in
-    this order over every route: every hand-typed domain rule, then every
-    group's ip and domain rules with the github group last, then each route's
-    own ips -- so one server still has one outbound, and a hand-typed site
-    always beats a group.
+    A server the running core cannot carry sends its sites to `block`, with a
+    warning. Rule order over all routes: hand-typed domains, then group rules
+    with github last. All "auto" routes share one balancer. O(sites + servers
+    * outbounds).
     """
     rules: list[dict] = []
     warnings: list[str] = []
     typed: list[dict] = []
     group_rules: list[tuple[bool, int, dict]] = []  # (is github, order, rule)
     built: set[str] = set()
+    auto = _auto_tags(cfg, routes, core_cfg, active, on_legacy, built)
     for route in routes:
-        if route.target in ("direct", "block"):
+        if route.target == "auto":
+            tag = None
+        elif route.target in ("direct", "block"):
             tag = route.target
         elif route.profile is None:
             # A dropped server's sites go nowhere rather than silently
@@ -394,18 +402,62 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
                     built.add(tag)
         if route.domains:
             typed.append({"type": "field", "domain": list(route.domains),
-                          "outboundTag": tag})
+                          **_leave_by(tag)})
         for order, (key, domains, ips) in enumerate(route.groups):
             for kind, values in (("domain", domains), ("ip", ips)):
                 if values:
                     group_rules.append(
                         (key == "github", order,
-                         {"type": "field", kind: list(values),
-                          "outboundTag": tag}))
-    # Over every route together, the github group last of all: the AI group
-    # holds some GitHub Copilot hosts, and its rule must win over the github
-    # one wherever it sits.
+                         {"type": "field", kind: list(values), **_leave_by(tag)}))
     group_rules.sort(key=lambda entry: (entry[0], entry[1]))
     rules.extend(typed)
     rules.extend(rule for _github, _order, rule in group_rules)
+    if any(r.target == "auto" for r in routes):
+        warnings.extend(_apply_balancer(cfg, rules, auto))
     return rules, warnings
+
+
+def _leave_by(tag: str | None) -> dict:
+    """A rule's way out; None is the automatic balancer."""
+    return {"balancerTag": BALANCER_TAG} if tag is None else {"outboundTag": tag}
+
+
+def _auto_tags(cfg: dict, routes, core_cfg, active, on_legacy, built: set) -> list[str]:
+    """Add one outbound per automatic candidate; their tags, each once."""
+    tags: dict[str, None] = {}
+    for route in routes:
+        if route.target != "auto":
+            continue
+        for profile in route.candidates:
+            if active is not None and profile.uid == active.uid:
+                tags["proxy"] = None
+                continue
+            if localproxies_mod.core_problem(profile, core_cfg, on_legacy) is not None:
+                continue
+            tag = outbound_tag(profile)
+            if tag not in built:
+                cfg.setdefault("outbounds", []).append(
+                    exits_mod.exit_outbound(profile, tag, core_cfg))
+                built.add(tag)
+            tags[tag] = None
+    return list(tags)
+
+
+def _apply_balancer(cfg: dict, rules: list[dict], tags: list[str]) -> list[str]:
+    """The balancer and observatory over *tags*, or the main server when none
+    is usable. Xray matches selectors by prefix, so a tag that is the start of
+    a stranger's tag is left out."""
+    others = [o.get("tag", "") for o in cfg.get("outbounds", []) if o.get("tag") not in tags]
+    safe = [t for t in tags if not any(other.startswith(t) for other in others)]
+    if not safe:
+        for rule in rules:
+            if rule.pop("balancerTag", None):
+                rule["outboundTag"] = "proxy"
+        return ["Site route: no server is ready for the automatic line, so its sites "
+                "stay on the main server."]
+    cfg.setdefault("routing", {})["balancers"] = [{
+        "tag": BALANCER_TAG, "selector": safe,
+        "strategy": {"type": "leastPing"}, "fallbackTag": "proxy"}]
+    cfg["observatory"] = {"subjectSelector": list(safe), "probeURL": PROBE_URL,
+                          "probeInterval": PROBE_INTERVAL, "enableConcurrency": True}
+    return []

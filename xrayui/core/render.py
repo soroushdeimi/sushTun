@@ -127,7 +127,10 @@ def _apply_mtu(cfg: dict, mtu: int) -> None:
 
 def _apply_stats(cfg: dict, metrics_port: int | None = None) -> None:
     cfg["stats"] = {}
-    cfg["api"] = {"tag": "api", "services": ["StatsService"]}
+    services = ["StatsService"]
+    if cfg.get("routing", {}).get("balancers"):
+        services.append("RoutingService")   # `api bo` steers the automatic line
+    cfg["api"] = {"tag": "api", "services": services}
     cfg["policy"] = {"system": {
         "statsInboundUplink": True, "statsInboundDownlink": True,
         "statsOutboundUplink": True, "statsOutboundDownlink": True,

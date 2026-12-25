@@ -15,6 +15,7 @@ from pathlib import Path
 from .. import paths
 from . import (
     ai_lock,
+    autoroute,
     bootrestore,
     chains,
     coreopts,
@@ -44,6 +45,7 @@ from .lanes import ovpnrun
 from .lanes import runner as runner_mod
 from .lanes import store as store_mod
 from .profiles import Profile, ProfileStore
+from .speedtest import ResultStore
 from .state import MAX_DNS_ATTEMPTS, State
 
 IS_MAC = sys.platform == "darwin"
@@ -140,8 +142,9 @@ def _extra_profiles(proxies, routes) -> list[Profile]:
     out: list[Profile] = []
     for group in (proxies, routes):
         for item in group or []:
-            if item.profile is not None and item.profile not in out:
-                out.append(item.profile)
+            for profile in (item.profile, *getattr(item, "candidates", ())):
+                if profile is not None and profile not in out:
+                    out.append(profile)
     return out
 
 
@@ -580,6 +583,12 @@ class Connection:
                                                   ProfileStore().get)
         for warning in warnings:
             self._log(f"WARNING: {warning}")
+        auto = [r for r in routes if r.target == "auto"]
+        if auto:
+            picked = autoroute.pick_candidates(ProfileStore().list(), ResultStore().load(),
+                                               core_cfg=cfgs.get("core"))
+            for route in auto:
+                route.candidates = picked
         return routes
 
     def _retry_without_extras(self, build, exits, forwards, server_ip: str,
