@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.18.5
+
+### Fixed
+- **Mac: the kill switch could drop during a reconnect.** While sushTun rebuilt the tunnel, it also cleared routes that very old versions used. macOS removed the kill switch's own routes with them, so for a moment traffic could leave with your real IP. They now stay until the new tunnel is up. If the OS firewall was on as well, it was still blocking that traffic.
+
+### Notes
+- Only the kill switch on macOS was affected, in earlier versions too. If you use it on a Mac, please update.
+- How macOS removes these routes was checked on a real Mac. The fixed reconnect itself was checked there by automated tests only.
+- On a Linux virtual machine we watched 8 real reconnects with the kill switch on, and the real address never left.
+
+<!-- fa -->
+
+### چی درست شده
+- **مک: kill switch ممکن بود موقع اتصال دوباره برداشته بشه.** وقتی برنامه تونل رو از نو می‌ساخت، مسیرهای نسخه‌های خیلی قدیمی رو هم پاک می‌کرد. مک مسیرهای خود kill switch رو هم با اون‌ها پاک می‌کرد، برای همین ممکن بود یه لحظه ترافیکت با IP واقعیت بیرون بره. حالا تا بالا اومدن تونل جدید سر جاشون می‌مونن. اگه فایروال سیستم هم روشن بوده، جلوی اون ترافیک رو می‌گرفته.
+
+### نکته‌ها
+- فقط kill switch روی مک این مشکل رو داشته، نسخه‌های قبلی هم همین‌طور. اگه روی مک ازش استفاده می‌کنی، لطفاً به‌روزرسانی کن.
+- اینکه مک این مسیرها رو چطور پاک می‌کنه روی یه مک واقعی چک شده. خود اتصال دوباره‌ی اصلاح‌شده روی مک فقط با تست خودکار چک شده.
+- روی یه ماشین مجازی لینوکس ۸ بار اتصال دوباره‌ی واقعی با kill switch روشن رو زیر نظر گرفتیم و آدرس واقعی هیچ‌وقت بیرون نرفت.
+
 ## v0.18.4
 
 ### Fixed
