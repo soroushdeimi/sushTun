@@ -124,5 +124,5 @@ def bring_up_device(timeout: float = 15.0, alive=None) -> bool:
             return up.returncode == 0
         if alive is not None and not alive():
             return False
-        time.sleep(0.5)
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
     return False
