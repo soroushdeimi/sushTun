@@ -372,7 +372,9 @@ def test_connection_header_restore_network_menu_signal(qapp):
     fired: list[str] = []
     h.restoreNetworkRequested.connect(lambda: fired.append(True))
     actions = h.btn_more.menu().actions()
-    assert [a.text() for a in actions] == ["Restore network", "Connect with Serverless only"]
+    assert [a.text() for a in actions if not a.isSeparator()] == [
+        "Restore network", "Connect with Serverless only", "Fix it for me",
+        "Why am I slow?"]
     actions[0].trigger()
     assert fired == [True]
 

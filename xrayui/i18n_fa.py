@@ -2950,8 +2950,6 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Measuring…": "دارم اندازه می‌گیرم…",
     "Each download is slow, but many together are fast.":
         "هر دانلود تکی کنده، ولی چند تا با هم سریع‌ان.",
-    "“Fix it” lets this server use {n} connections at once. You need to reconnect afterwards.":
-        "«درستش کن» اجازه می‌ده این سرور {n} اتصال هم‌زمان داشته باشه. بعدش باید دوباره وصل شی.",
     "Fix it": "درستش کن",
     "Test my other servers": "بقیه‌ی سرورهام رو تست کن",
     "This was your plain internet, without the tunnel.":
@@ -2962,8 +2960,6 @@ TRANSLATIONS_FA: dict[str, str] = {
         "اینترنتت الان بیشتر از {speed} نمی‌ده (بدون تونل اندازه گرفته شد).",
     "I could not tell what is slowing you down.":
         "نتونستم بفهمم چی سرعتت رو کم کرده.",
-    "Changed. Reconnect for it to take effect.":
-        "عوض شد. برای اینکه اعمال شه دوباره وصل شو.",
     "The setting could not be changed.": "تنظیم عوض نشد.",
 
     # -- apps on a line -----------------------------------------------------
@@ -2996,4 +2992,58 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Move":
         "جابه\u200cجا کن",
     "Apps on this line": "برنامه\u200cهای این خط",
+    "Fix it for me":
+        "برام درستش کن",
+    "Checks what is wrong and offers one button that fixes it.":
+        "می‌گرده ببینه مشکل کجاست و یه دکمه می‌ده که درستش کنه.",
+    "Pages stay empty? Press this first.":
+        "صفحه‌ها باز نمی‌شن؟ اول اینو بزن.",
+    "Measures your speed and says in one sentence what to do about it.":
+        "سرعتت رو اندازه می‌گیره و تو یه جمله می‌گه چی کار کنی.",
+    "Videos keep buffering? Start here.":
+        "ویدیوها هی گیر می‌کنن؟ از اینجا شروع کن.",
+    "“Fix it” lets this server use {n} connections at once. sushTun reconnects by itself.":
+        "«درستش کن» اجازه می‌ده این سرور {n} اتصال هم‌زمان داشته باشه. برنامه خودش دوباره وصل می‌شه.",
+    "Changed. Reconnecting so it takes effect.":
+        "عوض شد. دارم دوباره وصل می‌شم تا اعمال شه.",
+    "Use places":
+        "از مکان‌ها استفاده کن",
+    "sushTun notices which network you are on and does what you chose for it. Off: it never looks.":
+        "برنامه می‌فهمه رو کدوم شبکه‌ای و همون کاری رو می‌کنه که براش انتخاب کردی. خاموش باشه، اصلاً نگاه نمی‌کنه.",
+    "A cafe connects by itself, home stays as it is.":
+        "تو کافه خودش وصل می‌شه، خونه همون‌طور می‌مونه.",
+    "I can't recognise this network, so it can't be saved.":
+        "این شبکه رو نمی‌تونم بشناسم، برای همین نمی‌شه ذخیره‌ش کرد.",
+    "This network is already in your list.":
+        "این شبکه همین الان تو فهرستته.",
+    "Wait for the speed measurement to finish.":
+        "صبر کن اندازه‌گیری سرعت تموم شه.",
+    "You have no other server. Add one first.":
+        "سرور دیگه‌ای نداری. اول یکی اضافه کن.",
+    "Add a server":
+        "سرور اضافه کن",
+    "Testing your other servers…":
+        "دارم بقیه‌ی سرورهات رو تست می‌کنم…",
+    "None of your other servers answered.":
+        "هیچ‌کدوم از سرورهای دیگه‌ت جواب ندادن.",
+    "Check again":
+        "دوباره بررسی کن",
+    "{name} answers fastest ({ms}).":
+        "\u200f{name} از همه زودتر جواب می‌ده ({ms}).",
+    "Switch to {name}":
+        "برو رو {name}",
+    "{place}: connecting to {name}.":
+        "\u200f{place}: دارم به {name} وصل می‌شم.",
+    "{place}: the kill switch and the firewall are on here":
+        "\u200f{place}: اینجا کیل‌سوئیچ و فایروال روشنن",
+    "{place}: the kill switch is on here":
+        "\u200f{place}: اینجا کیل‌سوئیچ روشنه",
+    "{place}: the firewall is on here":
+        "\u200f{place}: اینجا فایروال روشنه",
+    "{place}: connects by itself here":
+        "\u200f{place}: اینجا خودش وصل می‌شه",
+    "Click to say where you are.":
+        "کلیک کن و بگو کجایی.",
+    "Cafe":
+        "کافه",
 }

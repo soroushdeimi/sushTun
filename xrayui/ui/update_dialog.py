@@ -236,8 +236,8 @@ class UpdateDialog(QDialog):
                 cancelled=self._cancel.is_set)
 
         worker = Worker(work)
-        worker.signals.finished.connect(lambda path: self._on_downloaded(path=path))
-        worker.signals.error.connect(lambda msg: self._on_downloaded(error=msg))
+        worker.signals.finished.connect(self._on_downloaded)
+        worker.signals.error.connect(self._on_download_failed)
         self._worker = worker
         self._pool.start(worker)
 
@@ -251,6 +251,9 @@ class UpdateDialog(QDialog):
             # No Content-Length: a moving bar still says "this is working".
             self.progress.setRange(0, 0)
             self.status.setText(tr("Downloaded {done}", done=ltr(_mb(done))))
+
+    def _on_download_failed(self, message) -> None:
+        self._on_downloaded(error=message)
 
     def _on_downloaded(self, path=None, error=None) -> None:
         self._worker = None

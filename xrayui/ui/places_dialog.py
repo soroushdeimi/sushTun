@@ -5,7 +5,7 @@ never seen: three big buttons and a line under each saying what it changes.
 PlacesPage is the list itself -- rename, the server a place uses, the three
 switches, and Forget -- with a plain empty state and one button.
 
-Nothing here is wired into the main window yet; that is a later task.
+The list is shown in Settings -> Places.
 """
 from __future__ import annotations
 
@@ -261,7 +261,8 @@ class PlacesPage(QWidget):
     changed = Signal(list)
 
     def __init__(self, profiles: list[Profile] | None = None, parent=None,
-                 user_killswitch: bool = False, user_firewall: bool = False) -> None:
+                 user_killswitch: bool = False, user_firewall: bool = False,
+                 enabled: bool | None = None) -> None:
         super().__init__()
         self._profiles = list(profiles or [])
         self._user_killswitch = bool(user_killswitch)
@@ -280,6 +281,16 @@ class PlacesPage(QWidget):
         intro.setObjectName("Muted")
         intro.setWordWrap(True)
         outer.addWidget(intro)
+
+        # The main switch, only where the page is used as the setting itself.
+        self.enabled = None
+        if enabled is not None:
+            self.enabled = _switch(tr("Use places"), enabled)
+            outer.addWidget(_row(
+                self.enabled, tr("Use places"),
+                tr("sushTun notices which network you are on and does what you "
+                   "chose for it. Off: it never looks."),
+                tr("A cafe connects by itself, home stays as it is.")))
 
         # The empty state's own button, and the one that stays for a list
         # that already has places: both are "Add where I am now".

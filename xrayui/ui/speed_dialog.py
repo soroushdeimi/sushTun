@@ -62,6 +62,7 @@ class SpeedDialog(QDialog):
         self._run = run
         self._cancel = threading.Event()
         self._worker = None
+        self.measuring = False
         self._wanted = 0  # the count "Fix it" asks for
         self._action = ""
         self._stepped.connect(self._fill_step)
@@ -159,6 +160,7 @@ class SpeedDialog(QDialog):
                 except RuntimeError:
                     pass  # the dialog is already destroyed
 
+        self.measuring = True
         self.message.setText(tr("Measuring…"))
         for button in (self.btn_start, self.btn_later, self.btn_action):
             button.hide()
@@ -228,7 +230,7 @@ class SpeedDialog(QDialog):
             if self._wanted > self._connections:
                 text += "\n\n" + tr(
                     "“Fix it” lets this server use {n} connections at once. "
-                    "You need to reconnect afterwards.", n=self._wanted)
+                    "sushTun reconnects by itself.", n=self._wanted)
                 self._answer(text, tr("Fix it"), "fix")
                 return
         if not self._connected:
@@ -242,6 +244,7 @@ class SpeedDialog(QDialog):
 
     def _settle(self) -> None:
         """The run is over: stop the busy bars and mark the steps not run."""
+        self.measuring = False
         self.btn_cancel.hide()
         for bar, rate in zip(self.bars, self.rates, strict=True):
             bar.setRange(0, 1000)
@@ -277,7 +280,7 @@ class SpeedDialog(QDialog):
         if self._cancel.is_set() or self._action != "fix":
             return
         if ok:
-            self._answer(tr("Changed. Reconnect for it to take effect."),
+            self._answer(tr("Changed. Reconnecting so it takes effect."),
                          tr("Undo"), "undo")
         else:
             self._answer(tr("The setting could not be changed."),
@@ -286,6 +289,7 @@ class SpeedDialog(QDialog):
     def done(self, result: int) -> None:
         # Cancel, Esc and the close button all end here.
         self._cancel.set()
+        self.measuring = False
         super().done(result)
 
 

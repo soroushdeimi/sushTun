@@ -449,6 +449,14 @@ def match(items, fp: str | None) -> dict | None:
     return None
 
 
+def by_id(items, place_id: str) -> dict | None:
+    """The place with that id, or None. O(places)."""
+    if not place_id or not isinstance(items, list):
+        return None
+    return next((item for item in items if isinstance(item, dict)
+                 and str(item.get("id")) == place_id), None)
+
+
 def _flag(settings: dict, section: str) -> bool:
     """The user's own setting for one protection (killswitch / firewall)."""
     value = (settings or {}).get(section)
@@ -554,9 +562,9 @@ def decide(prev_fp: str | None, fp: str | None, settings: dict,
     connected yet."""
     if not fp or fp == prev_fp:
         return "none"
-    if fp in _skipped(settings):
-        return "none"
-    return "apply" if match((settings or {}).get("places"), fp) else "ask"
+    if match((settings or {}).get("places"), fp):
+        return "apply"  # added by hand after a "not now" counts too
+    return "none" if fp in _skipped(settings) else "ask"
 
 
 def mark_skipped(items: list[str], fp: str | None) -> list[str]:

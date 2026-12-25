@@ -201,3 +201,31 @@ def test_a_late_validation_result_does_not_touch_a_dead_page(qapp, monkeypatch):
 
     bad = [e for e in errors if "already deleted" in str(e)]
     assert not bad, bad
+
+
+@pytest.mark.parametrize("which", ["check now", "add place"])
+def test_a_late_failure_does_not_touch_a_closed_settings_page(qapp, monkeypatch, which):
+    from xrayui.ui import settings_window as mod
+
+    blocker = threading.Event()
+
+    def fail():
+        blocker.wait(10)
+        raise OSError("late")
+
+    monkeypatch.setattr(mod.updates_mod, "latest_release", fail)
+    monkeypatch.setattr(mod.places_mod, "current", fail)
+    errors: list = []
+    monkeypatch.setattr(sys, "excepthook", lambda _kind, value, _tb: errors.append(value))
+    window = mod.SettingsWindow({})
+    if which == "check now":
+        window._pages["general"]._check_now()
+    else:
+        window._pages["places"]._add_here()
+    window.deleteLater()
+    _flush()
+    blocker.set()
+    assert mod.QThreadPool.globalInstance().waitForDone(5000)
+    for _ in range(20):
+        qapp.processEvents()
+    assert not errors, errors

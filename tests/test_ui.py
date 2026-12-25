@@ -2235,7 +2235,10 @@ def test_conn_failure_step_label_has_translated_prefix_and_ltr_detail(window, wa
     assert window.step_label.text() == tr(
         "Connection failed: {error}",
         error=ltr("profile is missing address or id"))
-    assert warnings == ["profile is missing address or id"]
+    assert window._failed_box.text() == "profile is missing address or id"
+    assert [b.text() for b in window._failed_box.buttons()
+            if b.text() == tr("Fix it for me")]
+    window._failed_box.close()
 
 
 def test_refresh_status_shows_the_tunnel_device_with_its_index(window, monkeypatch):

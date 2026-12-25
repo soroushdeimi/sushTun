@@ -121,6 +121,31 @@ class State:
     def update_gateway(self, gateway: str) -> None:
         self._write("gateway.txt", gateway)
 
+    # Not in _FILES: it names the network this machine is on, not the connection.
+    def place_id(self) -> str:
+        try:
+            return self._read("place.txt")
+        except (OSError, ValueError):
+            return ""
+
+    def set_place(self, place_id: str) -> None:
+        if place_id:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self._write("place.txt", place_id)
+        else:
+            self._p("place.txt").unlink(missing_ok=True)
+
+    # The "not now" networks: here because settings drops keys it has no default for.
+    def skipped_places(self) -> list[str]:
+        try:
+            return self._read("places-skipped.txt").split()
+        except (OSError, ValueError):
+            return []
+
+    def set_skipped_places(self, fingerprints: list[str]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._write("places-skipped.txt", "\n".join(fingerprints))
+
     def set_gateway(self, on: bool) -> None:
         if on:
             self._write("gateway.flag", "1")

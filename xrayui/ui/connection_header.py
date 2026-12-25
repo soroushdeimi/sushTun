@@ -47,6 +47,8 @@ class ConnectionHeader(QFrame):
     serverlessOnlyRequested = Signal()
     reconnectRequested = Signal()
     serverlessToggled = Signal(bool)
+    fixRequested = Signal()
+    slowRequested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -83,7 +85,20 @@ class ConnectionHeader(QFrame):
         title_row.addWidget(self._state)
         title_row.addWidget(self._timer_pill)
         title_row.addStretch(1)
+        self.btn_fix = QPushButton(tr("Fix it for me"))
+        self.btn_fix.clicked.connect(self.fixRequested)
+        set_help(self.btn_fix,
+                 tr("Checks what is wrong and offers one button that fixes it."),
+                 tr("Pages stay empty? Press this first."))
         mid.addLayout(title_row)
+        # Its own line under the state: beside it, a 560 px window overflows.
+        mid.addWidget(self.btn_fix, 0, Qt.AlignLeading)
+        # What the current place adds, e.g. "Cafe: the kill switch is on here".
+        self.place_line = QLabel("")
+        self.place_line.setObjectName("Muted")
+        self.place_line.setWordWrap(True)
+        self.place_line.setVisible(False)
+        mid.addWidget(self.place_line)
         row1.addLayout(mid, 1)
 
         actions = QHBoxLayout()
@@ -251,6 +266,9 @@ class ConnectionHeader(QFrame):
             self.act_serverless_only,
             tr("Connects with no server: sites are reached straight from your network, "
                "with the filter's name and DNS checks dodged. Your IP stays Iranian."))
+        menu.addSeparator()
+        self.act_fix = menu.addAction(tr("Fix it for me"), self.fixRequested.emit)
+        self.act_slow = menu.addAction(tr("Why am I slow?"), self.slowRequested.emit)
         menu.setToolTipsVisible(True)
         more.setMenu(menu)
         return more
@@ -370,6 +388,14 @@ class ConnectionHeader(QFrame):
             self._chain_path = ChainPath(plan.profiles, results, compact=True)
             self.layout().insertWidget(1, self._chain_path)
             self._set_meta('relay', '')
+
+    def set_trouble(self, on: bool) -> None:
+        if self.btn_fix.isHidden() == on:
+            self.btn_fix.setVisible(on)
+
+    def set_place_line(self, text: str) -> None:
+        self.place_line.setText(text)
+        self.place_line.setVisible(bool(text))
 
     def set_timer(self, text: str) -> None:
         if self._timer_pill.text() != text:

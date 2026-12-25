@@ -21,6 +21,7 @@ class ToolsPanel(QWidget):
     throughputRequested = Signal()
     baselineRequested = Signal()
     diagnosticsRequested = Signal()
+    slowRequested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -57,6 +58,13 @@ class ToolsPanel(QWidget):
             row.addWidget(b)
             self._buttons.append(b)
         layout.addLayout(row)
+
+        self.btn_slow = QPushButton(tr("Why am I slow?"))
+        set_help(self.btn_slow,
+                 tr("Measures your speed and says in one sentence what to do about it."),
+                 tr("Videos keep buffering? Start here."))
+        self.btn_slow.clicked.connect(self.slowRequested)
+        layout.addWidget(self.btn_slow, 0, Qt.AlignLeading)
 
         self.output = QTextEdit()
         self.output.setReadOnly(True)

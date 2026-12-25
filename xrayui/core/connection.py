@@ -24,6 +24,7 @@ from . import (
     hotspot,
     hotspot_guard,
     network,
+    places,
     render,
     routing,
     serverless,
@@ -66,6 +67,18 @@ _IPV6_KILLSWITCH_ERROR = (
 
 class ConnectError(Exception):
     pass
+
+
+def _protected_settings() -> dict:
+    """The saved settings plus what the current place adds. O(places).
+
+    With places off, or no readable place, exactly what load() returns.
+    """
+    cfgs = app_settings.load()
+    if not cfgs.get("places_enabled"):
+        return cfgs
+    place = places.by_id(cfgs.get("places"), State().place_id())
+    return places.effective(cfgs, place) if place else cfgs
 
 
 def _literal(host: str) -> str | None:
@@ -336,6 +349,11 @@ class Connection:
         return self._killswitch_active
 
     @property
+    def firewall_on(self) -> bool:
+        """True while this process has the OS firewall in force."""
+        return self._firewall_was_on
+
+    @property
     def guard_held(self) -> bool:
         """True while protection is deliberately kept up with no tunnel."""
         return self._guard_held
@@ -376,7 +394,7 @@ class Connection:
         (or a guard already held), not `_killswitch_active`, which is False on
         a first connect. Raises before any teardown, so a live connection and
         the guard both survive the refusal."""
-        held = ((app_settings.load().get("killswitch") or {}).get("enabled")
+        held = ((_protected_settings().get("killswitch") or {}).get("enabled")
                 or self._guard_held)
         if held:
             raise ConnectError(_IPV6_KILLSWITCH_ERROR)
@@ -694,7 +712,7 @@ class Connection:
                           lanes: list | None = None) -> None:
         """Turn the OS firewall on once the tunnel is up. Never fails the
         connect: a failure logs a WARNING and continues unprotected."""
-        cfg = app_settings.load().get("firewall") or {}
+        cfg = _protected_settings().get("firewall") or {}
         lockdown = bool(cfg.get("enabled"))
         capture = bool(IS_MAC and cfg.get("capture_system") and iface_alias)
         if not lockdown and not capture:
@@ -739,7 +757,7 @@ class Connection:
 
     def _connect_generic(self, profile: Profile | chains.ResolvedChain, iface, server_ip: str, dns) -> None:
         self._log("Building runtime config...")
-        cfgs = app_settings.load()
+        cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
         exits = self._exits(cfgs)
         forwards = self._forwards(cfgs)
@@ -981,7 +999,7 @@ class Connection:
         """
         was_active = self._killswitch_active
         self._killswitch_active = False
-        if not (app_settings.load().get("killswitch") or {}).get("enabled"):
+        if not (_protected_settings().get("killswitch") or {}).get("enabled"):
             if was_active:
                 # Turned off while a reconnect was holding the blackholes:
                 # they have to go, or the internet stays blocked for nothing.
@@ -1247,7 +1265,7 @@ class Connection:
             self._log(f"Another VPN is active on {other}; sushTun's routes take priority, "
                       "and that VPN keeps only its own narrower routes.")
         self._log("Building runtime config...")
-        cfgs = app_settings.load()
+        cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
         core_cfg = cfgs.get("core") or {}
         exits = self._exits(cfgs)

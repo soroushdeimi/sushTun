@@ -20,6 +20,7 @@ optional check can never break the main connection.
 """
 from __future__ import annotations
 
+import atexit
 import ipaddress
 import json
 import re
@@ -169,12 +170,31 @@ def _port_open(port: int) -> bool:
         return False
 
 
-def _wait_port(port: int, deadline: float) -> bool:
-    while time.monotonic() < deadline:
+def _wait_port(port: int, deadline: float, alive=lambda: True) -> bool:
+    while time.monotonic() < deadline and alive():
         if _port_open(port):
             return True
         time.sleep(0.05)
     return False
+
+
+# One probe at a time: they share a config file and a log.
+_probe_lock = threading.Lock()
+_child_lock = threading.Lock()
+_child: subprocess.Popen | None = None
+_stops = 0
+
+
+def stop_probe() -> None:
+    """Kill the probe's Xray child, if one is running. O(1); for quitting."""
+    global _stops
+    with _child_lock:
+        _stops += 1
+        if _child is not None:
+            _child.kill()
+
+
+atexit.register(stop_probe)
 
 
 def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
@@ -184,6 +204,17 @@ def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
     """
     if not iface_alias:
         return None
+    stops = _stops
+    if not _probe_lock.acquire(timeout=timeout):
+        return None
+    try:
+        return _probe(iface_alias, timeout, stops)
+    finally:
+        _probe_lock.release()
+
+
+def _probe(iface_alias: str, timeout: float, stops: int) -> str | None:
+    global _child
     port = _free_port()
     paths.state_dir().mkdir(parents=True, exist_ok=True)
     config_path = paths.state_dir() / "leakcheck-probe.json"
@@ -191,15 +222,19 @@ def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
     fsio.write_private(config_path, json.dumps(build_probe_config(port, iface_alias)))
     env = proc.child_env({"XRAY_LOCATION_ASSET": str(paths.asset_dir())})
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
-        popen = subprocess.Popen(
-            [str(paths.xray_exe()), "run", "-c", str(config_path)],
-            stdout=log, stderr=subprocess.STDOUT, cwd=str(paths.base_dir()),
-            env=env, creationflags=proc.CREATE_NO_WINDOW,
-            startupinfo=proc._startupinfo(),
-            **proc.xray_launch_kwargs(),
-        )
+        with _child_lock:
+            if stops != _stops:
+                return None  # stopped while waiting: start nothing
+            popen = _child = subprocess.Popen(
+                [str(paths.xray_exe()), "run", "-c", str(config_path)],
+                stdout=log, stderr=subprocess.STDOUT, cwd=str(paths.base_dir()),
+                env=env, creationflags=proc.CREATE_NO_WINDOW,
+                startupinfo=proc._startupinfo(),
+                **proc.xray_launch_kwargs(),
+            )
         try:
-            if not _wait_port(port, time.monotonic() + timeout):
+            if not _wait_port(port, time.monotonic() + timeout,
+                              lambda: popen.poll() is None):
                 return None
             info = geo_exit.detect(f"http://127.0.0.1:{port}", timeout)
             return info.ip if info and info.ip else None
@@ -213,6 +248,8 @@ def _run_real_ip_probe(iface_alias: str, timeout: float = 10.0) -> str | None:
                     popen.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     pass  # unreapable; the probe result is already decided
+            with _child_lock:
+                _child = None
 
 
 class RealIpCache:
