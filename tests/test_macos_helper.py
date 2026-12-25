@@ -830,7 +830,8 @@ def test_a_daemon_that_takes_a_few_seconds_to_start_is_waited_for(monkeypatch):
 
     threading.Thread(target=slow, daemon=True).start()
     monkeypatch.setattr(h, "SOCK_PATH", path)
-    assert h.healthy()
+    with h.starting():
+        assert h.healthy()
     path.unlink(missing_ok=True)
 
 
@@ -867,3 +868,53 @@ def test_start_at_login_opens_the_installed_app_not_the_helpers_copy(monkeypatch
     monkeypatch.setattr(sys, "executable", str(h.HELPER_APP_EXE))
     program = plistlib.loads(autostart.mac_agent_bytes())["ProgramArguments"]
     assert program[0] == "/Applications/sushTun.app/Contents/MacOS/sushtun"
+
+
+# -- a daemon that never answers ---------------------------------------------
+
+@pytest.fixture
+def silent_daemon(monkeypatch):
+    """What launchd gives for a daemon that hangs: the connect works, no reply."""
+    path = _next_sock()
+    path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(8)
+    monkeypatch.setattr(h, "SOCK_PATH", path)
+    monkeypatch.setattr(h, "REPLY_TIMEOUT", 0.3)
+    monkeypatch.setattr(h, "START_TIMEOUT", 0.6, raising=False)
+    yield
+    server.close()
+    path.unlink(missing_ok=True)
+
+
+def _timed(call):
+    began = time.monotonic()
+    result = call()
+    return result, time.monotonic() - began
+
+
+def test_a_silent_daemon_falls_back_to_the_password_within_the_limit(silent_daemon,
+                                                                     monkeypatch):
+    from xrayui import paths
+    monkeypatch.setattr(paths, "installed", lambda: True)
+    started, took = _timed(elevate._relaunch_macos_via_helper)
+    assert started is False and 0.5 < took < 1.0
+
+
+def test_ping_and_launch_share_one_limit(silent_daemon):
+    def both():
+        with h.starting():
+            h.ping()
+            with pytest.raises(h.Refusal):
+                h.launch([])
+
+    assert _timed(both)[1] < 1.0
+
+
+def test_the_window_does_not_wait_long_for_a_silent_daemon(silent_daemon, monkeypatch):
+    from xrayui import paths
+    monkeypatch.setattr(h, "_is_mac", lambda: True)
+    monkeypatch.setattr(paths, "installed", lambda: True)
+    offer, took = _timed(h.should_offer)
+    assert offer is True and took < 0.55

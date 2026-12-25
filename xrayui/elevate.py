@@ -202,17 +202,18 @@ def _relaunch_macos_via_helper() -> bool:
     # An absent, unreachable, or stale-version helper falls back to the
     # password prompt rather than silently running stale logic; should_offer()
     # is then True so the UI can present the (re)install choice.
-    if not macos_helper.healthy():
-        return False
-    # The helper derives the uid from the peer credentials, so the SUDO_UID
-    # argument (which the osascript path needs) is dropped: the helper rejects
-    # it, and it would be redundant anyway.
-    session = [a for a in _session_args()
-               if not a.startswith(f"{_SESSION_ARG}{_MAC_UID}=")]
-    try:
-        macos_helper.launch(session)
-    except macos_helper.Refusal:
-        return False
+    with macos_helper.starting():
+        if not macos_helper.healthy():
+            return False
+        # The helper derives the uid from the peer credentials, so the SUDO_UID
+        # argument (which the osascript path needs) is dropped: the helper
+        # rejects it, and it would be redundant anyway.
+        session = [a for a in _session_args()
+                   if not a.startswith(f"{_SESSION_ARG}{_MAC_UID}=")]
+        try:
+            macos_helper.launch(session)
+        except macos_helper.Refusal:
+            return False
     return True
 
 

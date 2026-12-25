@@ -21,6 +21,7 @@ macOS only. Stdlib + ctypes, no new dependencies.
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -29,6 +30,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -78,9 +80,13 @@ HELPER_VERSION = 1
 # networksetup by name: without /sbin and /usr/sbin nothing connects.
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
-# How long the client waits for a reply. launchd answers the connect at once,
-# then starts the daemon, which takes seconds on a first run.
-REPLY_TIMEOUT = 20.0
+# launchd answers the connect at once, then starts the daemon: measured 0.2 s,
+# and 2.8 s for a copy of the app macOS has not checked yet. REPLY_TIMEOUT is
+# for the window, which must not freeze; START_TIMEOUT is all the time a launch
+# or an install may spend on a daemon that is still starting (see starting()).
+REPLY_TIMEOUT = 2.0
+START_TIMEOUT = 8.0
+_patience = threading.local()
 
 # launchctl(1) and the session wrapper, same as elevate.py uses.
 _LAUNCHCTL = "/bin/launchctl"
@@ -421,9 +427,22 @@ def _recv_all(sock: socket.socket) -> bytes:
     return b"".join(chunks)
 
 
-def _connect(timeout: float | None = None) -> socket.socket:
+@contextlib.contextmanager
+def starting():
+    """The calls made inside share START_TIMEOUT: a daemon that never answers
+    costs that once, not once per call."""
+    _patience.deadline = time.monotonic() + START_TIMEOUT
+    try:
+        yield
+    finally:
+        _patience.deadline = None
+
+
+def _connect() -> socket.socket:
+    deadline = getattr(_patience, "deadline", None)
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(REPLY_TIMEOUT if timeout is None else timeout)
+    s.settimeout(REPLY_TIMEOUT if deadline is None
+                 else max(deadline - time.monotonic(), 0.1))
     s.connect(str(SOCK_PATH))
     return s
 
@@ -545,7 +564,8 @@ def install() -> bool:
             except OSError:
                 pass
         return False
-    return healthy()
+    with starting():  # the first start of the new copy is the slow one
+        return healthy()
 
 
 def uninstall() -> bool:
