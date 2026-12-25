@@ -1163,7 +1163,7 @@ class MainWindow(QMainWindow):
         self.act_hide = QAction(tr("Hide sushTun"), self)
         self.act_hide.setMenuRole(QAction.ApplicationSpecificRole)
         self.act_hide.setShortcut(QKeySequence("Ctrl+H"))  # Cmd+H on macOS
-        self.act_hide.triggered.connect(self.hide)
+        self.act_hide.triggered.connect(self._hide_window)
         self.act_quit = QAction(tr("Quit sushTun"), self)
         self.act_quit.setMenuRole(QAction.QuitRole)
         self.act_quit.setShortcut(QKeySequence.Quit)
@@ -1273,6 +1273,10 @@ class MainWindow(QMainWindow):
                 widget.del_()
             else:
                 widget.textCursor().removeSelectedText()
+
+    def _hide_window(self) -> None:
+        self.hide()
+        self._hidden_to_tray = True  # so a Dock click brings it back
 
     def _show_window(self) -> None:
         self._hidden_to_tray = False

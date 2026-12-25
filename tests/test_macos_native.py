@@ -322,3 +322,11 @@ def test_update_dialog_points_installed_mac_at_the_dmg(qapp, darwin, monkeypatch
         assert "sushTun-macos.dmg" in dlg.subtitle.text()
     finally:
         dlg.close()
+
+
+def test_the_window_hidden_with_cmd_h_comes_back_from_the_dock(mac_window, qapp):
+    mac_window.show()
+    mac_window.act_hide.trigger()
+    assert not mac_window.isVisible()
+    mac_window._on_application_state_changed(Qt.ApplicationActive)
+    assert mac_window.isVisible()
