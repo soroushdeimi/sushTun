@@ -107,9 +107,7 @@ def enable() -> None:
         raise AiLockError("AI lock is not supported on this system")
     try:
         cfg = settings.load()
-        firewall = cfg.setdefault("firewall", {})
-        firewall["ai_lock"] = True
-        settings.save(cfg)
+        settings.save(cfg, ai_lock=True)
         _ai_lock_boot.install()
         if _tun is not None:
             with _lock:
@@ -150,37 +148,75 @@ def disable() -> list[str]:
         pass  # a failed flush never blocks turning the lock off
     try:
         cfg = settings.load()
-        firewall = cfg.setdefault("firewall", {})
-        firewall["ai_lock"] = False
-        settings.save(cfg)
+        settings.save(cfg, ai_lock=False)
     except Exception as exc:
         warnings.append(f"AI lock setting could not be cleared: {exc}")
     return warnings
 
 
 def apply_saved() -> None:
-    """Re-install the saved (tunnel-down) state at boot or app start."""
-    if is_enabled():
+    """Re-install the saved (tunnel-down) state at boot or app start.
+
+    Not over a live tunnel: the boot job can run after the app has connected,
+    and nothing would release the lock again."""
+    if is_enabled() and not _tunnel_is_live():
         with _lock:
             _down()
 
 
+def _tunnel_is_live() -> bool:
+    from . import xray
+    from .state import State
+
+    return _tun is not None or (State().is_connected() and xray.is_xray_running())
+
+
+def _release() -> None:
+    """Take a leftover lock off. O(1) reads when there is none."""
+    write_hosts(False)
+    for warning in _backend.remove():
+        logger.warning("ai_lock: %s", warning)
+    _flush_dns()
+
+
+def _locked() -> bool:
+    try:
+        text = HOSTS_PATH.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    return HOSTS_BLOCK_START in text or is_active()
+
+
 def tunnel_up(tun_alias: str, server_ips) -> None:
-    """Called once the tunnel routes are live: unlock, then keep rules fresh."""
+    """Called once the tunnel routes are live: unlock, then keep rules fresh.
+
+    Whatever goes wrong, a live tunnel never stays locked."""
     global _thread, _tun, _server_ips
     _tun = tun_alias
     _server_ips = list(server_ips or [])
     if not is_enabled():
+        try:
+            if _locked():
+                with _lock:
+                    _release()
+        except Exception as exc:
+            logger.warning("ai_lock: a leftover lock could not be removed: %s", exc)
         return
     try:
         with _lock:
             write_hosts(False)
             _flush_dns()
             _backend.apply(sorted(_load_saved_ips()), tun_alias)
-
-        _start_refresh()
     except Exception as exc:
         logger.warning("ai_lock: tunnel_up failed: %s", exc)
+        # The old rules block every interface. Off is right while the tunnel is
+        # up; the refresh below puts the proper ones in.
+        try:
+            with _lock:
+                _release()
+        except Exception as again:
+            logger.warning("ai_lock: the lock could not be released: %s", again)
+    _start_refresh()
 
 
 def tunnel_down() -> None:
@@ -206,6 +242,8 @@ def refresh() -> int:
     with _lock:
         if _tun is None or _stop.is_set():
             return 0
+        if write_hosts(False):  # another process has locked since
+            _flush_dns()
         _backend.apply(ips, _tun)
     return len(ips)
 
@@ -315,8 +353,9 @@ def hosts_without_block(text: str) -> str:
     return "".join(result)
 
 
-def write_hosts(blocked: bool) -> None:
-    """Write the OS hosts file with or without the AI lock block.
+def write_hosts(blocked: bool) -> bool:
+    """Write the OS hosts file with or without the AI lock block; True when it
+    changed.
 
     Atomic (writes to a temp file, then renames). Refuses a symlink.
     Preserves the original file mode and line endings (byte-for-byte).
@@ -340,7 +379,7 @@ def write_hosts(blocked: bool) -> None:
     else:
         new_text = hosts_without_block(text)
     if new_text == text:
-        return  # leave the file (and its owner, ACL and SELinux label) alone
+        return False  # leave the file (and its owner, ACL and SELinux label) alone
 
     # Atomic write: create a temp file in the same directory, write, then rename.
     tmp_fd, tmp_path = tempfile.mkstemp(
@@ -363,6 +402,7 @@ def write_hosts(blocked: bool) -> None:
         except FileNotFoundError:
             pass
         raise
+    return True
 
 
 def _state_path() -> Path:

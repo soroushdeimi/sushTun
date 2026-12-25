@@ -3634,7 +3634,9 @@ class MainWindow(QMainWindow):
                 # These are all read when the connection is made.
                 (tr("Kill switch"), old_killswitch, values.get("killswitch", old_killswitch)),
                 (tr("Strict mode"), old_strict, values.get("strict", old_strict)),
-                (tr("OS firewall"), old_firewall, values.get("firewall", old_firewall)),
+                # The page leaves the AI lock's switch out; that is no change.
+                (tr("OS firewall"), old_firewall,
+                 {**(old_firewall or {}), **values.get("firewall", {})}),
             ) if old != new]
             if changed:
                 self._needs_reconnect(

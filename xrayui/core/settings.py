@@ -367,11 +367,23 @@ def load_problem() -> str:
     return _problem
 
 
-def save(data: dict) -> None:
+def _ai_lock_of(data: dict) -> bool:
+    firewall = data.get("firewall")
+    return bool(isinstance(firewall, dict) and firewall.get("ai_lock"))
+
+
+def save(data: dict, *, ai_lock: bool | None = None) -> None:
+    """Write the settings. The AI lock's switch belongs to core/ai_lock.py, which
+    passes `ai_lock`: any other caller keeps what the file says, because the
+    window's own copy is older and would switch the lock over behind its rules."""
     global _problem
     p = _path()
     # Keep the copy being replaced, so the next truncated write can recover.
     current, _ = _load_json(p)
+    if ai_lock is None:
+        ai_lock = _ai_lock_of(current if current is not None else data)
+    if _ai_lock_of(data) != ai_lock:
+        data = {**data, "firewall": {**(data.get("firewall") or {}), "ai_lock": ai_lock}}
     if current is not None:
         fsio.write_private(p.with_name(p.name + BACKUP_SUFFIX),
                            json.dumps(current, indent=2, ensure_ascii=False))
