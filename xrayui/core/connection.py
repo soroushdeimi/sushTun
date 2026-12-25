@@ -1827,13 +1827,13 @@ class Connection:
         cleanup_ok = True
         self._close_telemetry()
         # The bridge exists only on macOS; its stale-process sweep uses pkill.
-        actions = [self.xray.stop,
-                   lambda: _remove_routes(server_ip, guarded)]
-        if IS_MAC:
-            actions.insert(0, self.tun2socks.stop)
-        # The two process stops and the route sweep touch nothing in common,
-        # so they run side by side: sequentially they were seconds (a dozen
-        # `route`/`networksetup` calls on macOS). Every action is still
+        routes = [lambda: _remove_routes(server_ip, guarded)]
+        stops = [self.xray.stop]
+        # On macOS the routes go first: they are named by a device that is gone
+        # the moment Xray is, and `route` then waits 5 s for a dead DNS.
+        batches = [routes, [self.tun2socks.stop, *stops]] if IS_MAC else [stops + routes]
+        # What is left touches nothing in common, so it runs side by side:
+        # sequentially it was seconds on macOS. Every action is still
         # attempted even if another fails, exactly as the loop before did.
         # DNS restore stays after this barrier: on macOS the DHCP servers
         # live on the LAN, so restoring DNS before the tunnel routes are gone
@@ -1846,11 +1846,12 @@ class Connection:
             return None
 
         timing.switch("teardown")
-        with ThreadPoolExecutor(max_workers=len(actions)) as pool:
-            for warning in pool.map(run_action, actions):
-                if warning is not None:
-                    cleanup_ok = False
-                    self._log(warning)
+        for actions in batches:
+            with ThreadPoolExecutor(max_workers=len(actions)) as pool:
+                for warning in pool.map(run_action, actions):
+                    if warning is not None:
+                        cleanup_ok = False
+                        self._log(warning)
         # The tunnel is gone now, so lift the OS lockdown before DNS is put
         # back: while it is on, the DHCP servers on the LAN would be blocked.
         # A guarded restore keeps it: the blackholes are up and nothing is
