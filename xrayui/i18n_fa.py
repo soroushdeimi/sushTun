@@ -310,6 +310,11 @@ TRANSLATIONS_FA: dict[str, str] = {
         "SHA-256 گواهی پین‌شده باید 64 کاراکتر هگز باشد "
         "(دونقطه و فاصله مشکلی ندارد و حذف خواهد شد).",
     "Missing fields": "فیلدهای ناقص",
+    "Invalid server": "سرور نادرسته",
+    "Unknown protocol: {name}": "این پروتکل رو نمی‌شناسم: {name}",
+    "The port must be a number from 1 to 65535.": "پورت باید عددی از ۱ تا ۶۵۵۳۵ باشه.",
+    "The address is only the server's name or IP, without http:// or spaces.":
+        "تو نشانی فقط اسم یا IP سرور رو بنویس، بدون http:// و فاصله.",
     "Address and UUID / private key are required.": "آدرس و UUID / کلید خصوصی الزامی هستند.",
     "WireGuard peer public key is required.": "کلید عمومی Peer در WireGuard الزامی است.",
     "Default": "پیش‌فرض",

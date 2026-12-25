@@ -91,6 +91,19 @@ def _choice(items: list[str], current: str) -> QComboBox:
     return box
 
 
+def _endpoint_error(p: Profile) -> str:
+    """Why this server can never be reached, or "". Missing values have their
+    own messages."""
+    if p.protocol not in _PROTOCOLS:
+        return tr("Unknown protocol: {name}", name=p.protocol)
+    if not 1 <= p.port <= 65535:
+        return tr("The port must be a number from 1 to 65535.")
+    if "://" in p.address or any(c.isspace() or c == "/" for c in p.address):
+        return tr("The address is only the server's name or IP, "
+                  "without http:// or spaces.")
+    return ""
+
+
 class ImportDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -881,6 +894,10 @@ class ProfileEditDialog(QDialog):
             if err:
                 QMessageBox.warning(self, tr("Missing fields"), err)
                 return
+        err = _endpoint_error(self._profile)
+        if err:
+            QMessageBox.warning(self, tr("Invalid server"), err)
+            return
         if self._profile.protocol in ("http", "socks") and not self._profile.address:
             QMessageBox.warning(self, tr("Missing fields"), tr("Address is required."))
             return
