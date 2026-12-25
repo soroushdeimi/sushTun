@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.18.3
+
+### Changed
+- **Connecting is much faster on Linux.** sushTun used to wait a fixed time for the network card and DNS even when they were ready. It now goes on the moment they are. On a test machine connecting went from 2.1 to 0.35 seconds.
+- **Server names are looked up together and only once.** With the firewall or the AI lock on, sites on other servers used to be looked up one after another, and again for each of the two. One slow answer no longer holds up the others, and the lookups cannot take more than 5 seconds at a time.
+- The log now says how long each step of connecting and disconnecting took. It holds no address and no server name.
+
+### Notes
+- Measured with a real tunnel on a Linux virtual machine, with three extra servers. With DNS made slow on purpose it went from 3.95 to 0.63 seconds. The kill switch, a blocked site and app, and the Automatic line were checked there too.
+- On a Mac we saw no clear difference: about 1.4 seconds until the tunnel is up. Disconnecting still takes about 6 seconds there; that is next.
+- On Windows it was checked by automated tests only.
+
+<!-- fa -->
+
+### چی عوض شده
+- **وصل شدن روی لینوکس خیلی سریع‌تر شد.** قبلاً برنامه یه زمان ثابت برای کارت شبکه و DNS صبر می‌کرد، حتی اگه آماده بودن. حالا همون لحظه که آماده بشن می‌ره جلو. روی دستگاه تست، وصل شدن از ۲٫۱ ثانیه رسید به ۰٫۳۵ ثانیه.
+- **آدرس سرورها با هم و فقط یه بار پرسیده می‌شن.** قبلاً وقتی فایروال یا قفل AI روشن بود، آدرس سرورهای جدای سایت‌ها یکی‌یکی پرسیده می‌شد و برای هر کدوم از این دو هم دوباره. حالا یه جواب کند بقیه رو نگه نمی‌داره و هر بار پرسیدن بیشتر از ۵ ثانیه طول نمی‌کشه.
+- توی لاگ می‌نویسه هر مرحله‌ی وصل و قطع شدن چقدر طول کشیده. هیچ آدرس یا اسم سروری توش نیست.
+
+### نکته‌ها
+- با تونل واقعی روی یه ماشین مجازی لینوکس و سه سرور جدا اندازه گرفته شده. وقتی DNS رو عمداً کند کردیم، از ۳٫۹۵ ثانیه رسید به ۰٫۶۳. همون‌جا kill switch، سایت و برنامه‌ی مسدود و خط خودکار هم چک شدن.
+- روی مک فرق مشخصی ندیدیم: حدود ۱٫۴ ثانیه تا بالا اومدن تونل. قطع شدن هنوز اون‌جا حدود ۶ ثانیه طول می‌کشه؛ بعدی همینه.
+- روی ویندوز فقط با تست خودکار چک شده.
+
 ## v0.18.2
 
 ### Fixed
