@@ -750,6 +750,9 @@ class MainWindow(QMainWindow):
         self.alert_banner = AlertBanner()
         self.step_label = QLabel("")
         self.step_label.setObjectName("Muted")
+        # In line with the page under it, and a long error wraps, not clips.
+        self.step_label.setContentsMargins(16, 0, 16, 0)
+        self.step_label.setWordWrap(True)
 
         # alias for _on_conn_done / _reconnect_now / tests
         self.btn_connect = self.status_card.btn_connect

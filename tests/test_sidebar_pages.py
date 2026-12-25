@@ -447,3 +447,32 @@ def test_sidebar_subscription_list_survives_repeated_refreshes(qapp):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert lst._empty.text()
     assert not lst._empty.isHidden()
+
+
+def test_a_plan_without_a_quota_shows_no_amount_left():
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from xrayui.core.subscription import Subscription, Usage
+    from xrayui.ui.pages.subscriptions_page import SidebarSubscriptionList
+
+    QApplication.instance() or QApplication([])
+    lst = SidebarSubscriptionList()
+    lst.set_subscriptions([Subscription(name="plan", usage=Usage())])
+    assert not [lab.text() for lab in lst.findChildren(QLabel) if "left" in lab.text()]
+
+
+def test_the_status_line_wraps_and_keeps_off_the_edge(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from xrayui import paths
+    from xrayui.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(paths, "base_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path / "state")
+    monkeypatch.setattr(paths, "profiles_dir", lambda: tmp_path / "profiles")
+    paths.ensure_dirs()
+    win = MainWindow(elevated=True)
+    assert win.step_label.wordWrap()
+    assert win.step_label.contentsMargins().left() >= 12
+    win.close()
