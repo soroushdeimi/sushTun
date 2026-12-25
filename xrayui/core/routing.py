@@ -122,6 +122,17 @@ def _sanitize_simple_domain(entry) -> str | None:
     return normed
 
 
+def ignored_simple_entries(r: dict) -> list[str]:
+    """The typed lines of the simple lists that no rule is made from."""
+    bad = []
+    for key, good in (("bypass_domains", _sanitize_simple_domain),
+                      ("bypass_ips", _sanitize_ip),
+                      ("proxy_domains", _sanitize_simple_domain)):
+        bad += [e for e in _coerce_str_list(r.get(key, []))
+                if e.strip() and not e.strip().startswith("#") and good(e) is None]
+    return bad
+
+
 def _simple_rules(r: dict) -> list[dict]:
     rules: list[dict] = []
 

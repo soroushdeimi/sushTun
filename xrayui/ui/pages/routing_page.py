@@ -1046,6 +1046,11 @@ class RoutingPage(QWidget):
             self._set_dirty(False)
             self._set_busy(False)
             self.applied.emit(dict(candidate))
+            bad = routing_mod.ignored_simple_entries(candidate)
+            if bad:
+                self.status_label.setText(tr(
+                    "Saved. These lines are not addresses, so they are ignored: {lines}",
+                    lines=ltr(", ".join(bad[:8]))))
             self.applyFinished.emit(True)
 
         self._run_async(work, done)

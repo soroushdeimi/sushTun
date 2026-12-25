@@ -171,3 +171,13 @@ def test_sets_io_buttons_have_sensible_width_and_grouping(qapp):
             page.deleteLater()
     finally:
         i18n.set_language(old)
+
+
+def test_lines_that_no_rule_is_made_from_are_named_after_apply(qapp, monkeypatch):
+    monkeypatch.setattr(xraycheck, "check_rules", lambda rules, asset_dir=None: None)
+    page = RoutingPage(DEFAULTS["routing"])
+    page.ips.setPlainText("10.0.0.0/8\n300.1.1.1/99\n# a note\nhello")
+    page.apply()
+    _pump(lambda: not page._busy)
+    assert "300.1.1.1/99, hello" in page.status_label.text()
+    assert "a note" not in page.status_label.text()

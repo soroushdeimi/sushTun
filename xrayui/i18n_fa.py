@@ -311,6 +311,8 @@ TRANSLATIONS_FA: dict[str, str] = {
         "(دونقطه و فاصله مشکلی ندارد و حذف خواهد شد).",
     "Missing fields": "فیلدهای ناقص",
     "Invalid server": "سرور نادرسته",
+    "Saved. These lines are not addresses, so they are ignored: {lines}":
+        "ذخیره شد. این خط‌ها نشانی نیستن و نادیده گرفته می‌شن: {lines}",
     "Unknown protocol: {name}": "این پروتکل رو نمی‌شناسم: {name}",
     "The port must be a number from 1 to 65535.": "پورت باید عددی از ۱ تا ۶۵۵۳۵ باشه.",
     "The address is only the server's name or IP, without http:// or spaces.":
