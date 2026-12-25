@@ -10,11 +10,13 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 from .. import paths
 from . import (
     ai_lock,
+    autoroute,
     bootrestore,
     chains,
     coreopts,
@@ -22,6 +24,7 @@ from . import (
     hotspot,
     hotspot_guard,
     network,
+    places,
     render,
     routing,
     serverless,
@@ -35,6 +38,7 @@ from . import settings as app_settings
 from . import (
     siteroutes as siteroutes_mod,
 )
+from . import telemetry as telemetry_mod
 from . import tun2socks as t2s
 from . import xray as xray_mod
 from .lanes import assemble as assemble_mod
@@ -43,12 +47,16 @@ from .lanes import ovpnrun
 from .lanes import runner as runner_mod
 from .lanes import store as store_mod
 from .profiles import Profile, ProfileStore
+from .speedtest import ResultStore
 from .state import MAX_DNS_ATTEMPTS, State
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
 SOCKS_HOST = "127.0.0.1"
 SOCKS_PORT = coreopts.DEFAULT_SOCKS_PORT
+# Behind tun2socks every connection comes from tun2socks itself.
+APPS_OFF_WARNING = ("Apps cannot be told apart on this connection, so app rules "
+                    "are left out.")
 # The kill switch blackholes the whole IPv4 space, and the IPv6 blackholes
 # cover the server's own address too, so an IPv6-only server cannot be
 # reached with the kill switch on. Refused before anything is torn down.
@@ -59,6 +67,18 @@ _IPV6_KILLSWITCH_ERROR = (
 
 class ConnectError(Exception):
     pass
+
+
+def _protected_settings() -> dict:
+    """The saved settings plus what the current place adds. O(places).
+
+    With places off, or no readable place, exactly what load() returns.
+    """
+    cfgs = app_settings.load()
+    if not cfgs.get("places_enabled"):
+        return cfgs
+    place = places.by_id(cfgs.get("places"), State().place_id())
+    return places.effective(cfgs, place) if place else cfgs
 
 
 def _literal(host: str) -> str | None:
@@ -110,6 +130,14 @@ def _wait_port(host: str, port: int, timeout: float = 15.0,
     return False
 
 
+def _free_metrics_port() -> int:
+    """A free loopback port for Xray's metrics listener, the same way every
+    other local port here is chosen: bind 0 and keep what the OS handed out."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((SOCKS_HOST, 0))
+        return s.getsockname()[1]
+
+
 def _lane_server_ips(lane) -> list[str]:
     """Every address a lane dials straight out the physical NIC: the endpoints
     of a WireGuard lane (one per peer, as a mapping), the remotes of an
@@ -131,8 +159,9 @@ def _extra_profiles(proxies, routes) -> list[Profile]:
     out: list[Profile] = []
     for group in (proxies, routes):
         for item in group or []:
-            if item.profile is not None and item.profile not in out:
-                out.append(item.profile)
+            for profile in (item.profile, *getattr(item, "candidates", ())):
+                if profile is not None and profile not in out:
+                    out.append(profile)
     return out
 
 
@@ -266,9 +295,16 @@ def _home_subnets() -> list[str]:
 class Connection:
     def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
         self._log = on_step or (lambda _m: None)
+        self.apps_off = False  # this connection runs without the app rules
         self.state = State()
         self.xray = xray_mod.XrayProcess()
         self.tun2socks = t2s.Tun2socks()
+        # The loopback port of Xray's counters: a new one for every connect,
+        # because a port free at launch may be taken hours later. A tunnel that
+        # outlived the last window is read on the port saved with it.
+        self.metrics_port = self.state.metrics_port
+        self.telemetry = (telemetry_mod.Reader(self.metrics_port)
+                          if self.metrics_port else None)
         self._owned = False  # did this process establish the active connection?
         self._gateway_on = False
         # The interface the hotspot runs on, while it runs: a change made in
@@ -313,6 +349,11 @@ class Connection:
         return self._killswitch_active
 
     @property
+    def firewall_on(self) -> bool:
+        """True while this process has the OS firewall in force."""
+        return self._firewall_was_on
+
+    @property
     def guard_held(self) -> bool:
         """True while protection is deliberately kept up with no tunnel."""
         return self._guard_held
@@ -353,7 +394,7 @@ class Connection:
         (or a guard already held), not `_killswitch_active`, which is False on
         a first connect. Raises before any teardown, so a live connection and
         the guard both survive the refusal."""
-        held = ((app_settings.load().get("killswitch") or {}).get("enabled")
+        held = ((_protected_settings().get("killswitch") or {}).get("enabled")
                 or self._guard_held)
         if held:
             raise ConnectError(_IPV6_KILLSWITCH_ERROR)
@@ -473,6 +514,7 @@ class Connection:
         # The lanes go first of the teardown: an openvpn still running would
         # outlive the tunnel it was started for.
         self._stop_lanes()
+        self._close_telemetry()
         # Each step runs even when the one before raised: a hung bridge must
         # not leave xray running with the server route still pinned.
         for step in (self.tun2socks.stop, self.xray.stop,
@@ -515,6 +557,24 @@ class Connection:
         except OSError as exc:
             self._fail_connect(server_ip, f"Could not start Xray: {exc}")
 
+    def _open_telemetry(self) -> telemetry_mod.Reader:
+        """The reader for this connection's metrics listener, opened once.
+
+        A fresh Reader per connection: the old one's socket points at a
+        listener that is gone with the previous Xray process.
+        """
+        reader = self.telemetry
+        if reader is None:
+            reader = telemetry_mod.Reader(self.metrics_port)
+            self.telemetry = reader
+            self.state.save_metrics_port(self.metrics_port)
+        return reader
+
+    def _close_telemetry(self) -> None:
+        reader, self.telemetry = self.telemetry, None
+        if reader is not None:
+            reader.close()
+
     def _exits(self, cfgs: dict) -> list[exits_mod.Exit]:
         # A bad or busy multi-exit setting is dropped here with a warning;
         # it must never keep the main connection from starting.
@@ -546,6 +606,12 @@ class Connection:
                                                   ProfileStore().get)
         for warning in warnings:
             self._log(f"WARNING: {warning}")
+        auto = [r for r in routes if r.target == "auto"]
+        if auto:
+            picked = autoroute.pick_candidates(ProfileStore().list(), ResultStore().load(),
+                                               core_cfg=cfgs.get("core"))
+            for route in auto:
+                route.candidates = picked
         return routes
 
     def _retry_without_extras(self, build, exits, forwards, server_ip: str,
@@ -646,7 +712,7 @@ class Connection:
                           lanes: list | None = None) -> None:
         """Turn the OS firewall on once the tunnel is up. Never fails the
         connect: a failure logs a WARNING and continues unprotected."""
-        cfg = app_settings.load().get("firewall") or {}
+        cfg = _protected_settings().get("firewall") or {}
         lockdown = bool(cfg.get("enabled"))
         capture = bool(IS_MAC and cfg.get("capture_system") and iface_alias)
         if not lockdown and not capture:
@@ -691,7 +757,7 @@ class Connection:
 
     def _connect_generic(self, profile: Profile | chains.ResolvedChain, iface, server_ip: str, dns) -> None:
         self._log("Building runtime config...")
-        cfgs = app_settings.load()
+        cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
         exits = self._exits(cfgs)
         forwards = self._forwards(cfgs)
@@ -708,6 +774,8 @@ class Connection:
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
 
+        self.metrics_port = _free_metrics_port()
+
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
                                 domain_strategy=routing.domain_strategy_for(cfgs["routing"]),
@@ -720,7 +788,7 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes)
+                                lanes=lanes, metrics_port=self.metrics_port)
 
         cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(cfgs.get("core") or {}, iface)
@@ -805,6 +873,7 @@ class Connection:
                       "lookups will leave unencrypted via the local network.")
         self._owned = True
         self._setup_gateway()
+        self._open_telemetry()
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
@@ -930,7 +999,7 @@ class Connection:
         """
         was_active = self._killswitch_active
         self._killswitch_active = False
-        if not (app_settings.load().get("killswitch") or {}).get("enabled"):
+        if not (_protected_settings().get("killswitch") or {}).get("enabled"):
             if was_active:
                 # Turned off while a reconnect was holding the blackholes:
                 # they have to go, or the internet stays blocked for nothing.
@@ -1196,7 +1265,7 @@ class Connection:
             self._log(f"Another VPN is active on {other}; sushTun's routes take priority, "
                       "and that VPN keeps only its own narrower routes.")
         self._log("Building runtime config...")
-        cfgs = app_settings.load()
+        cfgs = _protected_settings()
         rules = routing.build_rules(cfgs["routing"])
         core_cfg = cfgs.get("core") or {}
         exits = self._exits(cfgs)
@@ -1212,6 +1281,9 @@ class Connection:
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
         native = True
+        self.apps_off = False
+
+        self.metrics_port = _free_metrics_port()
 
         def build(exits, forwards, proxies=(), routes=()):
             return render.build(profile, iface.alias, routing_rules=rules,
@@ -1226,7 +1298,7 @@ class Connection:
                                 serverless_bootstrap=bootstrap,
                                 strict_cfg=cfgs.get("strict"),
                                 local_proxies=proxies, site_routes=routes,
-                                lanes=lanes)
+                                lanes=lanes, metrics_port=self.metrics_port)
 
         cfg = build(exits, forwards, proxies, routes)
         self._log_lan_share(core_cfg, iface)
@@ -1301,12 +1373,17 @@ class Connection:
                                iface_alias=iface.alias, others=others,
                                    lanes=lanes)
         self._owned = True
+        self._open_telemetry()
         self._log("Connected.")
         self._start_lanes(assembled, server_ip, iface.gateway)
 
     def _start_macos_bridge(self, build, exits, forwards, core_cfg: dict,
                             server_ip: str, proxies=(), routes=()) -> None:
         """Xray with a SOCKS inbound only, bridged to the utun by tun2socks."""
+        if any(route.apps for route in routes):
+            routes = [replace(route, apps=[]) for route in routes]
+            self.apps_off = True
+            self._log(f"WARNING: {APPS_OFF_WARNING}")
         # Same validation render already applied to socks-in, so the port this
         # waits on and bridges from is the one Xray actually opened.
         socks_port = coreopts.valid_socks_port(core_cfg.get("socks_port"))
@@ -1594,6 +1671,7 @@ class Connection:
                 pass
             self._gateway_on = False
         cleanup_ok = True
+        self._close_telemetry()
         # The bridge exists only on macOS; its stale-process sweep uses pkill.
         actions = [self.xray.stop,
                    lambda: _remove_routes(server_ip, guarded)]

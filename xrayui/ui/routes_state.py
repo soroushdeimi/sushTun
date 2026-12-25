@@ -6,7 +6,7 @@ the local proxies, the site routes, the routing settings, the netview
 snapshot (when one was read) and the hotspot -- and returns one `MapState`.
 
 The drawing order is fixed: blocked, external VPN, lanes, main, direct,
-proxies. A line that is off keeps its place, so a state change never moves a
+automatic, proxies. A line that is off keeps its place, so a state change never moves a
 line. Inside one role the stored order is kept.
 
 No number is invented: no ping known means no ping shown, and no device
@@ -14,11 +14,12 @@ count known means no count shown.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
-from ..core import localproxies, netview
+from ..core import localproxies, netview, sitepresets
 from ..core import routing as routing_mod
+from ..core import siteroutes as siteroutes_mod
 from ..core.lanes import ovpnrun, wgconf
 from ..core.lanes import plan as plan_mod
 from ..core.lanes import store as store_mod
@@ -30,7 +31,7 @@ from .theme import WARN
 
 # The drawing order. "proxy" is last and covers both the local proxy ports
 # and the site routes.
-ORDER = ("block", "external", "lane", "main", "direct", "proxy")
+ORDER = ("block", "external", "lane", "main", "direct", "auto", "proxy")
 
 # The line colours the detail panel offers, in the order it offers them.
 # A colour another line already holds is disabled there, with its owner's
@@ -40,6 +41,8 @@ LINE_HEX = {"purple": "#bf5af2", "pink": "#ff375f", "indigo": "#5e5ce6", "warn":
 
 # The fixed lines keep their colour and never take one away from a lane.
 FIXED_COLORS = {"main": "accent", "direct": "muted", "block": "muted"}
+# No swatch and no free colour is teal, so no line ever takes it from "auto".
+AUTO_COLOR = "teal"
 
 
 @dataclass
@@ -63,18 +66,33 @@ class Facts:
     lanes: tuple[store_mod.LaneRecord, ...] = ()
     lane_states: dict[str, str] = field(default_factory=dict)  # uid -> state
     lane_reasons: dict[str, str] = field(default_factory=dict)  # uid -> why, in core's words
+    # uid -> the tag its outbound carries in the running config, or "" when
+    # the lane runs outside Xray (an OpenVPN lane's own device). A lane with
+    # no entry here has no outbound of its own to measure.
+    lane_tags: dict[str, str] = field(default_factory=dict)
 
     proxy_items: tuple[dict, ...] = ()   # the saved local proxy items
     site_items: tuple[dict, ...] = ()    # the saved site route items
     get_profile: Callable[[str], Profile | None] | None = None
 
     routing: dict = field(default_factory=dict)
+    # The strict-mode settings (settings["strict"]), so the ticket drag can
+    # ask whether a protected site must stay on the main server.
+    strict: dict = field(default_factory=dict)
     # The planner's inputs, read off the UI thread by the caller so build()
     # stays pure: the machine's LAN subnets, the routes other VPNs own and
     # the server addresses that stay on the uplink.
     lan_subnets: tuple[str, ...] = ()
     foreign_routes: tuple[tuple[str, str], ...] = ()
     server_ips: tuple[str, ...] = ()
+
+    # The automatic line: how many saved servers could be candidates, the
+    # outbound tags the running balancer chooses among, and the chosen name.
+    auto_count: int = 0
+    auto_tags: tuple[str, ...] = ()
+    auto_server: str = ""
+
+    apps_off: bool = False   # the running connection leaves app rules out
 
     hotspot_on: bool = False
     hotspot_devices: int | None = None
@@ -175,11 +193,50 @@ def lane_note(facts: Facts, record: store_mod.LaneRecord) -> str:
 # -- the lines ---------------------------------------------------------------
 
 
+def _bare_domain(entry) -> str:
+    """The matcher's own prefix is for Xray, not for reading."""
+    return str(entry).removeprefix("domain:").removeprefix("full:")
+
+
+def _app_names(item) -> list[str]:
+    return [app["name"] for app in siteroutes_mod.apps_of(item)]
+
+
+def apps_on(facts: Facts, key: str) -> list[dict]:
+    """The apps one line carries, for its sheet. O(items)."""
+    out: list[dict] = []
+    for item in facts.site_items:
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
+            continue
+        target = item.get("target", "server")
+        line = (f"sites:{item.get('profile_uid') or ''}" if target == "server"
+                else target)
+        if line == key:
+            out.extend(siteroutes_mod.apps_of(item))
+    return out
+
+
+def _target_names(facts: Facts, target: str) -> list[str]:
+    """The names the saved site items of one target carry: their hand-typed
+    sites, apps and groups, translated."""
+    out: list[str] = []
+    for item in facts.site_items:
+        if not isinstance(item, dict) or item.get("target") != target:
+            continue
+        if item.get("enabled", True) is False:
+            continue
+        out.extend(_bare_domain(d) for d in (item.get("domains") or []) if d)
+        out.extend(_preset_names(item))
+        out.extend(_app_names(item))
+    return _unique(out)
+
+
 def blocked_line(facts: Facts) -> RouteLine | None:
     """One line, only while the routing blocks anything. A user's own block
     rule counts too, not only the ads switch: the line is drawn whenever the
-    block rules name something."""
-    groups = rule_groups(facts.routing, "block")
+    block rules name something -- and so does a saved site item whose target
+    is block."""
+    groups = _target_names(facts, "block") + rule_groups(facts.routing, "block")
     if not groups:
         return None
     return RouteLine(
@@ -270,8 +327,8 @@ def main_line(facts: Facts) -> RouteLine:
 def direct_line(facts: Facts) -> RouteLine:
     """Everything that leaves without the tunnel, and what sends it there.
     The wording comes from the routing rules themselves, never from a second
-    set of guesses."""
-    groups = rule_groups(facts.routing, "direct")
+    set of guesses -- plus the saved site items whose target is direct."""
+    groups = _target_names(facts, "direct") + rule_groups(facts.routing, "direct")
     return RouteLine(
         key="direct",
         role="direct",
@@ -281,6 +338,33 @@ def direct_line(facts: Facts) -> RouteLine:
         color="muted",
         state="up" if facts.connected else "off",
         full=" · ".join(groups),
+    )
+
+
+def auto_line(facts: Facts) -> RouteLine | None:
+    """The automatic line, while two servers could carry it or a saved item
+    asks for it. O(items)."""
+    saved = any(isinstance(item, dict) and item.get("target") == "auto"
+                for item in facts.site_items)
+    if not saved and facts.auto_count < 2:
+        return None
+    groups = _target_names(facts, "auto")
+    if not facts.connected:
+        detail = tr("Picks when you connect")
+    elif facts.auto_server:
+        detail = tr("Now on {server}", server=facts.auto_server)
+    else:
+        detail = ""
+    caption = summarise(groups) or tr("Always the best server")
+    return RouteLine(
+        key="auto",
+        role="auto",
+        name=tr("Automatic"),
+        caption=caption,
+        detail=detail,
+        color=AUTO_COLOR,
+        state="up" if facts.connected else "off",
+        full=" · ".join(groups) or caption,
     )
 
 
@@ -312,35 +396,53 @@ def proxy_lines(facts: Facts) -> list[RouteLine]:
     return out
 
 
+def _preset_names(item) -> list[str]:
+    """The translated names of one item's groups, in the stored order."""
+    keys = item.get("presets")
+    if not isinstance(keys, list):
+        return []
+    return [tr(preset.name) for key in keys
+            if isinstance(key, str)
+            for preset in (sitepresets.get(key),) if preset is not None]
+
+
 def site_lines(facts: Facts) -> list[RouteLine]:
     """One line per saved site route, in the stored order. A route whose
     server was deleted keeps its line: its sites still go nowhere, and
-    dropping it would hide that."""
+    dropping it would hide that. A direct/block/auto item has no server line:
+    its names join the Direct, Blocked or Automatic line instead."""
     out: list[RouteLine] = []
     for index, item in enumerate(facts.site_items):
         if not isinstance(item, dict):
             continue
-        domains = [str(d) for d in (item.get("domains") or []) if d]
-        if not domains:
+        domains = [_bare_domain(d) for d in (item.get("domains") or []) if d]
+        groups = _preset_names(item)
+        apps = _app_names(item)
+        if not (domains or groups or apps):
             continue
         uid = item.get("profile_uid") or ""
         profile = facts.get_profile(uid) if facts.get_profile is not None else None
+        if item.get("target") in ("direct", "block", "auto"):
+            continue  # no server of its own: its shared line carries it
         name = (profile.name if profile is not None else "") or uid or tr("Nowhere")
+        shown = groups + apps + domains
         out.append(RouteLine(
-            key=f"sites:{uid or ','.join(domains)}",
+            key=f"sites:{uid or ','.join(shown)}",
             role="proxy",
             name=name,
-            caption=summarise(domains),
+            caption=summarise(shown),
             color=COLORS[(index + 2) % len(COLORS)],
             state="up" if facts.connected and item.get("enabled", True) is not False else "off",
-            full=f"{name} · {', '.join(domains)}",
+            full=f"{name} · {', '.join(shown)}",
         ))
     return out
 
 
 def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
     """What each server carries besides the main tunnel, by uid, in the colour
-    its line has on the map. One that is switched off carries nothing."""
+    its line has on the map. One that is switched off carries nothing. A
+    direct/block item has no server, so its groups count for nobody; a group
+    counts as one thing, like one site of the badge's count."""
     uses: dict[str, ServerUse] = {}
     for index, item in enumerate(proxy_items):
         if not isinstance(item, dict) or item.get("enabled", True) is False:
@@ -351,13 +453,147 @@ def server_uses(proxy_items, site_items) -> dict[str, ServerUse]:
     for index, item in enumerate(site_items):
         if not isinstance(item, dict) or item.get("enabled", True) is False:
             continue
+        if item.get("target") in ("direct", "block", "auto"):
+            continue
         uid = item.get("profile_uid")
         count = len([d for d in item.get("domains") or [] if d])
-        if not uid or not count:
+        count += len(_preset_keys_of(item))
+        apps = item.get("apps")
+        apps = len(apps) if isinstance(apps, list) else 0
+        if not uid or not (count or apps):
             continue
         old = uses.get(uid, ServerUse(color=LINE_HEX[COLORS[(index + 2) % len(COLORS)]]))
-        uses[uid] = replace(old, sites=old.sites + count)
+        uses[uid] = replace(old, sites=old.sites + count, apps=old.apps + apps)
     return uses
+
+
+def _preset_keys_of(item) -> list:
+    """The group keys one item lists, as strings, in order."""
+    keys = item.get("presets")
+    return [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else []
+
+
+# -- one line's speed --------------------------------------------------------
+
+
+def lane_tag_of(facts: Facts, record: store_mod.LaneRecord) -> str:
+    """The tag a lane's own outbound carries in the running config, or "" when
+    it has none: an OpenVPN lane is carried by its own device and Xray has no
+    outbound to count. A lane the window said nothing about is measured from
+    the one it can only have, `lane-<uid>`."""
+    given = facts.lane_tags.get(record.uid)
+    if given is not None:
+        return given
+    return f"lane-{record.uid}"
+
+
+def line_rates(facts: Facts,
+               lines: Iterable[RouteLine],
+               rates: dict[str, float]) -> dict[str, float | None]:
+    """One line's Mbit/s, or None when the line is not carried by Xray.
+
+    A line is read through the outbound tags it really owns: "main" the
+    tunnel's `proxy`, "direct" the `direct` one, "block" nothing (its bytes
+    end at the block and never reach an outbound), a site line its
+    `sites-<uid>`, a local proxy its `local-<uid>`, a lane its own tag, a
+    foreign VPN nothing at all.
+
+    Two tags on one line are added, and a tag two lines both name -- the
+    running server's own `proxy`, which the main line also reads -- goes to
+    the line that really owns it, the one that names that server, and the
+    other reads None rather than the same number twice.
+
+    "auto" reads the candidates' tags that no other line owns.
+
+    A tag Xray reported no speed for (its outbound is not in the counters)
+    leaves its line at None too: no reading is not a zero.
+
+    *rates* is `core.flowstats.Rates.update()`'s answer: tag -> Mbit/s.
+    """
+    owners: dict[str, str] = {}
+    for line in lines:
+        for tag in _own_tags(facts, line):
+            # A line that carries its own outbound owns that tag for good.
+            owners.setdefault(tag, line.key)
+    for line in lines:
+        for tag in _tags_of(facts, line):
+            # Only what no line owns is up for grabs, and the first line to
+            # name it takes it.
+            owners.setdefault(tag, line.key)
+    out: dict[str, float | None] = {}
+    for line in lines:
+        mine = [tag for tag in _tags_of(facts, line)
+                if owners.get(tag) == line.key and tag in rates]
+        # A line Xray does not carry at all (a foreign VPN, the Blocked one)
+        # has an unknown speed: never a zero, never a number of another's.
+        out[line.key] = sum(rates[tag] for tag in mine) if mine else None
+    return out
+
+
+def _own_tags(facts: Facts, line: RouteLine) -> list[str]:
+    """The tags one line carries under its own name alone: its server's own
+    outbound. "main" does not own the tunnel's tag -- the site and local-proxy
+    lines that share the running server do, and they are the ones the number
+    belongs to."""
+    if line.key.startswith("sites:"):
+        return _site_tags(facts, line)
+    if line.key.startswith("proxy:"):
+        return _proxy_tags(facts, line)
+    if line.key.startswith("lane:"):
+        return _lane_tags(facts, line)
+    return []
+
+
+def _site_tags(facts: Facts, line: RouteLine) -> list[str]:
+    uid = line.key[len("sites:"):]
+    profile = _profile_of(facts, uid)
+    return [] if profile is None else [siteroutes_mod.outbound_tag(profile)]
+
+
+def _proxy_tags(facts: Facts, line: RouteLine) -> list[str]:
+    item = next((item for item in facts.proxy_items
+                 if isinstance(item, dict)
+                 and item.get("port") == _int_after(line.key, "proxy:")), None)
+    profile = _profile_of(facts, str((item or {}).get("profile_uid") or ""))
+    return [] if profile is None else [localproxies.outbound_tag(profile)]
+
+
+def _lane_tags(facts: Facts, line: RouteLine) -> list[str]:
+    record = next((record for record in facts.lanes
+                   if record.uid == line.key[len("lane:"):]), None)
+    if record is None:
+        return []
+    tag = lane_tag_of(facts, record)
+    return [tag] if tag else []
+
+
+def _profile_of(facts: Facts, uid: str) -> Profile | None:
+    """The saved profile of *uid*, or None when the facts name no server for
+    it or hold none."""
+    if not uid or facts.get_profile is None:
+        return None
+    return facts.get_profile(uid)
+
+
+def _tags_of(facts: Facts, line: RouteLine) -> list[str]:
+    """Every outbound tag one line's traffic goes through. Empty when the
+    line is not carried by Xray: "block", a foreign VPN, a line whose server
+    is gone."""
+    if line.key == "main":
+        return ["proxy"]
+    if line.key == "direct":
+        return ["direct"]
+    if line.key == "auto":
+        return list(facts.auto_tags)
+    return _own_tags(facts, line)
+
+
+def _int_after(text: str, prefix: str) -> int:
+    """The number in a "proxy:<port>" key, or -1 when there is none."""
+    try:
+        return int(text[len(prefix):])
+    except ValueError:
+        return -1
 
 
 # -- naming the rules --------------------------------------------------------
@@ -439,6 +675,9 @@ def build(facts: Facts, snapshot: netview.Snapshot | None = None) -> MapState:
     lines.extend(lane_lines(facts))
     lines.append(main_line(facts))
     lines.append(direct_line(facts))
+    automatic = auto_line(facts)
+    if automatic is not None:
+        lines.append(automatic)
     lines.extend(proxy_lines(facts))
     lines.extend(site_lines(facts))
     # The order above, kept inside each role: a line never changes place

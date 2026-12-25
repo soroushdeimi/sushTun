@@ -37,6 +37,9 @@ DEFAULTS: dict = {
     "schema_version": SCHEMA_VERSION,
     "language": "en",
     "tour_seen": False,
+    # The ticket strip's one-line first-use hint: shown until the first pick
+    # or its close button, then remembered. See ui/main_window.py.
+    "site_hint_seen": False,
     "ping_target": "1.1.1.1",
     "sample_seconds": 5,
     "log_level": "warning",
@@ -177,6 +180,12 @@ DEFAULTS: dict = {
     # Site routes (core/siteroutes.py): a list of {"profile_uid", "domains": [],
     # "enabled"}. Empty: nothing is rendered for it.
     "site_routes": [],
+    # Places (core/places.py): a list of {"id", "name", "kind", "networks",
+    # "profile_uid", "auto_connect", "killswitch", "firewall"}. Empty by
+    # default, and `places_enabled` off, so an untouched install behaves
+    # exactly as before. Both are lists/scalars, so _merge replaces them.
+    "places": [],
+    "places_enabled": False,
     # Serverless entry (core/serverless.py). Off: nothing is rendered for it.
     "serverless": {"enabled": False, "skip_only_warning": False},
     # Kill switch: when on, a connect also installs blackhole routes that are

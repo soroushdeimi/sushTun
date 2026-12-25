@@ -18,7 +18,7 @@ def test_query_stats_sums_inbound(monkeypatch):
     )
     monkeypatch.setattr(metrics.proc, "run", _fake_run(payload))
     s = metrics.query_stats()
-    assert s == {"up": 110, "down": 900}
+    assert s == {"up": 110, "down": 900, "outbounds": {"proxy": (0, 5)}}
 
 
 def test_query_stats_bad_output(monkeypatch):

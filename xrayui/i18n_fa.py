@@ -41,6 +41,8 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Port {port}": "پورت {port}",
     "1 site": "۱ سایت",
     "{count} sites": "{count} سایت",
+    "1 app": "۱ برنامه",
+    "{count} apps": "{count} برنامه",
     "What this server does right now: the main tunnel, a local proxy "
     "port, or the sites you send through it.":
         "این سرور الان چه کاری می‌کنه: تونل اصلی، پورت پراکسی، یا سایت‌هایی که ازش رد می‌کنی.",
@@ -269,6 +271,7 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Keepalive (s)": "Keepalive (ثانیه)",
     "Header type": "نوع هدر",
     "xhttp extra (JSON)": "xhttp extra (JSON)",
+    "Connections to the server": "اتصال‌ها به سرور",
     "ECH config list": "فهرست تنظیمات ECH",
     "Verify cert name": "تأیید نام گواهی",
     "Port-hopping range": "بازه پورت‌پرشی",
@@ -693,6 +696,10 @@ TRANSLATIONS_FA: dict[str, str] = {
         "تنظیمات اضافه‌ی xhttp به شکل یک شیء JSON. برای پیکربندی‌های پیشرفته.",
     "Paste the extra block your provider's link carries.":
         "بخش اضافه‌ای را که لینک ارائه‌دهنده دارد همین‌جا بچسبانید.",
+    "How many connections xhttp may open to this server at once. Raise it when each connection is slow on its own but several together are fast. Too many can look unusual to the network.":
+        "xhttp هم‌زمان چند اتصال می‌تواند به این سرور باز کند. اگر هر اتصال به‌تنهایی کند است ولی چند اتصال با هم سریع‌اند، این عدد را بالا ببرید. عدد خیلی بزرگ ممکن است برای شبکه غیرعادی به نظر برسد.",
+    "Each connection is slow on its own? Try 8 or 16.":
+        "هر اتصال به‌تنهایی کند است؟ 8 یا 16 را امتحان کنید.",
     "An Encrypted Client Hello config: hides the website name in the handshake when the server supports it.":
         "پیکربندی Encrypted Client Hello: اگر سرور پشتیبانی کند، نام سایت را در شروع اتصال پنهان می‌کند.",
     "Only fill this in when your provider supplied an ECH string.":
@@ -1165,8 +1172,8 @@ TRANSLATIONS_FA: dict[str, str] = {
         "حداکثر تعداد تکه‌هایی که یک پیام می‌تواند به آن‌ها بریده شود. صفر یعنی بدون محدودیت.",
     "Leave it at 0 unless a guide gives you a number.":
         "مگر راهنمایی عددی بدهد، روی صفر بگذارید.",
-    "Carries many connections inside one connection to the server, which saves set-up time. It is skipped for servers that use a flow such as Vision.":
-        "چندین اتصال را داخل یک اتصال به سرور می‌برد و در زمان برقراری صرفه‌جویی می‌کند. برای سرورهایی که flow دارند، مثل Vision، کنار گذاشته می‌شود.",
+    "Carries many connections inside one connection to the server, which saves set-up time. It is skipped for servers that use a flow such as Vision, and for xhttp servers, which already do this themselves.":
+        "چندین اتصال را داخل یک اتصال به سرور می‌برد و در زمان برقراری صرفه‌جویی می‌کند. برای سرورهایی که flow دارند، مثل Vision، و برای سرورهای xhttp که خودشان همین کار را می‌کنند، کنار گذاشته می‌شود.",
     "Pages with dozens of small files can open noticeably faster.":
         "صفحه‌هایی که ده‌ها فایل کوچک دارند می‌توانند محسوساً سریع‌تر باز شوند.",
     "How many connections may share one tunnel connection.":
@@ -2521,6 +2528,14 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Chinese sites": "سایت‌های چینی",
     "Chinese addresses": "آدرس‌های چینی",
     "Ads and trackers": "تبلیغات و ردیاب‌ها",
+    # The ready-made site groups (core/sitepresets.py): tr() is called on
+    # their names through a variable, so these five keys are read off the
+    # module by tests/test_i18n_coverage.py, not by the AST scan.
+    "AI sites": "سایت‌های هوش مصنوعی",
+    "YouTube": "یوتیوب",
+    "Instagram": "اینستاگرام",
+    "Telegram": "تلگرام",
+    "GitHub": "گیت‌هاب",
     "{shown} and {more} more": "{shown} و {more} مورد دیگه",
     "{n} devices": "{n} دستگاه",
     "That file is too big to read ({mb} MB).":
@@ -2680,4 +2695,373 @@ TRANSLATIONS_FA: dict[str, str] = {
         "سرور جواب نمی‌ده؛ دوباره دارم امتحان می‌کنم.",
     "It did not start. The Activity page says why.":
         "این تونل شروع نشد؛ دلیلش توی صفحهٔ فعالیته.",
+
+    # -- core/apps.py: why an app cannot be recognised ----------------------
+    "Safari's traffic comes from a system process other apps share.":
+        "ترافیک Safari از فرایندی می‌آد که بقیهٔ برنامه‌ها هم ازشون استفاده می‌کنن.",
+    "This web app's traffic comes from Chrome.":
+        "ترافیک این وب‌اپ از Chrome می‌آد.",
+    "A Flatpak app starts through a wrapper, so the program that makes the "
+    "connection cannot be named.":
+        "برنامهٔ Flatpak از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
+        "کدوم برنامه اتصال رو برقرار می‌کنه.",
+    "A Snap app starts through a wrapper, so the program that makes the "
+    "connection cannot be named.":
+        "برنامهٔ Snap از راه یک لایهٔ میانی شروع می‌شه، برای همین نمی‌شه گفت "
+        "کدوم برنامه اتصال رو برقرار می‌کنه.",
+    "This app starts through a script, so its traffic cannot be told apart.":
+        "این برنامه با یک اسکریپت شروع می‌شه، برای همین نمی‌شه ترافیکش رو "
+        "جدا شناخت.",
+    # -- ui/places_dialog.py: where are you, and the saved places ----------
+    "New network": "شبکهٔ جدید",
+    "You are on a new network. Where are you?":
+        "روی شبکهٔ جدیدی هستی. کجایی؟",
+    "Home": "خانه",
+    "Work": "کار",
+    "Cafe or other public place": "کافه یا جای عمومی",
+    "Not now": "بعداً",
+    "Nothing changes: your own settings stay as they are.":
+        "چیزی عوض نمی‌شه؛ تنظیمات خودت همون می‌مونه.",
+    "Connects by itself, and blocks the internet if the tunnel drops.":
+        "خودش وصل می‌شه و اگه تونل قطع بشه، اینترنت رو می‌بنده.",
+    "You can change it later on the Places page.":
+        "بعداً می‌تونی توی صفحهٔ مکان‌ها عوضش کنی.",
+    "Skips this network: sushTun will not ask about it again.":
+        "این شبکه را رد می‌کنه؛ ساش‌تان دیگه نمی‌پرسه.",
+    "Change your mind later on the Places page.":
+        "بعداً نظرت رو توی صفحهٔ مکان‌ها عوض کن.",
+    "Places": "مکان‌ها",
+    "What should happen on each network you use.":
+        "روی هر شبکه‌ای که استفاده می‌کنی چه اتفاقی بیفته.",
+    "Add where I am now": "همین‌جایی که هستم رو اضافه کن",
+    "Remembers the network you are on right now as a place.":
+        "شبکه‌ای که همین حالا روی آنی رو به‌عنوان یک مکان به یاد می‌سپاره.",
+    "Sit down at a new Wi-Fi and press this once.":
+        "پشت یک وای‌فای جدید بنشین و یک بار این رو بزن.",
+    "Place name": "نام مکان",
+    "How this place is named in your list. Just for you.":
+        "این مکان توی فهرستت چطور نامیده بشه. فقط برای خودت.",
+    "\"Home\" and \"Office\" are easier to find than a network name.":
+        "«خانه» و «دفتر» پیدا کردنشون از نام شبکه راحت‌تره.",
+    "My usual server": "سرور همیشگی من",
+    "(server no longer there)": "(سرور دیگه آنجا نیست)",
+    "The server this place uses. Leave it on your usual server to keep whatever "
+    "you pick yourself.":
+        "سروری که این مکان ازش استفاده می‌کنه. روی سرور همیشگی خودت بذار تا هر "
+        "چیزی که خودت انتخاب می‌کنی حفظ بشه.",
+    "A slower server at home, a faster one at work?":
+        "سرور کندتر توی خانه و سریع‌تر توی محل کار؟",
+    "Choose another server": "انتخاب سرور دیگر",
+    "The server this place used is gone. Pick another one.":
+        "سروری که این مکان ازش استفاده می‌کرد رفته. یکی دیگه انتخاب کن.",
+    "Deleted a server? Its place still needs one.":
+        "سروری رو پاک کردی؟ مکان اون هنوز به یکی نیاز داره.",
+    "Connect by itself here": "اینجا خودش وصل شه",
+    "Connects as soon as this network appears.":
+        "به‌محض این‌که این شبکه پیدا شد وصل می‌شه.",
+    "Handy at home: no button to press.":
+        "توی خانه کاربردی‌ه: دکمه‌ای نیست که بفشاری.",
+    "Block the internet if the tunnel drops": "اگه تونل قطع شد، اینترنت بسته شه",
+    "Nothing leaves this computer except through the tunnel.":
+        "هیچ‌چیز بیرون از تونل از این کامپیوتر رد نمی‌شه.",
+    "A dropped tunnel must not show your real address.":
+        "تونلی که قطع شده نباید آدرس واقعی‌ات رو نشون بده.",
+    "Put the firewall on here": "اینجا فایروال روشن باشه",
+    "The system itself drops anything that is not on the tunnel.":
+        "خود سیستم هر چیزی رو که توی تونل نباشه می‌بنده.",
+    "The strongest guard against a leak.": "قوی‌ترین نگهبان در برابر نشتی.",
+    "Forget": "حذف این مکان",
+    "Removes this place. The network becomes new again.":
+        "این مکان رو برمی‌داره. شبکه دوباره جدید می‌شه.",
+    "Moving router? Forget the old place and add the new one.":
+        "روتر رو عوض کردی؟ مکان قدیمی رو فراموش کن و جدید رو اضافه کن.",
+    "Already on in Settings.": "توی تنظیمات همین حالا روشنِه.",
+    "No places yet.\n\nA place remembers one network and what should happen "
+    "there: which server to use, and whether to connect by itself.":
+        "هنوز مکانی نیست.\n\nهر مکان یک شبکه رو به یاد می‌سپاره و می‌دونه اونجا "
+        "چه اتفاقی بیفته: از کدوم سرور استفاده بشه، و خودش وصل بشه یا نه.",
+    # -- ui/doctor_dialog.py: the three questions and the answer -----------
+    "Why is nothing working?": "چرا هیچی کار نمی‌کنه؟",
+    "What is wrong?": "مشکل چیه؟",
+    "Nothing opens": "هیچی باز نمی‌شه",
+    "Checks the network, the tunnel and your server, one by one, "
+    "and says where it stops.":
+        "شبکه، تونل و سرورت رو یکی‌یکی بررسی می‌کنه و می‌گه کجا گیر کرده.",
+    "Open this when a page you know works stays empty.":
+        "وقتی صفحه‌ای که همیشه باز می‌شد خالی موند، این رو بزن.",
+    "One site does not open": "یه سایت باز نمی‌شه",
+    "Checks that one site, and whether your routing sends it "
+    "somewhere it should not.":
+        "همون سایت رو بررسی می‌کنه و می‌بینه مسیریابی جای اشتباهی نفرستدش.",
+    "Name the site that stays empty; the rest are not asked about.":
+        "آدرس سایتی که باز نمی‌شه رو بنویس؛ سراغ بقیه نمی‌ریم.",
+    "It is slow": "کنده",
+    "Runs the speed test on your servers, so you can see which "
+    "one is quick right now.":
+        "تست سرعت رو روی سرورهات اجرا می‌کنه تا ببینی الان کدوم سریع‌تره.",
+    "Use this when pages open but take their time.":
+        "وقتی صفحه‌ها باز می‌شن ولی طول می‌کشه، این رو بزن.",
+    "Which site?": "کدوم سایت؟",
+    "The address of the site that does not open. A pasted "
+    "link keeps its address.":
+        "آدرس سایتی که باز نمی‌شه. از لینکی که بچسبونی فقط آدرس سایت برداشته می‌شه.",
+    "Paste the whole link; the rest of it is dropped.":
+        "کل لینک رو بچسبون؛ بقیه‌ش کنار گذاشته می‌شه.",
+    "The site to check. Leave it empty to check the whole "
+    "connection instead.":
+        "سایتی که باید بررسی بشه. خالی بذاری، کل اتصال بررسی می‌شه.",
+    "Type the address exactly as you type it in the browser.":
+        "آدرس رو همون‌طور که توی مرورگر می‌نویسی بنویس.",
+    "Check this site": "این سایت رو بررسی کن",
+    "Could not check. Try again.": "بررسی نشد. دوباره امتحان کن.",
+    "This computer is not connected to any network. "
+    "Check the Wi-Fi or the cable.":
+        "این کامپیوتر به هیچ شبکه‌ای وصل نیست. وای‌فای یا کابل رو نگاه کن.",
+    "The kill switch is blocking the internet with no tunnel up.":
+        "تونلی روشن نیست و کیل‌سوئیچ اینترنت رو بسته.",
+    "sushTun is not connected.": "sushTun وصل نیست.",
+    "The tunnel stopped running.": "تونل از کار افتاده.",
+    "Your subscription has expired or its data is used up.":
+        "اشتراکت تموم شده؛ یا وقتش یا حجمش.",
+    "Your clock is wrong, so secure connections fail. "
+    "Set the date and time, then try again.":
+        "ساعت کامپیوترت اشتباهه و اتصال‌های امن خطا می‌دن. "
+        "تاریخ و ساعت رو درست کن و دوباره امتحان کن.",
+    "Your server does not answer, but the internet does.":
+        "اینترنت وصله ولی سرورت جواب نمی‌ده.",
+    "Your network has no internet right now. "
+    "Check your router or your internet provider.":
+        "شبکه‌ت الان اینترنت نداره. مودم یا سرویس اینترنتت رو بررسی کن.",
+    "Neither your server nor the internet answered.":
+        "نه سرورت جواب داد، نه اینترنت.",
+    "Your server answers, but the tunnel carries nothing.":
+        "سرورت جواب می‌ده ولی چیزی از تونل رد نمی‌شه.",
+    "Site names cannot be looked up right now.":
+        "الان آدرس سایت‌ها پیدا نمی‌شه (مشکل از DNS).",
+    "Your own routing rules block that site.":
+        "قانون‌های مسیریابی خودت این سایت رو بستن.",
+    "That site is set to go direct, without the tunnel.":
+        "این سایت روی «مستقیم» تنظیم شده و از تونل رد نمی‌شه.",
+    "That site refuses this server; another one may open it.":
+        "این سایت این سرور رو قبول نمی‌کنه؛ شاید با یه سرور دیگه باز بشه.",
+    "That site opens and everything else is fine.":
+        "این سایت باز می‌شه و بقیه چیزها هم درسته.",
+    "Everything measured is fine.": "هر چی بررسی شد درست بود.",
+    "I could not check everything, so I can't say what is wrong. "
+    "Try again in a moment.":
+        "نتونستم همه‌چیز رو بررسی کنم، برای همین معلوم نیست مشکل کجاست. "
+        "یه کم دیگه دوباره امتحان کن.",
+    "Something is wrong; here is what to do about it.":
+        "یه چیزی درست نیست؛ این کار رو می‌تونی بکنی.",
+    "Try another server": "یه سرور دیگه امتحان کن",
+    "Open subscriptions": "باز کردن اشتراک‌ها",
+    "Open routes": "باز کردن مسیرها",
+    "Send it through the tunnel": "از تونل ردش کن",
+    "Run the speed test": "تست سرعت بگیر",
+    "Your network": "شبکه‌ت",
+    "The kill switch": "کیل‌سوئیچ",
+    "The tunnel process": "برنامه‌ی تونل",
+    "Your subscription": "مدت اشتراک",
+    "Your data": "حجم اشتراک",
+    "Your clock": "ساعت کامپیوتر",
+    "Your server": "سرورت",
+    "Your internet": "اینترنتت",
+    "The tunnel": "تونل",
+    "Your DNS": "پیدا کردن آدرس‌ها (DNS)",
+    "Where that site goes": "مسیر این سایت",
+    "That site": "خود سایت",
+    # -- tickets.py: the row of site tickets --------------------------------
+    "Previous tickets": "بلیت‌های قبلی",
+    "Next tickets": "بلیت‌های بعدی",
+    "Add site": "آدرس سایت",
+    "example.com or a full link": "example.com یا یه لینک کامل",
+    "A site address": "آدرس سایت",
+    "Drag to a line or click a site, then a line.":
+        "بلیت رو بکش روی یه خط، یا اول روی بلیت بزن بعد روی خط.",
+    "Type a site address, then press Enter.":
+        "آدرس سایت رو بنویس و Enter بزن.",
+    "That is not a site address.":
+        "این آدرس سایت نیست.",
+    "{group} ticket": "بلیت {group}",
+    "{site} ticket": "بلیت {site}",
+
+    # -- route_drag.py: the rules of one ticket on one line -----------------
+    "This line is only for networks.": "این خط فقط برای شبکه‌هاست.",
+    "It is already here.": "همین‌جاست.",
+    "It is in your blocked list. Remove it there first.":
+        "توی لیست مسدودهاته. اول از اونجا برش دار.",
+    "Strict mode keeps these on your main server.":
+        "حالت سخت‌گیرانه این‌ها رو روی سرور اصلی نگه می‌داره.",
+    "{name} goes through the main server.":
+        "{name} از سرور اصلی رد می‌شه.",
+    "{name} will not open at all.": "{name} دیگه اصلاً باز نمی‌شه.",
+    "{name} goes through {server}.": "{name} از {server} رد می‌شه.",
+
+    # -- pages/routes_page.py + main_window.py: the drop's receipt ---------
+    "Pick a line for it.": "یه خط براش انتخاب کن.",
+    "Block it": "مسدودش کن",
+    "Choose another of your servers.": "یکی دیگه از سرورهات رو انتخاب کن.",
+    "{name} follows the main server again.": "{name} دوباره از سرور اصلی می\u200cره.",
+    "{name} opens without the VPN.": "{name} بدون VPN باز می\u200cشه.",
+    "{name} is blocked.": "{name} مسدود شد.",
+    "{name} will open without the VPN.": "{name} از این به بعد بدون VPN باز می\u200cشه.",
+    "{name} is saved for {server}.": "{name} برای {server} ذخیره شد.",
+    "You have no other server.": "سرور دیگه\u200cای نداری.",
+    "It takes effect after a reconnect.": "با اتصال دوباره اعمال می\u200cشه.",
+    "It applies the next time you connect.": "دفعه\u200cی بعد که وصل شی اعمال می\u200cشه.",
+    "It is active now.": "الان فعاله.",
+    "Put back.": "برگشت سر جاش.",
+    "Your sites were changed since then, so nothing was put back.": "بعد از اون سایت\u200cها رو عوض کردی، برای همین چیزی برنگشت.",
+    "Undo": "برگردون",
+    "Puts the site back where it was before this drop.":
+        "سایت رو برمی‌گردونه جای قبلیش.",
+    "Dropped a site on the wrong line? Undo and drop it again.":
+        "روی خط اشتباه انداختیش؟ برگردون و دوباره بکش.",
+    "Grab a ticket and drag it onto a line.":
+        "یه بلیت رو بگیر و بکش روی یه خط.",
+    "This server no longer exists.": "این سرور دیگه وجود نداره.",
+    "Another server...": "یه سرور دیگه...",
+
+    # -- the automatic line -------------------------------------------------
+    "Always the best server": "همیشه بهترین سرور",
+    "Now on {server}": "الان روی {server}",
+    "Picks when you connect": "وقتی وصل شی انتخاب می‌کنه",
+    "Test my servers": "سرورهام رو تست کن",
+    "Test your servers first: this needs two that answer.":
+        "اول سرورهات رو تست کن: دست‌کم دو تا باید جواب بدن.",
+    "{name} always goes through the best server.":
+        "{name} همیشه از بهترین سرور رد می‌شه.",
+    "{name} is on the automatic line.": "{name} رفت روی خط خودکار.",
+    "Testing your servers…": "دارم سرورهات رو تست می‌کنم…",
+    "Picked a server for you.": "یه سرور برات انتخاب شد.",
+    "Your server stopped answering, so sushTun moved to another one.":
+        "سرورت دیگه جواب نمی‌داد، sushTun رفت سراغ یکی دیگه.",
+    "Another server has been clearly faster for a while, so sushTun moved to it.":
+        "یه سرور دیگه مدتیه خیلی سریع‌تره، sushTun رفت سراغ اون.",
+    "None of your servers is answering. sushTun stays put and keeps trying.":
+        "هیچ‌کدوم از سرورهات جواب نمی‌دن. sushTun همین‌جا می‌مونه و دوباره امتحان می‌کنه.",
+    # -- speed_dialog.py --------------------------------------------------
+    "Why am I slow?": "چرا سرعتم کمه؟",
+    "Start": "شروع",
+    "Measuring your speed through {server} takes about 20 seconds and uses up to {mb} MB.":
+        "اندازه گرفتن سرعتت از طریق {server} حدود 20 ثانیه طول می‌کشه و حداکثر {mb} مگابایت مصرف می‌کنه.",
+    "You are not connected, so this measures your plain internet without the tunnel; it takes about 20 seconds and uses up to {mb} MB.":
+        "وصل نیستی، پس اینترنت خودت رو بدون تونل اندازه می‌گیره؛ حدود 20 ثانیه طول می‌کشه و حداکثر {mb} مگابایت مصرف می‌کنه.",
+    "One download alone": "یه دانلود تنها",
+    "{n} downloads at once": "{n} دانلود هم‌زمان",
+    "Measuring…": "دارم اندازه می‌گیرم…",
+    "Your internet is fine: it reaches {best}. But something between you and this server "
+    "holds every single download to about {one}.":
+        "اینترنتت خوبه و تا {best} می‌رسه. ولی یه چیزی بین تو و این سرور، هر دانلود تکی رو "
+        "روی حدود {one} نگه می‌داره.",
+    "Your internet reaches {best}, but every single download is held to about {one}.":
+        "اینترنتت تا {best} می‌رسه، ولی هر دانلود تکی روی حدود {one} می‌مونه.",
+    "What helps: another server. For big files, a download manager that uses several "
+    "connections.":
+        "چی کمک می‌کنه: یه سرور دیگه. برای فایل‌های بزرگ هم یه دانلود منیجر که با چند "
+        "اتصال دانلود کنه.",
+    "Fix it": "درستش کن",
+    "Test my other servers": "بقیه‌ی سرورهام رو تست کن",
+    "This was your plain internet, without the tunnel.":
+        "این اینترنت خودت بود، بدون تونل.",
+    "This server or your internet gives no more than {speed} right now.":
+        "این سرور یا اینترنتت الان بیشتر از {speed} نمی‌ده.",
+    "Your internet gives no more than {speed} right now, measured without the tunnel.":
+        "اینترنتت الان بیشتر از {speed} نمی‌ده (بدون تونل اندازه گرفته شد).",
+    "The test file did not open, so nothing could be measured. If pages open for you, "
+    "try again in a minute.":
+        "فایل تست باز نشد، برای همین چیزی اندازه‌گیری نشد. اگه سایت‌ها برات باز می‌شن، "
+        "یه دقیقه دیگه دوباره امتحان کن.",
+    "One download gets {one}, many together get {many}. More at once helps a little; "
+    "the rest is the limit of this server or your internet.":
+        "یه دانلود تنها {one} می‌گیره و چند تا با هم {many}. چند تا با هم یه کم بهتره؛ "
+        "بقیه‌ش سقف همین سرور یا اینترنتته.",
+    "I could not tell what is slowing you down.":
+        "نتونستم بفهمم چی سرعتت رو کم کرده.",
+    "The setting could not be changed.": "تنظیم عوض نشد.",
+
+    # -- apps on a line -----------------------------------------------------
+    "Sites":
+        "سایت\u200cها",
+    "Apps":
+        "برنامه\u200cها",
+    "Search your apps":
+        "تو برنامه\u200cهات بگرد",
+    "Look for apps again":
+        "دوباره دنبال برنامه\u200cها بگرد",
+    "Looking for your apps…":
+        "دارم برنامه\u200cهات رو پیدا می\u200cکنم…",
+    "Drag to a line or click an app, then a line.":
+        "بکش روی یه خط، یا اول روی برنامه کلیک کن و بعد روی خط.",
+    "No app by that name.":
+        "برنامه\u200cای با این اسم نیست.",
+    "No apps found. Press refresh to look again.":
+        "برنامه\u200cای پیدا نشد. دکمهٔ تازه\u200cسازی رو بزن تا دوباره بگرده.",
+    "Apps cannot be told apart on this connection, so they follow your other rules.":
+        "روی این اتصال نمی\u200cشه برنامه\u200cها رو از هم تشخیص داد، پس مثل بقیهٔ ترافیک می\u200cرن.",
+    "{app} ticket":
+        "بلیت {app}",
+    "{name} gets no internet at all.":
+        "{name} دیگه هیچ اینترنتی نداره.",
+    "{name} connects without the VPN.":
+        "{name} بدون VPN وصل می\u200cشه.",
+    "{name} will connect without the VPN.":
+        "{name} از این به بعد بدون VPN وصل می\u200cشه.",
+    "Move":
+        "جابه\u200cجا کن",
+    "Apps on this line": "برنامه\u200cهای این خط",
+    "Fix it for me":
+        "برام درستش کن",
+    "Checks what is wrong and offers one button that fixes it.":
+        "می‌گرده ببینه مشکل کجاست و یه دکمه می‌ده که درستش کنه.",
+    "Pages stay empty? Press this first.":
+        "صفحه‌ها باز نمی‌شن؟ اول اینو بزن.",
+    "Measures your speed and says in one sentence what to do about it.":
+        "سرعتت رو اندازه می‌گیره و تو یه جمله می‌گه چی کار کنی.",
+    "Videos keep buffering? Start here.":
+        "ویدیوها هی گیر می‌کنن؟ از اینجا شروع کن.",
+    "“Fix it” lets this server use {n} connections at once. sushTun reconnects by itself.":
+        "«درستش کن» اجازه می‌ده این سرور {n} اتصال هم‌زمان داشته باشه. برنامه خودش دوباره وصل می‌شه.",
+    "Changed. Reconnecting so it takes effect.":
+        "عوض شد. دارم دوباره وصل می‌شم تا اعمال شه.",
+    "Use places":
+        "از مکان‌ها استفاده کن",
+    "sushTun notices which network you are on and does what you chose for it. Off: it never looks.":
+        "برنامه می‌فهمه رو کدوم شبکه‌ای و همون کاری رو می‌کنه که براش انتخاب کردی. خاموش باشه، اصلاً نگاه نمی‌کنه.",
+    "A cafe connects by itself, home stays as it is.":
+        "تو کافه خودش وصل می‌شه، خونه همون‌طور می‌مونه.",
+    "I can't recognise this network, so it can't be saved.":
+        "این شبکه رو نمی‌تونم بشناسم، برای همین نمی‌شه ذخیره‌ش کرد.",
+    "This network is already in your list.":
+        "این شبکه همین الان تو فهرستته.",
+    "Wait for the speed measurement to finish.":
+        "صبر کن اندازه‌گیری سرعت تموم شه.",
+    "You have no other server. Add one first.":
+        "سرور دیگه‌ای نداری. اول یکی اضافه کن.",
+    "Add a server":
+        "سرور اضافه کن",
+    "Testing your other servers…":
+        "دارم بقیه‌ی سرورهات رو تست می‌کنم…",
+    "None of your other servers answered.":
+        "هیچ‌کدوم از سرورهای دیگه‌ت جواب ندادن.",
+    "Check again":
+        "دوباره بررسی کن",
+    "{name} answers fastest ({ms}).":
+        "\u200f{name} از همه زودتر جواب می‌ده ({ms}).",
+    "Switch to {name}":
+        "برو رو {name}",
+    "{place}: connecting to {name}.":
+        "\u200f{place}: دارم به {name} وصل می‌شم.",
+    "{place}: the kill switch and the firewall are on here":
+        "\u200f{place}: اینجا کیل‌سوئیچ و فایروال روشنن",
+    "{place}: the kill switch is on here":
+        "\u200f{place}: اینجا کیل‌سوئیچ روشنه",
+    "{place}: the firewall is on here":
+        "\u200f{place}: اینجا فایروال روشنه",
+    "{place}: connects by itself here":
+        "\u200f{place}: اینجا خودش وصل می‌شه",
+    "Click to say where you are.":
+        "کلیک کن و بگو کجایی.",
+    "Cafe":
+        "کافه",
 }

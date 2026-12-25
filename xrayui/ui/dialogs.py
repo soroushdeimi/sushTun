@@ -385,6 +385,11 @@ class ProfileEditDialog(QDialog):
             self.f_xhttp_extra: (
                 tr("Extra xhttp settings written as a JSON object. For advanced setups."),
                 tr("Paste the extra block your provider's link carries.")),
+            self.f_xhttp_connections: (
+                tr("How many connections xhttp may open to this server at once. Raise it "
+                   "when each connection is slow on its own but several together are "
+                   "fast. Too many can look unusual to the network."),
+                tr("Each connection is slow on its own? Try 8 or 16.")),
             self.f_ech: (
                 tr("An Encrypted Client Hello config: hides the website name in the "
                    "handshake when the server supports it."),
@@ -535,6 +540,10 @@ class ProfileEditDialog(QDialog):
         self.f_xhttp_mode = QLineEdit(p.xhttp_mode)
         self.f_xhttp_extra = QLineEdit(p.xhttp_extra)
         self.f_xhttp_extra.setPlaceholderText('{"headers": {"X-Extra": "1"}}')
+        self.f_xhttp_connections = QSpinBox()
+        self.f_xhttp_connections.setRange(0, 128)
+        self.f_xhttp_connections.setSpecialValueText(tr("Automatic"))
+        self.f_xhttp_connections.setValue(p.xhttp_connections)
         self.f_ech = QLineEdit(p.ech)
         self.f_pcs = QLineEdit(p.pcs)
         self.f_vcn = QLineEdit(p.vcn)
@@ -548,6 +557,8 @@ class ProfileEditDialog(QDialog):
         lab_header_type = self._add_row(adv_form, tr("Header type"), self.f_header_type)
         lab_xhttp_mode = self._add_row(adv_form, "xhttp mode", self.f_xhttp_mode)
         lab_xhttp_extra = self._add_row(adv_form, tr("xhttp extra (JSON)"), self.f_xhttp_extra)
+        lab_xhttp_connections = self._add_row(
+            adv_form, tr("Connections to the server"), self.f_xhttp_connections)
         lab_ech = self._add_row(adv_form, tr("ECH config list"), self.f_ech)
         lab_pcs = self._add_row(adv_form, tr("Pinned cert SHA-256"), self.f_pcs)
         lab_vcn = self._add_row(adv_form, tr("Verify cert name"), self.f_vcn)
@@ -674,6 +685,7 @@ class ProfileEditDialog(QDialog):
             (lab_header_type, self.f_header_type, is_tcp),
             (lab_xhttp_mode, self.f_xhttp_mode, is_xhttp),
             (lab_xhttp_extra, self.f_xhttp_extra, is_xhttp),
+            (lab_xhttp_connections, self.f_xhttp_connections, is_xhttp),
             (lab_ech, self.f_ech, is_tls),
             (lab_pcs, self.f_pcs, lambda: is_tls() or masque()),
             (lab_vcn, self.f_vcn, lambda: is_tls() or masque()),
@@ -819,6 +831,7 @@ class ProfileEditDialog(QDialog):
             p.header_type = self.f_header_type.text().strip()
             p.xhttp_mode = self.f_xhttp_mode.text().strip()
             p.xhttp_extra = xhttp_extra
+            p.xhttp_connections = self.f_xhttp_connections.value()
             # allow_insecure has no editor control -- never touched here, so
             # a profile that had it set keeps it set (see _form_tab).
             p.ech = self.f_ech.text().strip()

@@ -38,6 +38,7 @@ from xrayui.core import hotspot as hotspot_mod  # noqa: E402
 from xrayui.core import network as network_mod  # noqa: E402
 from xrayui.core import settings as app_settings  # noqa: E402
 from xrayui.core import speedtest as speedtest_mod  # noqa: E402
+from xrayui.core import telemetry  # noqa: E402
 from xrayui.core import updates as updates_mod  # noqa: E402
 from xrayui.core.profiles import Profile  # noqa: E402
 from xrayui.core.subscription import Subscription  # noqa: E402
@@ -761,6 +762,23 @@ class _FakeTray:
 
     def showMessage(self, *args):
         self.messages.append(args[1])
+
+
+class _FakeReader:
+    """A telemetry.Reader that answers with the readings the test lists.
+
+    An empty list means "the listener stopped answering": every later read
+    is None, which is what a dead listener reads like.
+    """
+
+    def __init__(self, answers: list[dict]):
+        self._answers = list(answers)
+
+    def read(self):
+        if not self._answers:
+            return None
+        answer = self._answers.pop(0)
+        return telemetry.Sample((answer["up"], answer["down"]), {}, {})
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS keeps its native title bar")
@@ -1929,10 +1947,12 @@ def test_a_hidden_window_polls_no_processes(window, monkeypatch):
 
     polled = []
     monkeypatch.setattr(mw, "is_xray_running", lambda: polled.append("pgrep") or False)
-    monkeypatch.setattr(window, "_sample_live", lambda _t: polled.append("sample"))
+    monkeypatch.setattr(window, "_sample_live", lambda: polled.append("sample"))
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
     window.hide()
     window._refresh_status()
-    assert polled == []
+    assert polled == [], "a hidden window must not read the counters either"
+    assert not window._telemetry_timer.isActive()
     assert window.tailer.interval == LogTailer.IDLE_INTERVAL
     window.show()
     # The process check runs off the UI thread at most every 10 s; clear the
@@ -1942,16 +1962,76 @@ def test_a_hidden_window_polls_no_processes(window, monkeypatch):
     window._refresh_status()
     window.pool.waitForDone(5000)
     assert "pgrep" in polled
+    assert "sample" in polled, "showing the window must read the counters at once"
     assert window.tailer.interval == LogTailer.INTERVAL
 
 
-def test_live_speed_comes_from_the_stats_counters(window, monkeypatch):
-    # macOS and Linux have no per-adapter counter call; the speed was blank.
-    clock = iter([100.0, 102.0])
-    monkeypatch.setattr("xrayui.ui.main_window.time.monotonic", lambda: next(clock))
-    assert window._rate_from_stats({"up": 0, "down": 0}) is None
-    rate = window._rate_from_stats({"up": 250_000, "down": 2_500_000})
-    assert rate == {"rx_mbps": 10.0, "tx_mbps": 1.0}
+def test_the_traffic_readout_slows_down_while_hidden(window, monkeypatch):
+    # The readout has its own timer: fast while traffic moves, and slow while
+    # nobody is watching. Hiding it must not stop the tunnel's supervision.
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    window._last_counters = (0, 0)
+    window._smooth_down.update(0.0, 0.0)
+    window._smooth_up.update(0.0, 0.0)  # one quiet reading each way
+    window.show()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.isActive()
+    assert window._telemetry_timer.interval() == 2000, "quiet and visible: 2 s"
+    window.hide()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.isActive(), "hidden still reads, more slowly"
+    assert window._telemetry_timer.interval() == 4000  # 2 s doubled, once
+    window._idle_reads = 10
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.interval() == 30_000, "capped at 30 s"
+    window.show()
+    window._sync_telemetry(True)
+    assert window._telemetry_timer.interval() == 2000, "shown again: back to fast"
+
+
+def test_a_read_moves_the_smoothed_rate(window, monkeypatch):
+    # The old path divided two raw counter readings by the wall clock of the
+    # call, so a slow read understated the speed. The smoother takes the
+    # interval it was actually given and averages over it.
+    # One reading per second, so the interval the smoother is given is the
+    # one it must average over.
+    clock = [0.0]
+    monkeypatch.setattr("xrayui.ui.main_window.time",
+                        SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    answers = [{"up": 0, "down": 0},
+               {"up": 250_000, "down": 2_500_000},
+               {"up": 500_000, "down": 5_000_000}]
+    reader = _FakeReader(answers)
+    monkeypatch.setattr(window.conn, "telemetry", reader)
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    window._telemetry_due = False  # only the reads made here count
+    window._last_counters = None
+    window._smooth_down.reset()
+    window._smooth_up.reset()
+    shown = {}
+    monkeypatch.setattr(window.status_card, "set", shown.__setitem__)
+    seen = []
+    for _ in answers:
+        clock[0] += 1
+        window._sample_live()
+        # A worker's answer arrives as an event, so pump until the read is
+        # finished before looking at what it left behind.
+        _pump(lambda: not window._sampling)
+        seen.append(window._last_counters)
+    assert seen == [(0, 0), (250_000, 2_500_000), (500_000, 5_000_000)]
+    # Each second moved 2.5 MB down and 0.25 MB up: 20 and 2 Mbit/s. Both are
+    # shown as measured, never one total split between them.
+    assert shown["throughput"] == "↓ 20.0  ↑ 2.0 Mbit/s"
+
+
+def test_a_read_that_answers_nothing_keeps_the_last_figures(window, monkeypatch):
+    # A dead listener must not blank the card: "no traffic at all" and "could
+    # not read" look the same on screen otherwise.
+    monkeypatch.setattr(window.conn, "telemetry", _FakeReader([]))
+    window._last_counters = (10, 20)
+    window._sample_live()
+    _pump(lambda: not window._sampling)
+    assert window._last_counters == (10, 20)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the macOS app menu")
@@ -2155,7 +2235,10 @@ def test_conn_failure_step_label_has_translated_prefix_and_ltr_detail(window, wa
     assert window.step_label.text() == tr(
         "Connection failed: {error}",
         error=ltr("profile is missing address or id"))
-    assert warnings == ["profile is missing address or id"]
+    assert window._failed_box.text() == "profile is missing address or id"
+    assert [b.text() for b in window._failed_box.buttons()
+            if b.text() == tr("Fix it for me")]
+    window._failed_box.close()
 
 
 def test_refresh_status_shows_the_tunnel_device_with_its_index(window, monkeypatch):

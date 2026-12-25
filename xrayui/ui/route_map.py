@@ -8,14 +8,25 @@ per line so the map can be clicked, tabbed through and read aloud.
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QPointF,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
     QFontMetrics,
+    QGuiApplication,
     QPainter,
     QPainterPath,
     QPen,
@@ -24,7 +35,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
 
-from ..i18n import tr
+from ..i18n import ltr, tr
 from . import flags, theme
 from .routes_model import MapState, RouteLine
 from .theme import ACCENT, ERR, MUTED, TEXT, WARN
@@ -125,6 +136,17 @@ IMPORT_GAP = 22            # px: the button's own distance past the ring
 IMPORT_INSET = 16          # px: the least room between a button and the edge
 CIRCLE_RADIUS = 8          # px: the first run's open ring
 CIRCLE_WIDTH = 3.0         # px: its stroke
+# -- the moving dots ----------------------------------------------------------
+DOT_SPACING = 44.0         # px: between two dots of one line
+DOT_STEP = 4.0             # px: the sampling step of a line's own path
+DOT_SLOW = 0.05            # Mbit/s: below this a line does not move at all
+DOT_SPEED_SLOW = 24.0      # px per second: under 1 Mbit/s
+DOT_SPEED_MID = 48.0       # px per second: 1 Mbit/s up to 10
+DOT_SPEED_FAST = 90.0      # px per second: 10 Mbit/s and more
+DOT_SIZE = 3               # px: a dot's diameter on an ordinary line
+DOT_SIZE_MAIN = 5          # px: the same on the main line
+DOT_FRAME_MS = 67          # ms: the animation's own timer, 15 frames a second
+DOT_IDLE_MS = 30_000       # ms: the window inactive this long and the timer stops
 # The line colours, from theme.py and the settings icon tiles' own hexes.
 COLORS: dict[str, str] = {
     "accent": ACCENT,
@@ -138,6 +160,10 @@ COLORS: dict[str, str] = {
 # An empty colour takes the first free of these, in this order. A line of the
 # main role takes ACCENT instead, whatever colour is free.
 FREE_COLORS = ("purple", "pink", "indigo", "warn")
+
+# -- while a ticket is being dragged (the design's own numbers) --------------
+PICK_DIM = 0.32             # a not-allowed line's opacity while picking
+PICK_EXTRA = 2.0            # px: the hovered allowed line's extra width
 
 # The three first-run import paths, the design's own order, colour and wording:
 # "link" is the app's accent button, the other two are plain ones.
@@ -360,6 +386,16 @@ def layout(state: MapState, width: int, height: int,
                      hotspot=QPointF(guest_x, guest_y))
 
 
+def stop_rows(speed: str, detail: str, metrics: QFontMetrics, width: float,
+              tall: bool) -> list[str]:
+    """The small rows under an end's name: speed and detail on one, or the
+    detail above the speed when one row would cut it off. O(text)."""
+    joined = " · ".join(filter(None, (speed, detail)))
+    if tall and speed and detail and metrics.horizontalAdvance(joined) > width:
+        return [detail, speed]
+    return [joined] if joined else []
+
+
 def _caption_rect(label_x: float, exit_y: float, text: str,
                   metrics: QFontMetrics, main: bool, end: float) -> QRectF:
     """The caption's box: it starts at `label_x`, is as wide as its text and
@@ -401,6 +437,86 @@ def track_path(layout_map: MapLayout, track: Track) -> QPainterPath:
 
 def _arc_box(centre: QPointF, radius: float) -> QRectF:
     return QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius)
+
+
+@dataclass(frozen=True)
+class Step:
+    """One place on a line's own path. `at` is the distance along the path in
+    px, from the hub; the dots ride between two of these and are placed
+    between them, so they move smoothly and not in steps."""
+
+    at: float
+    x: float
+    y: float
+
+
+def sample_path(path: QPainterPath, step: float = DOT_STEP) -> tuple[Step, ...]:
+    """The path walked into equal steps of *step* px: a table a frame only
+    reads, so no frame ever asks a QPainterPath where a point is. Every step
+    is at least *step/2* px after the one before, so no two of them ever land
+    on the same place."""
+    length = path.length()
+    if length <= 0.0:
+        return ()
+    count = max(1, int(math.ceil(length / step)))
+    out: list[Step] = []
+    previous = -math.inf
+    for index in range(count + 1):
+        at = min(index * step, length)
+        if at - previous < step / 2:
+            continue
+        point = path.pointAtPercent(at / length)
+        out.append(Step(at=at, x=point.x(), y=point.y()))
+        previous = at
+    return tuple(out)
+
+
+def dot_points(steps: tuple[Step, ...], travelled: float,
+               rtl: bool, width: float) -> list[QPointF]:
+    """Where one frame's dots sit on one line: every `DOT_SPACING` px from the
+    first one at `travelled mod DOT_SPACING` along the path toward the exit,
+    each placed between the two table steps that hold it. `travelled` is the
+    whole distance the line has moved, so a late frame lands where the clock
+    says and never jumps. A frame only reads the table and interpolates."""
+    if not steps or len(steps) < 2:
+        return []
+    every = max(1, int(DOT_SPACING / DOT_STEP))
+    offset = travelled % DOT_SPACING
+    index = int(offset / DOT_STEP)
+    part = offset / DOT_STEP - index
+    out: list[QPointF] = []
+    while index < len(steps) - 1:
+        first, second = steps[index], steps[index + 1]
+        x = first.x + (second.x - first.x) * part
+        y = first.y + (second.y - first.y) * part
+        out.append(QPointF(width - x if rtl else x, y))
+        index += every
+    return out
+
+
+def dot_speed(rate: float | None) -> float:
+    """The px per second a line of *rate* Mbit/s moves its dots at: 24 under
+    1, 48 from 1 to under 10 and 90 from 10. Under `DOT_SLOW` Mbit/s the line
+    does not move at all, and one Xray does not carry shows nothing."""
+    if rate is None or rate < DOT_SLOW:
+        return 0.0
+    if rate < 1.0:
+        return DOT_SPEED_SLOW
+    if rate < 10.0:
+        return DOT_SPEED_MID
+    return DOT_SPEED_FAST
+
+
+def reduced_motion() -> bool:
+    """Whether the system asks for less motion: Qt's own accessibility
+    hint where it has one, and False wherever it gives no answer."""
+    app = QGuiApplication.instance()
+    # Qt before 6.12 has no such preference, and before 6.10 no such hints.
+    preference = getattr(Qt, "MotionPreference", None)
+    accessibility = getattr(app.styleHints(), "accessibility", None) if app else None
+    if preference is None or accessibility is None:
+        return False
+    return getattr(accessibility(), "motionPreference", None) == preference.ReducedMotion
 
 
 def _import_circle(map_layout: MapLayout) -> float:
@@ -446,6 +562,30 @@ class RouteMap(QWidget):
         self._imports: list[QPushButton] = []
         self._buttons: dict[str, QPushButton] = {}
         self._hover_key: str | None = None
+        # While a ticket is being dragged: {line key: "" allowed, else why},
+        # the hovered allowed line, and None when nothing is being dragged.
+        self._pick: dict[str, str] | None = None
+        self._pick_hover: str | None = None
+        # key -> Mbit/s of that line, or None when Xray does not carry it.
+        # The map never reads a counter of its own: the window hands it the
+        # reading it already has.
+        self._rates: dict[str, float | None] = {}
+        # key -> that line's path sampled into equal steps. Rebuilt with the
+        # layout, never in a frame: a frame only reads this table.
+        self._steps: dict[str, tuple[Step, ...]] = {}
+        # key -> px each of its dots has travelled toward the exit, from one
+        # monotonic clock: a late frame lands where the clock says.
+        self._travelled: dict[str, float] = {}
+        # The keys whose dots move now, and the strip each of them can be on.
+        # Both are worked out once per state or rate change, never per frame.
+        self._moving_keys: list[str] = []
+        self._dot_box = QRect()
+        self._at: float | None = None
+        self._idle_at: float | None = None
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.CoarseTimer)
+        self._timer.setInterval(DOT_FRAME_MS)
+        self._timer.timeout.connect(self._tick)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMouseTracking(True)
 
@@ -482,6 +622,8 @@ class RouteMap(QWidget):
         self._relayout()
         self._sync_buttons()
         self._sync_imports()
+        self._sync_announce()
+        self._sync_moving()
         # Keep the real focus on the same line when it still exists.
         if isinstance(focused, QPushButton) and focused in self._buttons.values():
             focused.setFocus()
@@ -500,10 +642,136 @@ class RouteMap(QWidget):
                 self._sync_imports()
             else:
                 self._sync_buttons()
+                self._sync_announce()
+        self._sync_timer()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt convention
+        """Nothing on screen to animate: the timer stops with the widget."""
+        super().hideEvent(event)
+        self._timer.stop()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt convention
+        """Minimised, restored, a new font or a new style: the geometry is
+        re-read and the dots start or stop with what the system asks."""
+        super().changeEvent(event)
+        if event.type() in (QEvent.FontChange, QEvent.StyleChange) \
+                and self._layout is not None:
+            self._relayout()
+            self.update()
+        if event.type() == QEvent.WindowStateChange:
+            self._sync_timer()
+
+    def event(self, event) -> bool:
+        """Whether anyone looks at the window. Qt sends these two here and
+        never to changeEvent()."""
+        if event.type() in (QEvent.WindowActivate, QEvent.WindowDeactivate):
+            self._idle_at = (None if event.type() == QEvent.WindowActivate
+                             else time.monotonic())
+            self._sync_timer()
+        return super().event(event)
+
+    def set_rates(self, rates: dict[str, float | None]) -> None:
+        """Take one line's speed per key and repaint. Nothing is relaid out:
+        a speed never moves a line, and `routes_state.line_rates()` already
+        decided which key carries which outbound's number. `set_rates({})`
+        takes every number and every dot off the map again."""
+        self._rates = dict(rates)
+        for key in [key for key in self._travelled if not dot_speed(self._rates.get(key))]:
+            self._travelled.pop(key, None)
+        self._sync_moving()
+        self._sync_announce()
+        self._sync_timer()
+        self.update()
+
+    # -- the moving dots ----------------------------------------------------
+    @property
+    def lines(self) -> tuple[RouteLine, ...]:
+        """The lines the map draws now, in drawing order."""
+        return self._state.lines
+
+    def _moving(self) -> list[str]:
+        """The keys whose dots move: worked out by `_sync_moving()`, once per
+        state or rate change and never in a frame."""
+        return self._moving_keys
+
+    def _speed_text(self, key: str) -> str:
+        """The line's speed in words, "" while nothing worth a number moves."""
+        rate = self._rates.get(key)
+        return ltr(f"{rate:.1f} Mbit/s") if dot_speed(rate) else ""
+
+    def _sync_moving(self) -> None:
+        """Which lines' dots move, and the strip that holds them all. Once per
+        reading or layout, so that a frame only moves dots. The Blocked line
+        never moves: its bytes end there."""
+        blocked = {line.key for line in self._state.lines if line.role == "block"}
+        self._moving_keys = [] if reduced_motion() else [
+            key for key, rate in self._rates.items()
+            if dot_speed(rate) and key not in blocked and self._steps.get(key)]
+        steps = [step for key in self._moving_keys for step in self._steps[key]]
+        self._dot_box = QRect()
+        if steps and self._layout is not None:
+            left, right = min(s.x for s in steps), max(s.x for s in steps)
+            top, bottom = min(s.y for s in steps), max(s.y for s in steps)
+            if self.layoutDirection() == Qt.RightToLeft:
+                left, right = self._layout.width - right, self._layout.width - left
+            self._dot_box = QRect(int(left), int(top), int(right - left) + 1,
+                                  int(bottom - top) + 1).adjusted(
+                -DOT_SIZE_MAIN, -DOT_SIZE_MAIN, DOT_SIZE_MAIN, DOT_SIZE_MAIN)
+
+    def _sync_timer(self) -> None:
+        """One timer for the whole map, running only while a line moves, the
+        widget is on screen and the system does not ask for less motion. It
+        stops itself when none of that holds."""
+        unseen = (self._idle_at is not None
+                  and time.monotonic() - self._idle_at > DOT_IDLE_MS / 1000)
+        if (self._moving_keys and self.isVisible() and not unseen
+                and not self.window().isMinimized()):
+            if not self._timer.isActive():
+                self._at = time.monotonic()
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
+
+    def _tick(self) -> None:
+        """One frame: every moving line advances by its own speed over the
+        time since the last frame, from one monotonic clock, and the map
+        repaints. A frame that comes late moves the dots the whole way, so
+        nothing ever jumps. A window that has been inactive for over
+        `DOT_IDLE_MS` stops the timer: nobody is looking at it."""
+        now = time.monotonic()
+        elapsed = 0.0 if self._at is None else max(0.0, now - self._at)
+        self._at = now
+        if not self._moving_keys:
+            self._timer.stop()
+            return
+        for key in self._moving_keys:
+            self._travelled[key] = self._travelled.get(key, 0.0) \
+                + dot_speed(self._rates.get(key)) * elapsed
+        if self._idle_at is not None and now - self._idle_at > DOT_IDLE_MS / 1000:
+            self._timer.stop()
+            return
+        self.update(self._dot_box)
+
+    def _sync_announce(self) -> None:
+        """A line's accessible name carries its speed and nothing of another
+        line's, and only what changed is set: a screen reader reads the
+        change once, never every reading of the counter."""
+        for track in (self._layout.tracks if self._layout else ()):
+            button = self._buttons.get(track.key)
+            if button is None:
+                continue
+            line = self._line(track.key)
+            name = " ".join(filter(None, (self._accessible_name(line),
+                                          self._speed_text(track.key))))
+            if button.accessibleName() != name:
+                button.setAccessibleName(name)
 
     def set_selected(self, key: str | None) -> None:
         self._selected = key
         self.update()
+
+    def selected(self) -> str | None:
+        return self._selected
 
     def focus_line(self, key: str) -> None:
         """Remember the line with *key* as focused, when there is one, and
@@ -524,6 +792,60 @@ class RouteMap(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(700, self.minimumHeight())
 
+    # -- while a ticket is being dragged ------------------------------------
+    def line_at(self, pos: QPointF) -> str | None:
+        """The key of the line under *pos* in this widget's own coordinates,
+        or None: the same union of the hit strip, the caption and the end box
+        a flat line button covers, and the hotspot station. A line under the
+        cursor wins over one beside it, so overlapping strips answer the one
+        whose exit is closest."""
+        map_layout = self._layout
+        if map_layout is None:
+            return None
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        best: tuple[float, str] | None = None
+        for track in map_layout.tracks:
+            if self._rect(map_layout, track.hit, rtl).contains(pos):
+                # The exit's y is the row's own: closest wins.
+                distance = abs(track.points_y[1] - pos.y())
+                if best is None or distance < best[0]:
+                    best = (distance, track.key)
+        if best is not None:
+            return best[1]
+        if self._state.lines:
+            guest = map_layout.hotspot
+            box = QRectF(guest.x() - SOURCE_RADIUS, guest.y() - SOURCE_RADIUS,
+                         2 * SOURCE_RADIUS, 2 * SOURCE_RADIUS)
+            if self._rect(map_layout, box, rtl).contains(pos):
+                return "__hotspot"
+        return None
+
+    def target_point(self, key: str) -> QPointF | None:
+        """Where the wire ends on the line *key*: the exit ring's own point,
+        in this widget's coordinates, mirrored with the map."""
+        map_layout = self._layout
+        track = next((t for t in map_layout.tracks if t.key == key), None) \
+            if map_layout is not None else None
+        if track is None:
+            return None
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        x = self._mx(map_layout, map_layout.end, rtl)
+        return QPointF(x, track.points_y[1])
+
+    def set_pick(self, eligible: dict[str, str] | None) -> None:
+        """While a ticket is being dragged: *eligible* maps every line's key
+        to "" when the ticket may go there, else to the reason it may not.
+        None ends the pick and every line paints as it always does."""
+        self._pick = dict(eligible) if eligible else None
+        self._pick_hover = None
+        self.update()
+
+    def set_pick_hover(self, key: str | None) -> None:
+        """The allowed line under the pointer, drawn thicker."""
+        if key != self._pick_hover:
+            self._pick_hover = key
+            self.update()
+
     # -- the geometry ------------------------------------------------------
     def _geometry_state(self) -> MapState:
         """The state the geometry is built from: the three prospective rows
@@ -542,6 +864,19 @@ class RouteMap(QWidget):
         if self._state.phase == "first_run":
             # Its lines stop at the ring, and the buttons take the rest.
             self._layout = replace(self._layout, end=_import_circle(self._layout))
+        self._sample_steps()
+
+    def _sample_steps(self) -> None:
+        """Every line's path into its table of equal steps. This is the only
+        place a QPainterPath is ever walked: a frame only reads the table."""
+        map_layout = self._layout
+        self._steps = {}
+        if map_layout is None:
+            return
+        for track in map_layout.tracks:
+            self._steps[track.key] = sample_path(track_path(map_layout, track))
+        self._sync_moving()
+        self._sync_timer()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt convention
         super().resizeEvent(event)
@@ -551,13 +886,7 @@ class RouteMap(QWidget):
                 self._sync_imports()
             else:
                 self._sync_buttons()
-
-    def changeEvent(self, event) -> None:  # noqa: N802 - Qt convention
-        super().changeEvent(event)
-        if event.type() in (QEvent.FontChange, QEvent.StyleChange) \
-                and self._layout is not None:
-            self._relayout()
-            self.update()
+                self._sync_announce()
 
     # -- the line buttons ----------------------------------------------------
     def _line(self, key: str) -> RouteLine:
@@ -578,7 +907,9 @@ class RouteMap(QWidget):
     def _sync_buttons(self) -> None:
         """One flat button per line, over its end rectangle, plus one over
         the hotspot station. A button whose line is gone is destroyed, so no
-        old button is ever left behind; the tab order is the line order."""
+        old button is ever left behind; the tab order is the line order.
+        Each button's accessible name is the line's own plus its speed, so a
+        screen reader reads the number with the line it belongs to."""
         map_layout = self._layout
         if self._state.phase == "first_run" or map_layout is None:
             for button in self._buttons.values():
@@ -604,9 +935,9 @@ class RouteMap(QWidget):
             end_box = self._rect(map_layout, track.end, rtl)
             box = box.united(end_box)
             button.setGeometry(_int_rect(box))
-            button.setAccessibleName(self._accessible_name(line))
             button.setToolTip(self._tooltip(line))
             button.setCursor(Qt.PointingHandCursor)
+        self._sync_announce()
         for key in [key for key in self._buttons
                     if key != "__hotspot" and key not in
                     {track.key for track in map_layout.tracks}]:
@@ -884,6 +1215,13 @@ class RouteMap(QWidget):
                 painter.drawRoundedRect(strip, HOVER_RADIUS, HOVER_RADIUS)
             path = track_path(map_layout, track)
             mirrored = _mirror(path, map_layout.width, rtl)
+            # While a ticket is being dragged the not-allowed lines go to 32
+            # % and the hovered allowed one gains 2 px (the design's own).
+            dimmed = self._pick is not None and \
+                self._pick.get(track.key, "") != ""
+            hovered_pick = self._pick_hover == track.key
+            if dimmed:
+                painter.setOpacity(PICK_DIM)
             if idle:
                 painter.setOpacity(IDLE_OPACITY)
                 pen = QPen(color, STROKE_IDLE)
@@ -896,6 +1234,8 @@ class RouteMap(QWidget):
                 pen = QPen(color, STROKE_MAIN)
             else:
                 pen = QPen(color, STROKE_OTHER)
+            if hovered_pick and not dimmed:
+                pen.setWidth(pen.widthF() + PICK_EXTRA)
             if line.role == "direct" and not idle:
                 _dash(pen, DASH_DIRECT)
             elif line.role == "external" and not idle:
@@ -926,9 +1266,12 @@ class RouteMap(QWidget):
                                  QPointF(x - CROSS, y + CROSS))
             else:
                 painter.drawPath(mirrored)
-                if primary and not connecting:
+                if primary and not connecting and track.key not in self._moving_keys:
                     # Two directional cuts near the exit, in the background
-                    # colour, as the design draws them: two chevrons.
+                    # colour, as the design draws them: two chevrons. A line
+                    # whose own dots move does not also carry these two: the
+                    # moving dots say the same thing and the two together
+                    # would cut the line twice.
                     y = track.points_y[1]
                     painter.setPen(QPen(QColor(theme.BG), 2))
                     for start in (map_layout.end - 48, map_layout.end - 41):
@@ -938,14 +1281,42 @@ class RouteMap(QWidget):
                             QPointF(self._mx(map_layout, start, rtl), y + 4)]))
             if idle:
                 painter.setOpacity(1.0)
+            if dimmed:
+                painter.setOpacity(1.0)
+            self._paint_dots(painter, map_layout, track, line, rtl)
             if track.key == self._selected:
                 # The design's own `.stop.selected` box, behind the name.
                 box = self._rect(map_layout, track.end, rtl)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QColor(theme.LINE))
                 painter.drawRoundedRect(box, HOVER_RADIUS, HOVER_RADIUS)
+            if hovered_pick and not dimmed:
+                # The hovered allowed line's end box, the design's SURFACE.
+                box = self._rect(map_layout, track.end, rtl)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(theme.SURFACE))
+                painter.drawRoundedRect(box, HOVER_RADIUS, HOVER_RADIUS)
             self._paint_end(painter, map_layout, track, line, color,
                             primary, idle, rtl)
+
+    def _paint_dots(self, painter: QPainter, map_layout: MapLayout,
+                    track: Track, line: RouteLine, rtl: bool) -> None:
+        """The dots riding one line toward its exit. One `drawPoints()` per
+        line with a round-cap pen: their places are read off the line's own
+        table of steps and interpolated between two of them, so a frame never
+        walks the path and the dots move smoothly and not in steps."""
+        if track.key not in self._moving_keys:
+            return
+        steps = self._steps[track.key]
+        points = dot_points(steps, self._travelled.get(track.key, 0.0),
+                            rtl, float(map_layout.width))
+        if not points:
+            return
+        painter.setOpacity(1.0)
+        painter.setPen(QPen(QColor(TEXT), DOT_SIZE_MAIN if line.role == "main"
+                            else DOT_SIZE, Qt.SolidLine, Qt.RoundCap))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPoints(points)
 
     def _paint_end(self, painter: QPainter, map_layout: MapLayout,
                    track: Track, line: RouteLine, color: QColor,
@@ -1073,6 +1444,13 @@ class RouteMap(QWidget):
         if state.hotspot_on or state.lines:
             self._paint_guest_label(painter, map_layout, rtl)
 
+    def _pick_reason(self, key: str) -> str:
+        """Why the ticket may not go on *key*, "" when it may or when
+        nothing is being dragged."""
+        if not self._pick:
+            return ""
+        return self._pick.get(key, "")
+
     def _paint_caption(self, painter: QPainter, map_layout: MapLayout,
                        track: Track, line: RouteLine, rtl: bool) -> None:
         if track.caption.isNull() or track.caption.width() < 4:
@@ -1080,10 +1458,19 @@ class RouteMap(QWidget):
         font = QFont(self.font())
         font.setPixelSize(TEXT_BODY)
         painter.setFont(font)
-        painter.setPen(QColor(MUTED if line.state == "off" else TEXT))
+        # A not-allowed line's caption is replaced by its reason, in MUTED
+        # (the design's own); every other line keeps its own.
+        reason = self._pick_reason(track.key)
+        caption = reason if reason else line.caption
+        painter.setPen(QColor(MUTED if reason or line.state == "off"
+                              else TEXT))
         metrics = QFontMetrics(font)
-        box = self._rect(map_layout, track.caption, rtl)
-        text = metrics.elidedText(line.caption, Qt.ElideRight,
+        room = QRectF(track.caption)
+        if reason:
+            # A reason is read whole: it may run on towards the exit.
+            room.setRight(max(room.right(), map_layout.end - 24))
+        box = self._rect(map_layout, room, rtl)
+        text = metrics.elidedText(caption, Qt.ElideRight,
                                   int(box.width()))
         align = Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter if rtl else Qt.AlignLeft | Qt.AlignAbsolute | Qt.AlignVCenter
         painter.drawText(box.adjusted(0, 0, 0, 0), align, text)
@@ -1109,10 +1496,14 @@ class RouteMap(QWidget):
         small = QFont(self.font())
         small.setPixelSize(CAPTION_SMALL)
         small_metrics = QFontMetrics(small)
-        # The name and the detail are centred on the line together.
         detail = line.detail if not map_layout.dense else ""
-        y = box.center().y() - (metrics.height()
-                                + (small_metrics.height() if detail else 0)) / 2
+        speed = self._speed_text(line.key)
+        rows = stop_rows(speed, detail, small_metrics, name_width,
+                         box.height() >= END_BLOCK_HEIGHT)
+        # The name and the detail are centred on the line together; a speed
+        # without a detail sits under the name and does not move it.
+        centred = len(rows) if detail else 0
+        y = box.center().y() - (metrics.height() + centred * small_metrics.height()) / 2
         if line.country:
             pix = flags.flag_pixmap(line.country, FLAG_W, FLAG_H)
             if pix is not None:
@@ -1136,14 +1527,14 @@ class RouteMap(QWidget):
             else Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter
         painter.drawText(QRectF(tx, y, text_width, metrics.height()),
                          align, elided)
-        if detail:
-            painter.setFont(small)
-            detail = small_metrics.elidedText(detail, Qt.ElideRight,
-                                              int(name_width))
-            painter.setPen(QColor(MUTED))
-            painter.drawText(QRectF(start if not rtl else start - name_width,
-                                    y + metrics.height(), name_width,
-                                    small_metrics.height()), align, detail)
+        painter.setFont(small)
+        painter.setPen(QColor(MUTED))
+        for index, row in enumerate(rows):
+            painter.drawText(
+                QRectF(start if not rtl else start - name_width,
+                       y + metrics.height() + index * small_metrics.height(),
+                       name_width, small_metrics.height()),
+                align, small_metrics.elidedText(row, Qt.ElideRight, int(name_width)))
 
     def _paint_guest_label(self, painter: QPainter, map_layout: MapLayout,
                            rtl: bool) -> None:

@@ -42,6 +42,7 @@ from ..core import forwards as forwards_mod
 from ..core import geo as geo_mod
 from ..core import hotspot as hotspot_mod
 from ..core import hotspot_guard as hotspot_guard_mod
+from ..core import places as places_mod
 from ..core import settings as app_settings
 from ..core import updates as updates_mod
 from ..core.profiles import Profile
@@ -49,6 +50,7 @@ from ..i18n import ltr, tr
 from .help import set_help
 from .icons import icon
 from .mac import InsetGroup, Switch
+from .places_dialog import NewPlaceDialog, PlacesPage
 from .security_page import SecurityPage
 from .titlebar import TrafficLight, _LightGroup
 from .workers import Worker
@@ -69,6 +71,7 @@ TOPICS = [
     ("geo-data", "Geo data", "routing", "#0a84ff"),
     ("hotspot", "Hotspot", "hotspot", "#34c759"),
     ("startup", "Startup", "arrow-up", "#ff9f0a"),
+    ("places", "Places", "routes", "#32ade6"),
     ("security", "Security", "shield-check", "#ff375f"),
     ("exits", "Multi-exit port", "subscriptions", "#5e5ce6"),
     ("forwards", "Port forwarding", "activity", "#ff9f0a"),
@@ -105,6 +108,9 @@ def _topic_help(key: str) -> tuple[str, str]:
                     tr("Have sushTun waiting in the menu bar before you open a browser."))
         return (tr("What happens when you turn on your computer."),
                 tr("Have sushTun waiting in the tray before you open a browser."))
+    if key == "places":
+        return (tr("What should happen on each network you use."),
+                tr("A cafe connects by itself, home stays as it is."))
     if key == "security":
         return (tr("Keep your real IP away from AI sites: the kill switch, strict "
                    "mode, the leak check and the OS firewall."),
@@ -357,9 +363,14 @@ class _GeneralPage(QWidget):
         self.update_status.setText(tr("Checking…"))
         worker = Worker(updates_mod.latest_release)
         worker.signals.finished.connect(self._on_checked)
-        worker.signals.error.connect(lambda _msg: self._on_checked(None))
+        worker.signals.error.connect(self._check_failed)
         self._check_worker = worker  # QRunnable is not kept alive by the pool
         QThreadPool.globalInstance().start(worker)
+
+    # Methods, not lambdas: Qt drops these with the window, so a late answer
+    # never touches a deleted button.
+    def _check_failed(self, _message) -> None:
+        self._on_checked(None)
 
     def _on_checked(self, release) -> None:
         self._check_worker = None
@@ -477,7 +488,8 @@ class _AntiFilterPage(QWidget):
         set_help(self.mux_enabled,
                  tr("Carries many connections inside one connection to the server, "
                     "which saves set-up time. It is skipped for servers that use a "
-                    "flow such as Vision."),
+                    "flow such as Vision, and for xhttp servers, which already do "
+                    "this themselves."),
                  tr("Pages with dozens of small files can open noticeably faster."))
 
         self.mux_concurrency = QSpinBox()
@@ -1988,6 +2000,61 @@ class _LanguagePage(QWidget):
         return (self.language.currentData() or "en") != self._language_was
 
 
+class _PlacesPage(PlacesPage):
+    """PlacesPage as a settings topic: staged like the others, saved on Done."""
+
+    def __init__(self, settings: dict, profiles: list[Profile]) -> None:
+        super().__init__(
+            profiles,
+            user_killswitch=(settings.get("killswitch") or {}).get("enabled") is True,
+            user_firewall=(settings.get("firewall") or {}).get("enabled") is True,
+            enabled=settings.get("places_enabled") is True)
+        self._worker = None
+        self.note = QLabel("")
+        self.note.setObjectName("Muted")
+        self.note.setWordWrap(True)
+        self.note.hide()
+        self.layout().insertWidget(self.layout().indexOf(self.btn_add) + 1, self.note)
+        self.addRequested.connect(self._add_here)
+        self.set_places(copy.deepcopy(settings.get("places") or []))
+
+    def _add_here(self) -> None:
+        """Read the network off the UI thread, then ask what it is."""
+        self.btn_add.setEnabled(False)
+        self.note.hide()
+        self._worker = Worker(places_mod.current)
+        self._worker.signals.finished.connect(self._found)
+        self._worker.signals.error.connect(self._not_found)
+        QThreadPool.globalInstance().start(self._worker)
+
+    def _not_found(self, _message) -> None:
+        self._found(None)
+
+    def _found(self, net) -> None:
+        self.btn_add.setEnabled(True)
+        fp = places_mod.fingerprint(net)
+        items = self.places()
+        if fp is None:
+            self._say(tr("I can't recognise this network, so it can't be saved."))
+        elif places_mod.match(items, fp):
+            self._say(tr("This network is already in your list."))
+        else:
+            dialog = NewPlaceDialog(self)
+            if dialog.exec():
+                label = {"home": tr("Home"), "work": tr("Work"),
+                         "public": tr("Cafe")}[dialog.kind]
+                self.set_places(places_mod.remember(
+                    items, fp, net.ssid or label, dialog.kind))
+            dialog.deleteLater()
+
+    def _say(self, text: str) -> None:
+        self.note.setText(text)
+        self.note.show()
+
+    def collect(self) -> dict:
+        return {"places": self.places(), "places_enabled": self.enabled.isChecked()}
+
+
 class SettingsWindow(QDialog):
     """System Settings style settings window with sidebar navigation."""
 
@@ -2109,6 +2176,7 @@ class SettingsWindow(QDialog):
         self._pages["hotspot"] = _HotspotPage(self._settings.get("gateway") or {},
                                               connection=self._connection)
         self._pages["startup"] = _StartupPage(startup_cfg)
+        self._pages["places"] = _PlacesPage(self._settings, self._profiles)
         self._pages["security"] = SecurityPage(self._settings, connection=self._connection)
         self._pages["general"]._security_page = self._pages["security"]
         self._pages["exits"] = _ExitsPage(self._settings.get("exits") or {}, core_cfg,
@@ -2329,6 +2397,7 @@ class SettingsWindow(QDialog):
         # The hotspot page carries no apply_to: its collect() keeps the
         # gateway's own on/off keys, so it is assigned whole, like values().
         self._settings["gateway"] = self._pages["hotspot"].collect()
+        self._settings.update(self._pages["places"].collect())
         # updates extra fields are carried through
         self._settings["updates"] = {
             **self._settings.get("updates", {}),
@@ -2371,6 +2440,7 @@ class SettingsWindow(QDialog):
             "geo": self._pages["geo-data"].collect(),
             "core": core_cfg,
             "startup": self._pages["startup"].collect(),
+            **self._pages["places"].collect(),
             "exits": self._pages["exits"].collect(),
             "forwards": self._pages["forwards"].collect(),
             "gateway": self._pages["hotspot"].collect(),

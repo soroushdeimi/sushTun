@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import copy
+import json
 import secrets
 import sys
 import threading
 import time
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QEvent, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -29,16 +32,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, elevate
+from .. import __version__, elevate, paths
 from ..core import (
     alerts,
+    autoroute,
     chain_test,
     chains,
+    doctor,
+    flowstats,
     health,
     hotspot,
     localproxies,
     netview,
     network,
+    places,
     serverless,
     siteroutes,
     speedtest,
@@ -49,6 +56,9 @@ from ..core import (
 )
 from ..core import settings as app_settings
 from ..core import subscription as sub_mod
+from ..core import (
+    telemetry as telemetry_mod,
+)
 from ..core.alerts import human_bytes
 from ..core.connection import Connection, _resolve
 from ..core.health import Policy
@@ -60,6 +70,7 @@ from ..core.xray import is_xray_running
 from ..i18n import ltr, tr
 from . import clipboard_bridge, routes_state, server_actions
 from .dns_dialog import DnsDialog
+from .doctor_dialog import DoctorDialog
 from .flags import flag_pixmap
 from .help import set_help
 from .icons import icon
@@ -71,9 +82,11 @@ from .pages.leave import confirm_leave
 from .pages.routing_page import RoutingPage
 from .pages.servers_page import ServersPage
 from .pages.subscriptions_page import SidebarSubscriptionList, SubscriptionsPage
+from .places_dialog import NewPlaceDialog
 from .routing_dialog import RoutingDialog
 from .sidebar import Sidebar
-from .theme import ERR, HAIRLINE, MUTED, TEXT
+from .speed_dialog import SpeedDialog
+from .theme import ACCENT, ERR, HAIRLINE, MUTED, TEXT
 from .titlebar import TitleBar
 from .tour import SpotlightTour, Step
 from .widgets import AlertBanner
@@ -194,6 +207,11 @@ def _tunnel_device_label(conn) -> str:
     if conn.is_connected():
         return _tunnel_device_name()
     return "—"
+
+
+def _mbit_s(bits_per_second: float) -> str:
+    """Bits per second as the Mbit/s figure the status card shows."""
+    return f"{bits_per_second / 1e6:.1f}"
 
 
 # ── toolbar ──────────────────────────────────────────────────────────────
@@ -336,6 +354,26 @@ def _saved_proxy_ports(cfgs: dict) -> set[int]:
             and not isinstance(item.get("port"), bool)}
 
 
+def _running_candidates() -> tuple[str, ...]:
+    """The tags the running config's balancer chooses among, () without one."""
+    try:
+        config = json.loads(paths.runtime_config().read_text(encoding="utf-8"))
+        return tuple(config["observatory"]["subjectSelector"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
+
+
+def _own_sites(site_routes, uid: str) -> list:
+    """The hand-typed sites one server's own item holds. A group's hosts are
+    not typed sites, so they are not in here; a direct/block item has no
+    typed sites of its own to give either."""
+    for item in site_routes or []:
+        if isinstance(item, dict) and item.get("profile_uid") == uid \
+                and item.get("target", "server") == "server":
+            return item.get("domains") or []
+    return []
+
+
 def _import_key(p: Profile) -> tuple:
     """Identity for import duplicate detection: same protocol, address, port
     and credential -- the same key _remove_duplicates uses for the stored
@@ -357,6 +395,9 @@ def _drop_duplicates(
         seen.add(key)
         fresh.append(p)
     return fresh, len(profiles) - len(fresh)
+
+# How long after launch the daily checks (geo data, a new version) first run.
+FIRST_CHECK_MS = 60_000
 
 
 class MainWindow(QMainWindow):
@@ -423,6 +464,9 @@ class MainWindow(QMainWindow):
         # matches it. None until something connects.
         self._running_lanes = None
         self._routes_drawn: tuple = ()  # what the map last drew, see _routes_live()
+        # The site routes Undo: the exact saved list from before each drop,
+        # newest last, so repeated Undo walks back the edits one by one.
+        self._site_undo: list[tuple[list, list]] = []
         # Self-healing (core/health.py): the incident's decision state, what
         # the tunnel is built from, and the retry bookkeeping.
         #   _live_target   what the tunnel is built from now, or is being
@@ -451,7 +495,27 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         self.conn = Connection(on_step=self.stepReceived.emit)
         self._busy = False
+        self._init_helpers()
         self._sampling = False
+        # The traffic readout: the last two byte counters, the smoothed rate
+        # they give, and how many reads landed while the window stayed hidden.
+        self._last_counters: tuple[int, int] | None = None
+        self._last_sample_at = 0.0
+        self._smooth_down = telemetry_mod.Smoother()
+        self._smooth_up = telemetry_mod.Smoother()
+        self._idle_reads = 0
+        self._telemetry_due = True
+        # Mbit/s per outbound tag, from the status tick's own reading; the
+        # map's dots and numbers come from here and nowhere else.
+        self._routes_rates = flowstats.Rates()
+        # What the map was last drawn from: gathering it reads files, which a
+        # reading every second must not do.
+        self._routes_facts_drawn: routes_state.Facts | None = None
+        # The automatic server, for as long as one connection lives; None when
+        # the running config has no automatic route.
+        self._steering: autoroute.Steering | None = None
+        self._steering_read = False
+        self._routes_testing = False
         self._orphan_running = False
         self._orphan_check_pending = False
         self._orphan_check_at = float("-inf")
@@ -522,17 +586,24 @@ class MainWindow(QMainWindow):
         self.geo_timer.setTimerType(Qt.VeryCoarseTimer)
         self.geo_timer.timeout.connect(self._maybe_auto_update_geo)
         self.geo_timer.start(60 * 60_000)
-        QTimer.singleShot(60_000, self._maybe_auto_update_geo)
+        QTimer.singleShot(FIRST_CHECK_MS, self._maybe_auto_update_geo)
         # Started and stopped by _sync_health_timer; never by the window being
         # shown or hidden -- a dead tunnel must be found from the tray too.
         self._health_timer = QTimer(self)
         self._health_timer.setTimerType(Qt.CoarseTimer)
         self._health_timer.timeout.connect(self._check_health)
+        # The traffic readout has its own timer, because its pace depends on
+        # whether the traffic moves and on whether anyone is watching (see
+        # core/telemetry.next_interval). Never started from here: _sync_telemetry
+        # owns it, so a window with no tunnel never polls.
+        self._telemetry_timer = QTimer(self)
+        self._telemetry_timer.setTimerType(Qt.CoarseTimer)
+        self._telemetry_timer.timeout.connect(self._telemetry_tick)
         self.update_check_timer = QTimer(self)
         self.update_check_timer.setTimerType(Qt.VeryCoarseTimer)
         self.update_check_timer.timeout.connect(self._maybe_check_updates)
         self.update_check_timer.start(24 * 60 * 60_000)
-        QTimer.singleShot(60_000, self._maybe_check_updates)
+        QTimer.singleShot(FIRST_CHECK_MS, self._maybe_check_updates)
         self._apply_polling_policy()
 
         self._reload_profiles()
@@ -547,6 +618,7 @@ class MainWindow(QMainWindow):
         self._refresh_status()
         self._reregister_autostart_if_enabled()
         self._auto_connect_on_startup()
+        self._look_for_place()
         # Armed here, not only from _on_conn_done: a window launched into an
         # already-running tunnel (or an auto-connect that finished during
         # __init__) still gets its health tick.
@@ -756,6 +828,14 @@ class MainWindow(QMainWindow):
         self.routes_page.droppedFile.connect(self._add_line_file)
         # The quiet bar's button: the one existing reconnect, and nothing else.
         self.routes_page.reconnectRequested.connect(self._reconnect_now)
+        # A drop saved a site route: the window saves the list, refreshes
+        # the map and the badges, and shows the receipt.
+        self.routes_page.siteRoutesChanged.connect(self._save_site_routes)
+        self.routes_page.testRequested.connect(self._test_my_servers)
+        # The receipt's Undo: the exact list from before the drop.
+        self.routes_page.undoRequested.connect(self._undo_site_routes)
+        # The first-use hint of the strip, dismissed once and remembered.
+        self.routes_page.firstUseSeen.connect(self._on_first_pick)
         self.chains_page = ChainsPage()
         self.chains_page.addRequested.connect(lambda: self._edit_chain())
         self.chains_page.editRequested.connect(self._edit_chain)
@@ -888,6 +968,9 @@ class MainWindow(QMainWindow):
         self.status_card.disconnectRequested.connect(self._disconnect)
         self.status_card.restoreNetworkRequested.connect(self._cleanup)
         self.status_card.reconnectRequested.connect(self._reconnect_now)
+        self.status_card.fixRequested.connect(self._open_doctor)
+        self.status_card.slowRequested.connect(self._open_speed)
+        self.tools.slowRequested.connect(self._open_speed)
 
         self._open_start_page()
 
@@ -919,6 +1002,7 @@ class MainWindow(QMainWindow):
         self._update_page_ui(self._current_page)
         if self._current_page == PAGE_ROUTES:
             self._refresh_routes()
+            self._maybe_show_first_use()
 
     # ── tray ──────────────────────────────────────────────────────────────
 
@@ -940,6 +1024,7 @@ class MainWindow(QMainWindow):
         # Kept so _refresh_tray can enable it while a reconnect is pending or
         # the guard is held: the tray must offer the way back too.
         self.act_tray_disconnect = menu.addAction(tr("Disconnect"), self._disconnect)
+        self.act_tray_fix = menu.addAction(tr("Fix it for me"), self._fix_from_tray)
         menu.addSeparator()
         self.servers_menu = menu.addMenu(tr("Servers"))
         self.routing_menu = menu.addMenu(tr("Routing"))
@@ -952,6 +1037,7 @@ class MainWindow(QMainWindow):
         self.tray.activated.connect(
             lambda reason: self._show_window()
             if reason == QSystemTrayIcon.Trigger else None)
+        self.tray.messageClicked.connect(self._on_tray_message)
         self.tray.show()
         QApplication.instance().setQuitOnLastWindowClosed(False)
 
@@ -1093,6 +1179,8 @@ class MainWindow(QMainWindow):
         self.act_help.setShortcut(QKeySequence.HelpContents)
         self.act_help.triggered.connect(self.start_tour)
         help_menu.addAction(self.act_help)
+        self.act_fix = help_menu.addAction(tr("Fix it for me"), self._open_doctor)
+        self.act_slow = help_menu.addAction(tr("Why am I slow?"), self._open_speed)
 
     def _toggle_zoom(self) -> None:
         if self.isMaximized():
@@ -1263,6 +1351,8 @@ class MainWindow(QMainWindow):
     def _check_health(self) -> None:
         if self._busy or self._health_probing or not self._selfheal_on():
             return
+        if self._measuring():
+            return  # no reconnect of ours under a running speed measurement
         if self._auto_pending:
             # A retry is in flight or waiting: nothing to decide yet.
             return
@@ -1306,6 +1396,7 @@ class MainWindow(QMainWindow):
                 return  # the tunnel went away while it was being probed
             if result["offline"]:
                 return  # offline is the machine's fault, not the server's
+            self._probe_failed = not (result["ok"] and result["alive"])
             now = time.monotonic()
             decision = self._policy.on_probe(bool(result["ok"]),
                                              bool(result["alive"]), now,
@@ -1438,7 +1529,12 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(delay_ms, lambda: self._fire_retry(generation))
 
     def _fire_retry(self, generation: int) -> None:
+        if not shiboken6.isValid(self):
+            return  # the timer outlived the window
         if generation != self._retry_generation or self._busy:
+            return
+        if self._measuring():
+            QTimer.singleShot(5000, lambda: self._fire_retry(generation))
             return
         self._auto_reconnect(self._auto_reason)
 
@@ -1505,6 +1601,7 @@ class MainWindow(QMainWindow):
         ends it, because the tunnel that just came up has proven nothing.
         """
         self._auto_pending = False
+        self._reset_steering()
         self._apply_polling_policy()
         self._refresh_status()
         self._reload_chains()
@@ -1522,8 +1619,11 @@ class MainWindow(QMainWindow):
         # traffic while it is up, else the selected server.
         profile = self._connected_profile() or self._active_profile()
         ping = None
+        results = self.results.load()
+        steering = self._auto_steering()
+        chosen = steering.chooser.current if steering else None
         if profile is not None:
-            delay = (self.results.load().get(profile.uid) or {}).get("delay_ms")
+            delay = (results.get(profile.uid) or {}).get("delay_ms")
             if isinstance(delay, (int, float)) and not isinstance(delay, bool):
                 ping = float(delay)
         lanes = tuple(self.lane_store.list())
@@ -1542,15 +1642,64 @@ class MainWindow(QMainWindow):
             lane_states={uid: status.state for uid, status in said.items()},
             lane_reasons={uid: status.reason for uid, status in said.items()},
             running_lanes=self._running_lanes,
+            auto_count=len(autoroute.pick_candidates(
+                self.store.list(), results, core_cfg=self.settings.get("core"))),
+            auto_tags=steering.chooser.candidates if steering else (),
+            auto_server=self._tag_server(chosen) if chosen else "",
+            apps_off=self.conn.is_connected() and getattr(self.conn, "apps_off", False),
             proxy_items=tuple(self.settings.get("local_proxies") or []),
             site_items=tuple(self.settings.get("site_routes") or []),
             get_profile=self.store.get,
             routing=copy.deepcopy(self.settings.get("routing") or {}),
+            strict=copy.deepcopy(self.settings.get("strict") or {}),
             lan_subnets=tuple(self._machine.lan_subnets),
             foreign_routes=tuple(self._machine.foreign_routes),
             server_ips=tuple(rec.server_ip for rec in lanes if rec.server_ip),
             hotspot_on=bool((self.settings.get("gateway") or {}).get("enabled")),
         )
+
+    # ── the automatic server ──────────────────────────────────────────────
+
+    def _reset_steering(self) -> None:
+        """A new connection, or none: the automatic choice is forgotten."""
+        self._steering, self._steering_read = None, False
+        self.routes_page.clear_news()
+
+    def _auto_steering(self) -> autoroute.Steering | None:
+        """This connection's Steering, from one read of the config it runs."""
+        if not self._steering_read and not self._busy and self.conn.is_connected():
+            self._steering_read = True
+            tags = _running_candidates()
+            self._steering = autoroute.Steering(tags) if tags else None
+        return self._steering
+
+    def _tag_server(self, tag: str) -> str:
+        """The name of the server behind an outbound tag. O(servers)."""
+        if tag == "proxy":
+            profile = self._connected_profile() or self._active_profile()
+        else:
+            profile = next((p for p in self.store.list()
+                            if siteroutes.outbound_tag(p) == tag), None)
+        return (profile.name or profile.address) if profile is not None else ""
+
+    def _announce_auto(self, decision: autoroute.Decision) -> None:
+        """The line shows the new server, and one quiet line says why."""
+        self._draw_routes()
+        if decision.kind != "all_down" and self.routes_page.can_undo():
+            return  # the map already says it; the user's Undo stays
+        text = tr(decision.reason)
+        server = self._routes_facts_drawn.auto_server
+        if decision.tag is not None and server:
+            text = f"{text} {tr('Now on {server}', server=server)}."
+        self.routes_page.show_news(text, test=decision.kind == "all_down")
+
+    def _test_my_servers(self) -> None:
+        """The existing real delay test, over every saved server."""
+        uids = [p.uid for p in self.store.list()]
+        if uids and self._test_cancel is None:
+            self._routes_testing = True
+            self.routes_page.show_news(tr("Testing your servers…"))
+            self._start_test(uids, True)
 
     def _refresh_routes(self) -> None:
         """Read this machine's network off the UI thread, then draw the map.
@@ -1574,8 +1723,12 @@ class MainWindow(QMainWindow):
 
     def _draw_routes(self) -> None:
         facts = self._routes_facts()
+        self._routes_facts_drawn = facts
         self.routes_page.set_state(
             routes_state.build(facts, self._routes_snapshot))
+        self.routes_page.set_sites(self.settings.get("site_routes") or [])
+        self.routes_page.set_facts(
+            facts, lambda: [(p.uid, p.name or p.address) for p in self.store.list()])
         self._sync_reconnect_bar(facts)
         self._routes_drawn = self._routes_live()
         # The open lane learned its ranges meanwhile: the panel shows them.
@@ -1674,6 +1827,37 @@ class MainWindow(QMainWindow):
         """The panel's button to a page that owns the line."""
         self._show_page(_PAGE_NAMES[page])
 
+    # ── the site routes' drop ─────────────────────────────────────────────
+
+    def _save_site_routes(self, items: list, receipt: str) -> None:
+        """A drop on a line. The running tunnel is left alone: only the
+        receipt's own button reconnects."""
+        before = copy.deepcopy(self.settings.get("site_routes") or [])
+        self._site_undo = [*self._site_undo[-19:], (before, copy.deepcopy(items))]
+        self._store_site_routes(items, receipt)
+
+    def _undo_site_routes(self) -> None:
+        """Back to the list from before the last drop, one press at a time. A
+        list that was changed elsewhere since then is never overwritten."""
+        if not self._site_undo:
+            return
+        before, after = self._site_undo.pop()
+        if (self.settings.get("site_routes") or []) != after:
+            self._site_undo = []
+            self.routes_page.show_receipt(
+                tr("Your sites were changed since then, so nothing was put back."),
+                undo=False)
+            return
+        self._store_site_routes(before, tr("Put back."))
+
+    def _store_site_routes(self, items: list, receipt: str) -> None:
+        self.settings["site_routes"] = items
+        app_settings.save(self.settings)
+        self._reload_badges()
+        self._refresh_routes()
+        self.routes_page.show_receipt(receipt, self.conn.is_connected(),
+                                      undo=bool(self._site_undo))
+
     # ── adding a tunnel ───────────────────────────────────────────────────
 
     def _add_line(self, kind: str) -> None:
@@ -1760,6 +1944,7 @@ class MainWindow(QMainWindow):
             self.network_page.open()
         if index == PAGE_ROUTES:
             self._refresh_routes()
+            self._maybe_show_first_use()
 
     def _update_page_ui(self, index: int) -> None:
         titles = {
@@ -1999,6 +2184,10 @@ class MainWindow(QMainWindow):
         profiles = [p for uid in uids if (p := self.store.get(uid))]
         if not profiles:
             return
+        if self._measuring():
+            self.step_label.setText(tr("Wait for the speed measurement to finish."))
+            return
+        self._test_delays = {}
         cancel = threading.Event()
         self._test_cancel = cancel
         self.profiles.set_testing(True)
@@ -2024,9 +2213,17 @@ class MainWindow(QMainWindow):
         def done(result=None, error=None):
             self._test_cancel = None
             self.profiles.set_testing(False)
-            self.step_label.setText(
-                tr("Test failed: {error}", error=error)
-                if error else tr("Test finished."))
+            text = (tr("Test failed: {error}", error=error)
+                    if error else tr("Test finished."))
+            self.step_label.setText(text)
+            if self._routes_testing:
+                self._routes_testing = False
+                self.routes_page.show_news(text)
+            self._draw_routes()  # tested servers may open the automatic line
+            if self._offer_other:
+                self._offer_other = False
+                if not cancel.is_set():
+                    self._offer_best_other()
 
         self._run_async(work, done)
 
@@ -2038,6 +2235,8 @@ class MainWindow(QMainWindow):
             self._test_cancel.set()
 
     def _on_test_result(self, uid: str, delay, error) -> None:
+        if isinstance(delay, (int, float)) and not error:
+            self._test_delays[uid] = delay
         skipped = speedtest.is_skipped(error)
         self.results.set(uid, delay_ms=delay, error=error, skipped=skipped)
         self.profiles.update_result(uid, delay, error, skipped)
@@ -2368,6 +2567,8 @@ class MainWindow(QMainWindow):
                 QSystemTrayIcon.Critical
                 if a.level == "critical"
                 else QSystemTrayIcon.Warning)
+            if not a.key.startswith("leak:"):
+                self._tray_click = self._open_doctor
 
     def _leak_check_enabled(self) -> bool:
         return bool((self.settings.get("leakcheck") or {}).get("enabled"))
@@ -2483,6 +2684,7 @@ class MainWindow(QMainWindow):
         already says it, and macOS apps do not notify about what is on
         screen. Nothing happens without a tray icon to show it on.
         """
+        self._tray_click = None  # the last message's click does not carry over
         if self.tray is None:
             return
         if sys.platform == "darwin" and self.isActiveWindow():
@@ -2578,8 +2780,14 @@ class MainWindow(QMainWindow):
             "routes": routes,
             # A site held by a deleted server is free to take: it has no
             # profile for the dialog to name, so it does not count as owned.
+            # Only hand-typed sites are listed: a group's hosts belong to the
+            # group, not to this server's typed list, and a direct/block
+            # route has no profile to name anyway.
             "owners": {d: route.profile for route in routes
-                       if route.profile is not None for d in route.domains},
+                       if route.profile is not None
+                       for d in siteroutes.normalise_domains(
+                           _own_sites(cfgs.get("site_routes"),
+                                      route.profile.uid))},
             "chains": self.chain_store.list(),
             "profiles": self.store.list(),
         }
@@ -2605,16 +2813,32 @@ class MainWindow(QMainWindow):
                      if isinstance(item, dict)]
             # A site belongs to one server only: it leaves the one that had it.
             moved = set(outcome["domains"])
+            own_ids = {id(item) for item in saved
+                       if item.get("profile_uid") == dlg.profile.uid
+                       and item.get("target", "server") == "server"}
+            others = [item for item in saved if id(item) not in own_ids]
+            own = [item for item in saved if id(item) in own_ids]
             items = []
-            for item in saved:
-                if item.get("profile_uid") == dlg.profile.uid:
-                    continue  # this dialog replaces that server's own item
+            for item in others:
+                # A direct/block item is not a deleted server: it keeps its
+                # target, its sites and its groups.
                 domains = [d for d in item.get("domains") or [] if d not in moved]
-                if domains:
+                if domains or item.get("presets") or item.get("apps"):
                     items.append({**item, "domains": domains})
-            # An empty list on a server that has sites removes its item.
-            if outcome["domains"]:
-                items.append(outcome)
+            # This dialog writes the server's own item: the domains are
+            # exactly what it lists, and its groups stay where they are.
+            # An empty list drops the item only when it has no groups either.
+            groups = [item.get("presets") for item in own if item.get("presets")]
+            presets = groups[0] if groups else None
+            apps = [app for item in own for app in siteroutes.apps_of(item)]
+            if outcome["domains"] or presets or apps:
+                item = {"profile_uid": dlg.profile.uid,
+                        "domains": list(outcome["domains"]), "enabled": True}
+                if presets:
+                    item["presets"] = presets
+                if apps:
+                    item["apps"] = apps
+                items.append(item)
             cfgs["site_routes"] = items
         elif isinstance(dlg, server_actions.ChainDialog):
             uid, profile_uid = outcome
@@ -2751,11 +2975,15 @@ class MainWindow(QMainWindow):
 
     def _on_conn_done(self, result=None, error: str | None = None) -> None:
         self._reconnect_to_active = False
+        self._reset_steering()
         self._set_busy(False)
         # Whatever the tunnel now carries is the reference the quiet bar
         # compares the store with. Read after the run, so it is the tunnel
         # that actually came up -- and cleared when nothing did.
         self._remember_running_lanes()
+        # The map's speeds are the tunnel's: a disconnect takes them off the
+        # lines with it, and a new tunnel starts counting from its own zero.
+        self._clear_route_rates()
         # The bar reads it, so redraw the page: a reconnect that made the
         # store and the tunnel agree again takes the bar away with it.
         self._refresh_routes()
@@ -2765,7 +2993,7 @@ class MainWindow(QMainWindow):
             # leak bare English into the fa UI or break its RTL flow.
             self.step_label.setText(
                 tr("Connection failed: {error}", error=ltr(error)))
-            QMessageBox.warning(self, tr("Connection"), error)
+            self._show_connect_failed(str(error))
             self._retry_while_blocked()
         # The connection ended either way: nothing left to reconnect, so the
         # whole notice goes, not just its button.
@@ -2784,7 +3012,10 @@ class MainWindow(QMainWindow):
             # target: fall back to what is connected, once.
             if self._live_target is None:
                 self._live_target = self._heal_target()
+            self.routes_page.receipt_applied()
             self._after_connect()
+        else:
+            self._apply_place()  # a place seen while we were busy
 
     def _retry_while_blocked(self) -> None:
         """A manual reconnect that failed left the internet blocked, and it
@@ -2809,6 +3040,8 @@ class MainWindow(QMainWindow):
         if self._failover_on():
             self._run_async(self._remember_candidates,
                             lambda result=None, error=None: None)
+        self._probe_failed = False
+        self._apply_place()  # a place seen while we were busy
 
     def _on_step(self, msg: str) -> None:
         self.step_label.setText(tr(msg))
@@ -2918,10 +3151,12 @@ class MainWindow(QMainWindow):
                     or self.route_timer.interval() != _ROUTE_MS):
                 self.route_timer.start(_ROUTE_MS)
             self._flush_pending_log()
+            self._telemetry_due = True  # shown again: read at once, then fast
         else:
             self.tailer.interval = LogTailer.IDLE_INTERVAL
             self.timer.stop()
-            if self.conn.is_connected():
+            # With places on, a cafe must be noticed from the tray too.
+            if self.conn.is_connected() or self._places_on():
                 if (not self.route_timer.isActive()
                         or self.route_timer.interval() != _ROUTE_HIDDEN_MS):
                     self.route_timer.start(_ROUTE_HIDDEN_MS)
@@ -3040,11 +3275,17 @@ class MainWindow(QMainWindow):
         follow_lanes = getattr(self, "_follow_lanes", None)
         if callable(follow_lanes):
             follow_lanes()
-        if (connected and not self._sampling
-                and st.tun_index is not None):
-            self._sample_live(st.tun_index)
+        # Same defensiveness: a headless namespace stub stands in here too.
+        sync_telemetry = getattr(self, "_sync_telemetry", None)
+        if callable(sync_telemetry):
+            sync_telemetry(connected)
+        sync_fix = getattr(self, "_sync_fix_button", None)
+        if callable(sync_fix):
+            sync_fix(connected)
 
     def _check_route_health(self) -> None:
+        # Connected or not: a place is noticed on this same tick.
+        getattr(self, "_look_for_place", lambda: None)()
         if self._repairing or not self.conn.is_connected():
             return
         self._repairing = True
@@ -3083,6 +3324,9 @@ class MainWindow(QMainWindow):
         target = getattr(self.conn, "roamed_to", None)
         if not target or self._busy or not self.conn.is_connected():
             return
+        self._place_key = None  # another network: look at it again
+        if self._measuring():
+            return
         now = time.monotonic()
         if now - getattr(self, "_last_roam_reconnect", -1e9) < _ROAM_COOLDOWN_S:
             return
@@ -3095,50 +3339,108 @@ class MainWindow(QMainWindow):
         # target is the connected server, never whichever row is selected.
         self._auto_reconnect("roam")
 
-    def _sample_live(self, tun: int) -> None:
+    # ── the traffic readout ------------------------------------------------
+
+    def _sync_telemetry(self, connected: bool) -> None:
+        """Start, stop and re-pace the traffic readout on its own timer.
+
+        The pace comes from core/telemetry.next_interval: fast while traffic
+        moves and someone is watching, slower while quiet, and slower still
+        while the window is hidden. Showing the window puts it back to fast
+        at once, which is why _apply_polling_policy also calls this.
+        """
+        if not connected or self._quitting:
+            if self._steering_read:
+                self._reset_steering()
+            self._telemetry_timer.stop()
+            self._idle_reads = 0
+            # The next tunnel counts from its own zero.
+            self._last_counters = None
+            self._smooth_down.reset()
+            self._smooth_up.reset()
+            return
+        hidden = not self._ui_visible()
+        if hidden and self._idle_reads == 0:
+            # The first read after hiding: it has not earned a longer wait.
+            self._idle_reads = 1
+        interval = telemetry_mod.next_interval(
+            not hidden, self._moving(), self._idle_reads)
+        if (not self._telemetry_timer.isActive()
+                or self._telemetry_timer.interval() != interval * 1000):
+            self._telemetry_timer.start(interval * 1000)
+        if self._telemetry_due:
+            self._telemetry_due = False
+            self._sample_live()
+
+    def _moving(self) -> bool:
+        """Whether the last two readings moved any byte at all."""
+        return bool(self._last_counters
+                    and (self._smooth_down.moving or self._smooth_up.moving))
+
+    def _telemetry_tick(self) -> None:
+        """One read is due now; never stack a second one on a slow read."""
+        if not self._sampling:
+            self._sample_live()
+
+    def _sample_live(self) -> None:
+        """One read of Xray's counters, off the UI thread."""
         self._sampling = True
+        reader = getattr(self.conn, "telemetry", None)
+        steering = self._auto_steering()
 
         def work():
             from ..core import metrics
 
-            return {
-                # Only Windows has a cheap per-adapter counter; elsewhere
-                # done() derives the rate from the stats below instead.
-                "rate": metrics.throughput_sample(tun, 1) if sys.platform == "win32" else None,
-                "stats": metrics.query_stats()}
+            stats = metrics.query_stats(reader=reader)
+            if stats and steering is not None:
+                stats["decision"] = steering.tick(stats.get("observatory"), time.monotonic())
+            return stats
 
         def done(result=None, error=None):
             self._sampling = False
-            if not result:
+            if error is not None or not result:
+                # A read that answered nothing keeps the last figures on
+                # screen: a blank would read as "no traffic at all".
                 return
-            rate = result.get("rate")
-            stats = result.get("stats")
-            if rate is None and stats:
-                # No per-adapter counter here (macOS, Linux): the stats the
-                # API returns anyway give the rate, with no extra process.
-                rate = self._rate_from_stats(stats)
-            if rate:
+            now = time.monotonic()
+            counters = (result["up"], result["down"])
+            seconds = now - self._last_sample_at
+            self._last_sample_at = now
+            last, self._last_counters = self._last_counters, counters
+            if last is not None and seconds > 0:
+                # Bits per second, each direction on its own.
+                up, down = (self._smooth_up, self._smooth_down)
+                up.update(max(0, counters[0] - last[0]) * 8 / seconds, now)
+                down.update(max(0, counters[1] - last[1]) * 8 / seconds, now)
                 self.status_card.set(
                     "throughput",
-                    f"↓ {rate['rx_mbps']}  ↑ {rate['tx_mbps']} Mbit/s")
-            if stats:
-                self.status_card.set(
-                    "used",
-                    f"↓ {human_bytes(stats['down'])}  "
-                    f"↑ {human_bytes(stats['up'])}")
+                    f"↓ {_mbit_s(down.rate)}  ↑ {_mbit_s(up.rate)} Mbit/s")
+            self._idle_reads = 0 if self._ui_visible() else self._idle_reads + 1
+            self.status_card.set(
+                "used", f"↓ {human_bytes(result['down'])}  "
+                        f"↑ {human_bytes(result['up'])}")
+            decision = result.get("decision")
+            if decision is not None and steering is self._steering:
+                self._announce_auto(decision)
+            self._sample_routes(result, now)
+            self._sync_telemetry(self.conn.is_connected())
 
         self._run_async(work, done)
 
-    def _rate_from_stats(self, stats: dict) -> dict | None:
-        now = time.monotonic()
-        last, self._last_stats = getattr(self, "_last_stats", None), (now, stats)
-        if last is None or now - last[0] <= 0:
-            return None
-        seconds = now - last[0]
-        down = max(0, stats["down"] - last[1]["down"])
-        up = max(0, stats["up"] - last[1]["up"])
-        return {"rx_mbps": round(down * 8 / seconds / 1e6, 2),
-                "tx_mbps": round(up * 8 / seconds / 1e6, 2)}
+    def _sample_routes(self, stats: dict, now: float) -> None:
+        """One line's Mbit/s from the same reading the status card just took:
+        the per-outbound counters are read once, here, and handed to the map.
+        No new process and no new timer: this rides the status tick."""
+        rates = self._routes_rates.update(stats.get("outbounds") or {}, now)
+        if self._routes_facts_drawn is not None:
+            self.routes_page.set_rates(routes_state.line_rates(
+                self._routes_facts_drawn, self.routes_page.map.lines, rates))
+
+    def _clear_route_rates(self) -> None:
+        """The map shows nothing without a tunnel: no stale speed stays on a
+        line that is off."""
+        self._routes_rates.reset()
+        self.routes_page.set_rates({})
 
     # ── settings / routing ------------------------------------------------
 
@@ -3230,6 +3532,7 @@ class MainWindow(QMainWindow):
         old_killswitch = copy.deepcopy(self.settings.get("killswitch"))
         old_strict = copy.deepcopy(self.settings.get("strict"))
         old_firewall = copy.deepcopy(self.settings.get("firewall"))
+        old_places = self._places_config()
         dlg = SettingsWindow(self.settings, self, profiles=self.store.list(),
                              connection=self.conn)
         # Parented to the settings window so the update sits on top of it
@@ -3265,6 +3568,8 @@ class MainWindow(QMainWindow):
                     tr("{items} changed", items=", ".join(changed)))
             elif dlg.geo_updated():
                 self._needs_reconnect(tr("Geo data updated"))
+            if self._places_config() != old_places:
+                self._reset_places()
         if dlg.restored():
             self.settings = app_settings.load()
             self._reload_profiles()
@@ -3295,6 +3600,25 @@ class MainWindow(QMainWindow):
     def _on_tour_finished(self) -> None:
         self.settings["tour_seen"] = True
         app_settings.save(self.settings)
+
+    # ── the first-use hint of the ticket strip ------------------------------
+
+    def _maybe_show_first_use(self) -> None:
+        """The one-line hint of the design's first-use frame, shown until the
+        first pick or its close button, and remembered in settings: the page
+        draws it, and this only decides when it is shown."""
+        if self.settings.get("site_hint_seen"):
+            return
+        if self._current_page == PAGE_ROUTES:
+            self.routes_page.show_first_use_hint(True)
+
+    def _on_first_pick(self) -> None:
+        """The hint goes away for good on the first pick."""
+        if self.settings.get("site_hint_seen"):
+            return
+        self.settings["site_hint_seen"] = True
+        app_settings.save(self.settings)
+        self.routes_page.show_first_use_hint(False)
 
     # ── macOS password-free helper offer -----------------------------------
 
@@ -3687,6 +4011,448 @@ class MainWindow(QMainWindow):
         # Entering/leaving the connecting state while disconnected.
         self._refresh_tray()
 
+    # ── doctor, speed, places ─────────────────────────────────────────────
+
+    def _init_helpers(self) -> None:
+        self._doctor_dialog: DoctorDialog | None = None
+        self._speed_dialog: SpeedDialog | None = None
+        self._offer_box: QMessageBox | None = None
+        self._failed_box: QMessageBox | None = None
+        self._offer_other = False
+        self._test_delays: dict[str, float] = {}
+        self._probe_failed = False
+        self._tray_click = None
+        self._previous_connections: tuple[str, int] | None = None
+        # The network last looked at: the cheap (adapter, gateway) pair and
+        # the fingerprint, and what is still to be done about it.
+        self._place_key = None
+        self._place_fp: str | None = None
+        self._place_net = None
+        self._place_looking = False
+        self._place_todo = False
+        self._place_ask = False
+        self._place_told = False
+        self._place_dialog: NewPlaceDialog | None = None
+
+    def _on_tray_message(self) -> None:
+        action, self._tray_click = self._tray_click, None
+        if action is not None:
+            self._show_window()
+            action()
+
+    def _fix_from_tray(self) -> None:
+        self._show_window()
+        self._open_doctor()
+
+    def _show_connect_failed(self, error: str) -> None:
+        box = QMessageBox(QMessageBox.Warning, tr("Connection"), error, parent=self)
+        fix = box.addButton(tr("Fix it for me"), QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Ok)
+        fix.clicked.connect(lambda _checked=False: self._open_doctor())
+        self._failed_box = box
+        box.open()
+
+    def _sync_fix_button(self, connected: bool) -> None:
+        """Hidden only while connected, alive and not seen failing."""
+        silent = self._last_counters is not None and self._last_counters[1] == 0
+        self.status_card.set_trouble(
+            not connected or not self._xray_running or self._guard_held()
+            or self._auto_pending or self._probe_failed or silent)
+
+    # -- the doctor --
+
+    def _doctor_context(self) -> doctor.Context:
+        conn = self.conn
+        return doctor.Context(
+            is_connected=conn.is_connected,
+            guard_held=self._guard_held,
+            killswitch_active=lambda: conn.killswitch_active,
+            xray_running=lambda: bool(conn.xray.is_running()) or is_xray_running(),
+            alias=lambda: conn.state.alias,
+            profile=self._connected_profile() or self._active_profile(),
+            subscriptions=self.subs.list,
+            get_profile=self.store.get,
+            site_routes=copy.deepcopy(self.settings.get("site_routes") or []),
+            routing=copy.deepcopy(self.settings.get("routing") or {}))
+
+    def _open_doctor(self) -> None:
+        if self._doctor_dialog is None:
+            dialog = DoctorDialog(parent=self, context=self._doctor_context())
+            dialog.actionRequested.connect(self._doctor_action)
+            dialog.finished.connect(self._doctor_closed)
+            self._doctor_dialog = dialog
+        self._doctor_dialog.show()
+        self._doctor_dialog.raise_()
+
+    def _doctor_closed(self, _result: int) -> None:
+        dialog, self._doctor_dialog = self._doctor_dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def _doctor_actions(self) -> dict:
+        """Finding.action -> handler(site). "retry" stays inside the dialog."""
+        return {
+            "connect": lambda _site: self._connect(),
+            "reconnect": lambda _site: self._reconnect_same(),
+            "switch_server": lambda _site: self._test_and_offer(),
+            "try_other_server": lambda _site: self._test_and_offer(),
+            "open_subscription": lambda _site: self._open_subscription(),
+            "open_routes": lambda _site: self._show_page(PAGE_ROUTES),
+            "send_through_tunnel": self._send_through_tunnel,
+            "speed_test": lambda _site: self._open_speed(),
+        }
+
+    def _doctor_action(self, action: str, site: str) -> None:
+        if self._doctor_dialog is not None:
+            self._doctor_dialog.accept()
+        self._doctor_actions()[action](site)
+
+    def _reconnect_same(self) -> None:
+        """Rebuild on what the tunnel is built from; connect when on nothing."""
+        up = self.conn.is_connected()
+        target = self._heal_target() if up else self._live_target
+        if target is not None and (up or self._guard_held()):
+            self._switch_to(target)
+        else:
+            self._connect()
+
+    def _switch_to(self, target) -> None:
+        """The normal reconnect path, to *target*."""
+        if self._busy:
+            return
+        self._cancel_auto_retries()
+        self._chosen_target = self._live_target = target
+        self._set_busy(True)
+        self.step_label.setText(tr("Reconnecting…"))
+        self._run_async(lambda: self._conn_reconnect(target), self._on_conn_done)
+
+    def _current_uid(self) -> str:
+        profile = self._connected_profile() or self._active_profile()
+        return profile.uid if profile else ""
+
+    def _test_and_offer(self) -> None:
+        """The existing delay test, then the best OTHER server by name."""
+        current = self._current_uid()
+        uids = [p.uid for p in self.store.list() if p.uid != current]
+        if not uids:
+            self._offer(tr("You have no other server. Add one first."),
+                        tr("Add a server"), self._import)
+            return
+        self._show_page(PAGE_SERVERS)
+        self._offer_other = True
+        if self._test_cancel is None:
+            self._start_test(uids, True)
+        if self._test_cancel is None:
+            self._offer_other = False  # it did not start
+        else:
+            self.step_label.setText(tr("Testing your other servers…"))
+
+    def _offer_best_other(self) -> None:
+        current = self._current_uid()
+        others = [(delay, uid) for uid, delay in self._test_delays.items()
+                  if uid != current and self.store.get(uid)]
+        if not others:
+            self._offer(tr("None of your other servers answered."),
+                        tr("Check again"), self._open_doctor)
+            return
+        delay, uid = min(others)
+        name = self.store.get(uid).name
+        self._offer(tr("{name} answers fastest ({ms}).", name=name,
+                       ms=ltr(f"{delay:.0f} ms")),
+                    tr("Switch to {name}", name=name), lambda: self._use_server(uid))
+
+    def _offer(self, text: str, button: str, action) -> None:
+        box = QMessageBox(QMessageBox.Information, "sushTun", text, parent=self)
+        yes = box.addButton(button, QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel).setText(tr("Cancel"))
+        box.setDefaultButton(yes)
+        yes.clicked.connect(lambda _checked=False: action())
+        self._offer_box = box
+        box.open()
+
+    def _use_server(self, uid: str) -> None:
+        profile = self.store.get(uid)
+        if profile is None or self._busy:
+            return
+        self._activate_quietly(uid)
+        if self.conn.is_connected() or self._guard_held():
+            self._switch_to(profile)
+        else:
+            self._connect()
+
+    def _activate_quietly(self, uid: str) -> None:
+        """Make it the active server without the "reconnect to apply" prompt."""
+        self.store.set_active(uid)
+        self.profiles.set_active(uid)
+        self._rebuild_servers_tray_menu()
+
+    def _open_subscription(self) -> None:
+        """Its page, with the row of the server's subscription outlined."""
+        uid = self._current_uid()
+        sub = next((s for s in self.subs.list() if uid in s.profile_uids), None)
+        self._show_page(PAGE_SUBS)
+        rows = self.subs_panel._rows
+        for index in range(rows.count()):
+            row = rows.itemAt(index).widget()
+            chosen = sub is not None and row.uid == sub.uid
+            row.setProperty("selected", chosen)
+            row.setStyleSheet(
+                f"QFrame#Card {{ border: 2px solid {ACCENT}; }}" if chosen else "")
+
+    def _send_through_tunnel(self, site: str) -> None:
+        """A drop of *site* on the server in use: same receipt and Undo."""
+        profile = self._connected_profile() or self._active_profile()
+        if profile is None or not site:
+            return
+        saved = self.settings.get("site_routes") or []
+        if serverless.is_only(profile):  # no server to name: follow the main one
+            items = siteroutes.release(saved, site=site)
+        else:
+            items = siteroutes.assign(saved, site=site, target="server",
+                                      profile_uid=profile.uid)
+        self._show_page(PAGE_ROUTES)
+        self._save_site_routes(items, tr("{name} is saved for {server}.", name=site,
+                                         server=profile.name or profile.address))
+
+    # -- why am I slow --
+
+    def _measuring(self) -> bool:
+        dialog = getattr(self, "_speed_dialog", None)
+        return dialog is not None and dialog.measuring
+
+    def _open_speed(self) -> None:
+        if self._speed_dialog is None:
+            connected = self.conn.is_connected()
+            profile = self._connected_profile() if connected else self._active_profile()
+            chain = connected and bool(self.conn.state.chain_uid)
+            dialog = SpeedDialog(
+                self,
+                is_xhttp=bool(profile and not chain and profile.network == "xhttp"),
+                connections=profile.xhttp_connections if profile else 0,
+                server_name=(profile.name or profile.address) if profile else "",
+                connected=connected)
+            uid = profile.uid if profile else ""
+            dialog.fixRequested.connect(lambda n: self._fix_speed(uid, n))
+            dialog.undoRequested.connect(self._undo_speed)
+            dialog.testServersRequested.connect(self._test_from_speed)
+            dialog.measured.connect(lambda line: self.log.append_line(f">> {line}"))
+            dialog.finished.connect(self._speed_closed)
+            self._speed_dialog = dialog
+        self._speed_dialog.show()
+        self._speed_dialog.raise_()
+
+    def _speed_closed(self, _result: int) -> None:
+        dialog, self._speed_dialog = self._speed_dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def _set_connections(self, uid: str, count: int) -> int | None:
+        """Save it and reconnect the normal way; the old number, or None."""
+        profile = self.store.get(uid)
+        if profile is None or self._busy:
+            return None
+        old, profile.xhttp_connections = profile.xhttp_connections, count
+        try:
+            self.store.save(profile)
+        except OSError:
+            return None
+        self._reload_profiles()
+        if self.conn.is_connected():
+            self._switch_to(profile)
+        return old
+
+    def _fix_speed(self, uid: str, count: int) -> None:
+        old = self._set_connections(uid, count)
+        if old is not None:
+            self._previous_connections = (uid, old)
+        if self._speed_dialog is not None:
+            self._speed_dialog.fix_result(old is not None)
+
+    def _undo_speed(self) -> None:
+        if self._previous_connections is None:
+            return
+        if self._set_connections(*self._previous_connections) is None:
+            self.step_label.setText(tr("The setting could not be changed."))
+        else:
+            self._previous_connections = None
+
+    def _test_from_speed(self) -> None:
+        self._show_page(PAGE_SERVERS)
+        self._start_test([p.uid for p in self.store.list()], True)
+
+    # -- places --
+
+    def _places_on(self) -> bool:
+        return bool(self.settings.get("places_enabled"))
+
+    def _places_config(self) -> tuple:
+        return (self._places_on(), json.dumps(self.settings.get("places") or [],
+                                              sort_keys=True))
+
+    def _reset_places(self) -> None:
+        """The place settings changed: forget what was seen and look again."""
+        self._place_key = self._place_fp = None
+        self._place_todo = self._place_ask = self._place_told = False
+        if not self._places_on():
+            self.conn.state.set_place("")
+            self.status_card.set_place_line("")
+        self._apply_polling_policy()
+        self._look_for_place()
+
+    def _look_for_place(self) -> None:
+        """One cheap read of (adapter, gateway) off the UI thread; the full
+        look (places.current) only when that pair changed."""
+        if not self._places_on() or self._quitting or self._place_looking:
+            return
+        self._place_looking = True
+        seen = self._place_key
+
+        def work():
+            iface = network.detect_interface()
+            if iface is None:
+                return None, None, False
+            key = (iface.alias, iface.gateway)
+            if key == seen:
+                return key, None, False
+            return key, places.current(), True
+
+        def done(result=None, error=None):
+            self._place_looking = False
+            if error is not None or not self._places_on():
+                return
+            key, net, changed = result
+            self._place_key = key  # None offline: the next join looks again
+            if changed:
+                self._place_changed(net)
+            else:
+                self._apply_place()
+
+        self._run_async(work, done)
+
+    def _place_changed(self, net) -> None:
+        fp = places.fingerprint(net)
+        if fp is not None and fp == self._place_fp:
+            self._apply_place()
+            return
+        asked = {**self.settings,
+                 "places_skipped": self.conn.state.skipped_places()}
+        verdict = places.decide(self._place_fp, fp, asked, self.conn.is_connected())
+        self._place_fp, self._place_net = fp, net
+        self._place_ask = verdict == "ask"
+        self._place_told = False
+        self._place_todo = True  # also for "no place": its protection ends
+        self._apply_place()
+
+    def _apply_place(self) -> None:
+        """Do what the current network's place says, once it is safe to."""
+        if not self._place_todo or not self._places_on() or self._quitting:
+            return
+        # Never while blocked with no tunnel: leaving a public place must not
+        # open the kill switch.
+        blocked = self._guard_held() or (
+            self.conn.is_connected()
+            and not (self.conn.xray.is_running() or self._orphan_running))
+        if self._busy or self._measuring() or self._auto_pending or blocked:
+            return
+        place = places.match(self.settings.get("places"), self._place_fp)
+        if place is None:
+            self.conn.state.set_place("")
+            self.status_card.set_place_line("")
+            if self._place_ask:
+                self._ask_place()
+            else:
+                self._place_todo = False
+            return
+        self._place_todo = self._place_ask = False
+        self.conn.state.set_place(str(place.get("id")))
+        adds = self._place_adds(place)
+        self._show_place_line(place, adds)
+        uid = place.get("profile_uid")
+        server = self.store.get(uid) if uid else None
+        if server is not None and server.uid != self.store.active_uid():
+            self._activate_quietly(server.uid)
+        name = str(place.get("name") or "")
+        if self.conn.is_connected():
+            moving = server is not None and server.uid != self.conn.state.profile_uid
+            missing = ("killswitch" in adds and not self.conn.killswitch_active) or (
+                "firewall" in adds and not getattr(self.conn, "firewall_on", False))
+            target = server if moving else self._heal_target()
+            if (moving or missing) and target is not None:
+                text = tr("{place}: connecting to {name}.", place=name,
+                          name=target.name)
+                self._notify("sushTun", text, QSystemTrayIcon.Information)
+                self._switch_to(target)
+                self.step_label.setText(text)
+        elif place.get("auto_connect") is True and self._active_profile():
+            target = self._active_profile()
+            self._connect()
+            self.step_label.setText(tr("{place}: connecting to {name}.", place=name,
+                                       name=target.name))
+
+    def _place_adds(self, place: dict) -> set[str]:
+        """What the place turns on beyond the user's own settings."""
+        adds = {key for key in ("killswitch", "firewall")
+                if place.get(key) is True
+                and not (self.settings.get(key) or {}).get("enabled")}
+        if place.get("auto_connect") is True \
+                and not (self.settings.get("startup") or {}).get("auto_connect"):
+            adds.add("auto_connect")
+        return adds
+
+    def _show_place_line(self, place: dict, adds: set[str]) -> None:
+        name = str(place.get("name") or "")
+        if {"killswitch", "firewall"} <= adds:
+            text = tr("{place}: the kill switch and the firewall are on here", place=name)
+        elif "killswitch" in adds:
+            text = tr("{place}: the kill switch is on here", place=name)
+        elif "firewall" in adds:
+            text = tr("{place}: the firewall is on here", place=name)
+        elif "auto_connect" in adds:
+            text = tr("{place}: connects by itself here", place=name)
+        else:
+            text = ""
+        self.status_card.set_place_line(text)
+
+    def _ask_place(self) -> None:
+        """Ask once; from the tray, say so and ask when the window is shown."""
+        if self._place_dialog is not None:
+            return
+        if not self._ui_visible():
+            if not self._place_told:
+                self._place_told = True
+                self._notify(tr("New network"), tr("Click to say where you are."),
+                             QSystemTrayIcon.Information)
+                self._tray_click = self._apply_place
+            return
+        if QApplication.activeModalWidget() is not None:
+            return  # a later tick asks
+        dialog = NewPlaceDialog(self)
+        fp, net = self._place_fp, self._place_net
+        dialog.finished.connect(lambda result: self._place_answered(result, fp, net))
+        self._place_dialog = dialog
+        dialog.show()
+
+    def _place_answered(self, result: int, fp: str, net) -> None:
+        dialog, self._place_dialog = self._place_dialog, None
+        if dialog is None or self._quitting:
+            return
+        kind = dialog.kind
+        dialog.deleteLater()
+        current = fp == self._place_fp
+        if current:
+            self._place_ask = self._place_todo = False
+        if result != QDialog.Accepted:
+            state = self.conn.state
+            state.set_skipped_places(places.mark_skipped(state.skipped_places(), fp))
+        else:
+            label = {"home": tr("Home"), "work": tr("Work"), "public": tr("Cafe")}[kind]
+            self.settings["places"] = places.remember(
+                self.settings.get("places"), fp,
+                getattr(net, "ssid", "") or label, kind)
+            self._place_todo = self._place_todo or current
+            app_settings.save(self.settings)
+        self._apply_place()
+
     # ── frameless window chrome -------------------------------------------
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -3697,6 +4463,8 @@ class MainWindow(QMainWindow):
                 self._handle.installEventFilter(self)
         self._apply_polling_policy()
         self._refresh_status()
+        if self._place_ask:
+            QTimer.singleShot(0, self._apply_place)
 
     def hideEvent(self, event) -> None:  # noqa: N802 – Qt convention
         super().hideEvent(event)
@@ -3790,6 +4558,10 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self.tailer.stop()
+        leakcheck_mod.stop_probe()
+        for dialog in (self._doctor_dialog, self._speed_dialog):
+            if dialog is not None:
+                dialog.reject()  # cancels the run behind it
         if self._test_cancel is not None:
             self._test_cancel.set()
         self._cancel_chain_test()

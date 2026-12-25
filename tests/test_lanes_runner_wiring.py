@@ -148,6 +148,8 @@ def world(monkeypatch, tmp_path):
     # The lane's own machine and binary: nothing here reads this one's.
     monkeypatch.setattr(ovpnrun, "find_runnable_binary",
                         lambda: "/usr/sbin/openvpn")
+    # Like connection.IS_WIN below: Windows would ask that binary for an adapter.
+    monkeypatch.setattr(ovpnrun, "IS_WIN", False)
     monkeypatch.setattr(ovpnrun, "_MACHINE", FakeMachine())
     monkeypatch.setattr(ovpnrun, "_own_pids", lambda _config: [])
     monkeypatch.setattr(connection.machine_mod, "lanes_input",
@@ -267,7 +269,9 @@ def test_a_connect_with_no_lane_makes_no_runner(world):
     assert world.conn.is_connected()
     assert world.runners == []
     assert world.conn._lanes_runner is None
-    assert world.procs == []
+    # Popen is patched for the whole process, so a late thread of another test
+    # may land here too: only a lane's own process counts.
+    assert [p.argv for p in world.procs if "openvpn" in str(p.argv[0])] == []
 
 
 def test_the_runner_is_started_after_connected_with_one_lane(one_lane):

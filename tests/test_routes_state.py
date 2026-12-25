@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 
-from xrayui.core import netview
+from xrayui.core import netview, siteroutes
 from xrayui.core.lanes import ovpnrun
 from xrayui.core.lanes import store as store_mod
 from xrayui.core.profiles import Profile
@@ -358,6 +358,54 @@ def test_a_site_route_line_keeps_a_deleted_servers_sites():
     assert line.role == "proxy"
 
 
+def test_a_server_item_with_only_groups_still_gets_its_line_and_its_names():
+    """The badge and the line come from the groups too: a server carrying
+    "YouTube" is not a server carrying nothing."""
+    facts = routes_state.Facts(
+        site_items=({"profile_uid": "srv", "presets": ["youtube", "telegram"],
+                     "enabled": True},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    line = routes_state.site_lines(facts)[0]
+    assert line.name == "Frankfurt"
+    assert "YouTube" in line.caption and "Telegram" in line.caption
+    assert line.role == "proxy"
+    # The badge counts the groups: two of them, one use.
+    assert routes_state.server_uses([], facts.site_items)["srv"].sites == 2
+
+
+def test_a_direct_or_block_item_makes_no_server_line():
+    facts = routes_state.Facts(
+        site_items=({"domains": ["a.example"], "target": "direct",
+                     "enabled": True},
+                    {"presets": ["ai"], "target": "block", "enabled": True}),
+        get_profile=lambda uid: None)
+    assert routes_state.site_lines(facts) == []
+    assert routes_state.server_uses([], facts.site_items) == {}
+    # ...and their names are the Direct and the Blocked lines' own.
+    routing = _routing(block_ads=False)
+    direct = routes_state.direct_line(
+        routes_state.Facts(routing=copy.deepcopy(routing),
+                           site_items=facts.site_items))
+    assert "a.example" in direct.caption
+    blocked = routes_state.blocked_line(
+        routes_state.Facts(routing=copy.deepcopy(routing),
+                           site_items=facts.site_items))
+    assert blocked is not None and "AI sites" in blocked.caption
+
+
+def test_the_persian_names_of_the_groups_go_through_tr():
+    from xrayui.i18n import set_language
+    set_language("fa")
+    try:
+        facts = routes_state.Facts(
+            site_items=({"profile_uid": "srv", "presets": ["youtube"],
+                         "enabled": True},),
+            get_profile=lambda uid: SERVER if uid == "srv" else None)
+        assert routes_state.site_lines(facts)[0].caption == "یوتیوب"
+    finally:
+        set_language("en")
+
+
 def test_the_main_line_falls_back_to_a_name_when_no_server_is_selected():
     line = routes_state.main_line(routes_state.Facts())
     assert line.name == "Main server"
@@ -538,3 +586,205 @@ def test_no_lane_is_up_without_the_main_tunnel():
     facts.dropped = True
     line = _lane_line(facts)
     assert (line.state, line.note) == ("off", "")
+
+
+# -- one line's speed --------------------------------------------------------
+def test_the_main_line_is_read_from_the_proxy_outbound():
+    facts = routes_state.Facts(connected=True, profile=SERVER)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"proxy": 12.5})
+    assert got == {"main": 12.5, "direct": None}
+
+
+def test_the_direct_line_is_read_from_the_direct_outbound():
+    facts = routes_state.Facts(connected=True, profile=SERVER)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"direct": 3.0})
+    assert got["direct"] == 3.0
+    assert got["main"] is None
+
+
+def test_the_blocked_line_is_never_read():
+    """Its bytes end at the block: no outbound carries them, so it shows
+    nothing rather than the tunnel's number."""
+    facts = routes_state.Facts(connected=True, profile=SERVER,
+                               routing=copy.deepcopy(_routing()))
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"proxy": 12.5, "direct": 3.0})
+    assert got["block"] is None
+
+
+def test_a_site_line_is_read_from_its_own_outbound():
+    facts = routes_state.Facts(
+        connected=True, profile=SERVER,
+        site_items=({"profile_uid": "srv", "domains": ["a.example"]},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"sites-srv": 7.0})
+    assert got["sites:srv"] == 7.0
+    assert got["main"] is None
+
+
+def test_a_local_proxy_line_is_read_from_its_own_outbound():
+    facts = routes_state.Facts(
+        connected=True, profile=SERVER,
+        proxy_items=({"port": 10820, "profile_uid": "srv"},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"local-srv": 5.0})
+    assert got["proxy:10820"] == 5.0
+
+
+def test_a_lane_line_is_read_from_its_own_tag():
+    record = lane(uid="L1", name="Office")
+    facts = routes_state.Facts(connected=True, profile=SERVER, lanes=(record,))
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"lane-L1": 2.0})
+    assert got["lane:L1"] == 2.0
+
+
+def test_a_lane_with_no_tag_of_its_own_shows_nothing():
+    """The window says which lanes carry an outbound of their own: one it
+    left out is not measured, rather than guessed at."""
+    record = lane(uid="L1", name="Office")
+    facts = routes_state.Facts(connected=True, profile=SERVER, lanes=(record,),
+                               lane_tags={"L1": ""})
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"lane-L1": 2.0})
+    assert got["lane:L1"] is None
+
+
+def test_a_lane_the_window_named_a_tag_for_is_read_from_it():
+    record = lane(uid="L1", name="Office")
+    facts = routes_state.Facts(connected=True, profile=SERVER, lanes=(record,),
+                               lane_tags={"L1": "lane-changed"})
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"lane-changed": 4.0, "lane-L1": 9.0})
+    assert got["lane:L1"] == 4.0
+
+
+def test_a_foreign_vpn_line_is_never_read():
+    snapshot = netview.Snapshot(
+        ifaces=[], default_iface="en0", warnings=[], errors=[],
+        routes=[netview.Route("10.9.0.0/16", "", "tun0", 0, "vpn")])
+    facts = routes_state.Facts(connected=True, profile=SERVER)
+    got = routes_state.line_rates(facts, routes_state.build(facts, snapshot).lines,
+                                  {"proxy": 12.5})
+    assert got["vpn:tun0"] is None
+
+
+def test_a_line_whose_server_is_gone_shows_nothing():
+    facts = routes_state.Facts(
+        connected=True, profile=SERVER,
+        site_items=({"profile_uid": "gone", "domains": ["a.example"]},),
+        proxy_items=({"port": 10820, "profile_uid": "gone"},),
+        get_profile=lambda uid: None)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"sites-gone": 7.0, "local-gone": 5.0,
+                                   "proxy": 12.5})
+    assert got["sites:gone"] is None
+    assert got["proxy:10820"] is None
+
+
+def test_a_tag_two_lines_name_goes_to_the_line_that_owns_it():
+    """One server carries both a site route and a local proxy, so its two
+    outbounds (`sites-<uid>` and `local-<uid>`) are the two tags the config
+    built for it: both are read on their own line, and the main line -- whose
+    traffic leaves through the running server's `proxy` outbound -- keeps its
+    own number and never reads one of them twice."""
+    facts = routes_state.Facts(
+        connected=True, profile=SERVER,
+        site_items=({"profile_uid": "srv", "domains": ["a.example"]},),
+        proxy_items=({"port": 10820, "profile_uid": "srv"},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"proxy": 12.5, "sites-srv": 7.0,
+                                   "local-srv": 5.0})
+    assert got == {"main": 12.5, "direct": None, "proxy:10820": 5.0,
+                   "sites:srv": 7.0}
+
+
+def test_a_tag_no_line_owns_goes_to_the_first_line_that_names_it():
+    facts = routes_state.Facts(connected=True, profile=SERVER)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines,
+                                  {"proxy": 12.5})
+    assert got["main"] == 12.5
+
+
+def test_a_line_with_no_reading_of_its_own_shows_nothing():
+    """Xray reported no speed for that outbound: unknown, not zero."""
+    facts = routes_state.Facts(connected=True, profile=SERVER)
+    got = routes_state.line_rates(facts, routes_state.build(facts).lines, {})
+    assert got == {"main": None, "direct": None}
+
+
+def test_the_speed_of_every_line_of_one_map_is_answered():
+    record = lane(uid="L1", name="Office")
+    facts = routes_state.Facts(
+        connected=True, profile=SERVER, lanes=(record,),
+        routing=copy.deepcopy(_routing()),
+        site_items=({"profile_uid": "srv", "domains": ["a.example"]},),
+        proxy_items=({"port": 10820, "profile_uid": "srv"},),
+        get_profile=lambda uid: SERVER if uid == "srv" else None)
+    lines = routes_state.build(facts).lines
+    got = routes_state.line_rates(facts, lines,
+                                  {"proxy": 12.5, "direct": 3.0,
+                                   "lane-L1": 2.0, "sites-srv": 7.0,
+                                   "local-srv": 5.0})
+    assert got == {"main": 12.5, "direct": 3.0, "block": None,
+                   "lane:L1": 2.0, "proxy:10820": 5.0, "sites:srv": 7.0}
+    assert set(got) == {line.key for line in lines}
+
+
+# -- the automatic line -------------------------------------------------------
+
+
+def auto_item(**kw) -> dict:
+    return {"profile_uid": "", "domains": ["domain:example.com"], "enabled": True,
+            "target": "auto", **kw}
+
+
+def auto_of(facts):
+    return next((line for line in lines_of(routes_state.build(facts))
+                 if line.key == "auto"), None)
+
+
+def test_the_automatic_line_needs_two_candidates_or_a_saved_item():
+    server = Profile(uid="a", name="A", protocol="vless", address="203.0.113.1", port=443)
+    assert auto_of(routes_state.Facts(profile=server, auto_count=1)) is None
+    assert auto_of(routes_state.Facts(profile=server, auto_count=2)) is not None
+    saved = auto_of(routes_state.Facts(profile=server, site_items=(auto_item(),)))
+    assert saved.caption == "example.com"
+    assert saved.color not in set(routes_state.FIXED_COLORS.values()) | set(routes_state.COLORS)
+
+
+def test_the_automatic_line_says_what_it_is_on():
+    off = auto_of(routes_state.Facts(auto_count=2, site_items=()))
+    assert off is None  # a first run draws nothing
+    server = Profile(uid="a", name="A", protocol="vless", address="203.0.113.1", port=443)
+    off = auto_of(routes_state.Facts(profile=server, auto_count=2))
+    assert off.caption == "Always the best server"
+    assert off.detail == "Picks when you connect"
+    on = auto_of(routes_state.Facts(profile=server, auto_count=2, connected=True,
+                                    auto_server="Frankfurt"))
+    assert on.detail == "Now on Frankfurt" and on.state == "up"
+
+
+def test_an_automatic_item_makes_no_server_line_and_no_badge():
+    state = routes_state.build(routes_state.Facts(site_items=(auto_item(),)))
+    assert [k for k in keys_of(state) if k.startswith("sites:")] == []
+    assert routes_state.server_uses([], [auto_item()]) == {}
+
+
+def test_the_automatic_speed_is_what_no_other_line_owns():
+    server = Profile(uid="b", name="B", protocol="vless", address="203.0.113.2", port=443)
+    own = siteroutes.outbound_tag(server)
+    facts = routes_state.Facts(
+        connected=True, auto_tags=("proxy", own, "sites-c"),
+        site_items=(auto_item(), {"profile_uid": "b", "domains": ["domain:x.org"]}),
+        get_profile={"b": server}.get)
+    lines = routes_state.build(facts).lines
+    rates = routes_state.line_rates(facts, lines, {"proxy": 1.0, own: 2.0, "sites-c": 4.0})
+    assert rates["main"] == 1.0
+    assert rates["sites:b"] == 2.0
+    assert rates["auto"] == 4.0

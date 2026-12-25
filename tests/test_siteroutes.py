@@ -381,3 +381,309 @@ def test_connection_logs_the_warnings_and_keeps_going(monkeypatch):
     conn = connection.Connection(on_step=steps.append)
     assert conn._site_routes({"site_routes": [{"profile_uid": "de1"}]}) == []
     assert steps and steps[0].startswith("WARNING: Site route skipped")
+
+
+# -- the ready-made groups and the direct/block targets --------------------------------
+
+def _rules(out):
+    return out["routing"]["rules"]
+
+
+def test_moving_the_last_site_away_keeps_the_item_s_groups():
+    """An item with one hand-typed site and one group. Moving the
+    site away leaves the group where it was: only an item with neither
+    domains nor groups is dropped."""
+    items = [{"profile_uid": "de1", "domains": ["a.example"],
+              "presets": ["telegram"], "enabled": True}]
+    out = siteroutes.assign(items, site="a.example", target="server",
+                            profile_uid="main")
+    kept = [i for i in out if i.get("profile_uid") == "de1"]
+    assert kept == [{"profile_uid": "de1", "domains": [],
+                     "presets": ["telegram"], "enabled": True}]
+    # The rendered rules still carry the group, through Germany.
+    routes, _w = _prepare(out)
+    rules, _w2 = siteroutes.apply({"outbounds": [], "routing": {"rules": []}},
+                                  routes, _core(), MAIN)
+    assert any("domain:telegram.org" in (r.get("domain") or [])
+               for r in rules)
+    assert any(r.get("outboundTag") == "sites-de1" for r in rules)
+
+
+def test_release_of_the_last_site_keeps_the_item_s_groups():
+    items = [{"profile_uid": "de1", "domains": ["a.example"],
+              "presets": ["telegram"], "enabled": True}]
+    out = siteroutes.release(items, site="a.example")
+    assert out == [{"profile_uid": "de1", "domains": [],
+                    "presets": ["telegram"], "enabled": True}]
+    # And with neither left, the item goes.
+    out = siteroutes.release(out, preset="telegram")
+    assert out == []
+
+
+def test_a_direct_target_renders_direct_and_a_block_target_renders_block():
+    """Both need no server, and neither may turn into "block"."""
+    out, _prepared, logged = _render(items=[
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+        {"presets": ["ai"], "target": "block", "enabled": True},
+    ])
+    assert logged == []
+    tags = [o["tag"] for o in out["outbounds"]]
+    assert not any(t.startswith("sites-") for t in tags)
+    rules = _rules(out)
+    direct = next(r for r in rules if "domain:a.example" in (r.get("domain") or []))
+    assert direct["outboundTag"] == "direct"
+    # A whole group as one rule of its own: its first domain is the marker.
+    ai = next(r for r in rules if "domain:chatgpt.com" in (r.get("domain") or []))
+    assert ai["outboundTag"] == "block"
+
+
+def test_typed_sites_render_before_every_group_and_github_last():
+    """Over all items together -- every hand-typed rule first, then
+    every group rule, the github group after all the others. One route must
+    never mix typed sites and groups in one rule."""
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "domains": ["typed.example"], "enabled": True},
+        {"profile_uid": "de1", "presets": ["ai", "github"], "enabled": True},
+    ])
+    assert logged == []
+    rules = _rules(out)
+    # The one hand-typed rule is the first site rule of the whole set.
+    typed = next(i for i, r in enumerate(rules)
+                 if r.get("domain") == ["domain:typed.example"])
+    group_sites = [i for i, r in enumerate(rules)
+                   if r.get("domain") and "domain:telegram.org" in r["domain"]]
+    ai_sites = [i for i, r in enumerate(rules)
+                if r.get("domain") and "domain:chatgpt.com" in r["domain"]]
+    github_sites = [i for i, r in enumerate(rules)
+                    if r.get("domain") and "domain:github.com" in r["domain"]]
+    assert group_sites and ai_sites and github_sites
+    assert typed < min(group_sites)
+    # github's own hosts come after every other group's, AI included.
+    assert max(ai_sites) < min(github_sites)
+    # No rule of the whole set holds a typed site and a group host at once.
+    for rule in rules:
+        domains = rule.get("domain") or []
+        assert not ("domain:typed.example" in domains
+                    and any(m in domains for m in
+                            ("domain:telegram.org", "domain:chatgpt.com",
+                             "domain:github.com"))), rule
+
+
+def test_one_item_with_both_sites_and_groups_renders_two_rules():
+    """One item with a
+    hand-typed site AND a group. Two rules, the typed one first."""
+    routes, _w = _prepare([
+        {"profile_uid": "de1", "domains": ["typed.example"],
+         "presets": ["ai"], "enabled": True},
+    ])
+    rules, _w2 = siteroutes.apply({"outbounds": [], "routing": {"rules": []}},
+                                  routes, _core(), MAIN)
+    assert rules[0]["domain"] == ["domain:typed.example"]
+    assert "domain:chatgpt.com" in rules[1]["domain"]
+    assert rules[0]["outboundTag"] == rules[1]["outboundTag"] == "sites-de1"
+
+
+def test_github_goes_last_even_when_its_item_comes_first():
+    """Item 1 holds github and item 2 holds ai. On the
+    rendered rules the github rule still comes after the ai one, because the
+    AI group holds some GitHub Copilot hosts."""
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["github"], "enabled": True},
+        {"profile_uid": "main", "presets": ["ai"], "enabled": True},
+    ])
+    assert logged == []
+    rules = _rules(out)
+    github = next(i for i, r in enumerate(rules)
+                  if r.get("domain") and "domain:github.com" in r["domain"])
+    ai = next(i for i, r in enumerate(rules)
+              if r.get("domain") and "domain:chatgpt.com" in r["domain"])
+    assert github > ai, (github, ai)
+    # One outbound per server: Germany gets its own, the live main server
+    # reuses "proxy".
+    tags = [o["tag"] for o in out["outbounds"]]
+    assert "sites-de1" in tags
+    assert "sites-main" not in tags
+
+
+def test_a_group_in_two_items_warns_once_and_keeps_it_whole_the_first_time():
+    """The first enabled item keeps the group's domains and ips; the
+    second loses it with one warning naming the group."""
+    _out, _prepared, warnings = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "presets": ["telegram"],
+         "domains": ["keep.example"], "enabled": True},
+    ])
+    assert warnings == ["Site route: the group 'telegram' already goes "
+                        "through Germany."]
+
+
+def test_the_second_item_of_a_duplicated_group_keeps_its_own_sites():
+    out, _prepared, _logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["telegram"], "enabled": True},
+        {"profile_uid": "main", "presets": ["telegram"],
+         "domains": ["keep.example"], "enabled": True},
+    ])
+    rules = _rules(out)
+    assert any("domain:keep.example" in (r.get("domain") or [])
+               for r in rules)
+    assert not any(r.get("domain") and "domain:telegram.org" in r["domain"]
+                   for r in rules
+                   if r.get("outboundTag") == "proxy")
+    # Telegram's ips went with the group, once, through Germany.
+    ip_rules = [r for r in rules if r.get("ip") and "91.108.56.0/22" in r["ip"]]
+    assert len(ip_rules) == 1
+    assert ip_rules[0]["outboundTag"] == "sites-de1"
+
+
+def test_hosts_two_groups_share_stay_in_both_without_a_warning():
+    """The AI and the GitHub groups share a few Copilot hosts. That
+    is normal: no warning, and nothing is removed from either group."""
+    _out, _prepared, warnings = _render(items=[
+        {"profile_uid": "de1", "presets": ["ai", "github"], "enabled": True},
+    ])
+    assert warnings == []
+    routes, _w = _prepare([{"profile_uid": "de1",
+                            "presets": ["ai", "github"], "enabled": True}])
+    groups = {key: set(domains) for key, domains, _ips in routes[0].groups}
+    shared = groups["ai"] & groups["github"]
+    assert shared, "the two groups must share their Copilot hosts"
+    assert shared <= set(routes[0].groups[0][1])
+
+
+def test_the_direct_and_block_warnings_name_the_lines_not_an_empty_server():
+    """No "already goes through ." with an empty name."""
+    _out, warnings = _prepare([
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+        {"domains": ["a.example"], "target": "block", "enabled": True},
+    ])
+    assert warnings == ["Site route: 'domain:a.example' goes direct already."]
+
+
+# -- the real xray, with all five groups on three different targets -----------------------
+def test_xray_test_accepts_every_group_on_its_own_target(tmp_path, monkeypatch):
+    if not paths.xray_exe().exists():
+        pytest.skip("bundled xray binary not present")
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    out, _prepared, logged = _render(items=[
+        {"profile_uid": "de1", "presets": ["ai", "youtube"], "enabled": True},
+        {"profile_uid": "main", "presets": ["instagram", "github"],
+         "domains": ["typed.example"], "enabled": True},
+        {"presets": ["telegram"], "target": "block", "enabled": True},
+        {"domains": ["a.example"], "target": "direct", "enabled": True},
+    ], include_tun=False)
+    assert logged == []
+    assert xraycheck.check_config(json.dumps(out)) is None
+
+
+# -- the automatic target -------------------------------------------------------------
+def _auto_render(candidates, items=None, **kw):
+    """Render the saved items with *candidates* on every automatic route."""
+    real = siteroutes.prepare
+
+    def filled(saved, get_profile):
+        routes, warnings = real(saved, get_profile)
+        for route in routes:
+            if route.target == "auto":
+                route.candidates = list(candidates)
+        return routes, warnings
+
+    siteroutes.prepare = filled
+    try:
+        return _render(items=items or AUTO_ITEMS, **kw)
+    finally:
+        siteroutes.prepare = real
+
+
+def _server(uid, host):
+    return Profile(**{**DE.__dict__, "uid": uid, "name": uid, "address": host})
+
+
+AUTO_ITEMS = [{"target": "auto", "domains": ["youtube.com"], "presets": ["ai"]},
+              {"profile_uid": "de1", "domains": ["example.org"]}]
+
+
+def test_assign_release_and_owner_take_the_automatic_target():
+    items = siteroutes.assign([], site="youtube.com", target="auto")
+    items = siteroutes.assign(items, preset="ai", target="auto", profile_uid="ignored")
+    assert len(items) == 1
+    assert siteroutes.owner(items, site="youtube.com")[0] == "auto"
+    assert siteroutes.release(siteroutes.release(items, site="youtube.com"),
+                              preset="ai") == []
+    routes, warnings = _prepare(items + [{"profile_uid": "de1",
+                                          "domains": ["youtube.com"]}])
+    assert routes[0].target == "auto" and routes[0].profile is None
+    assert warnings == ["Site route: 'domain:youtube.com' already goes through "
+                        "the automatic line."]
+
+
+def test_automatic_sites_share_one_balancer_over_their_candidates():
+    other = _server("nl1", "nl.example")
+    cfg, _, logged = _auto_render([MAIN, DE, other])
+    assert not logged
+    tags = ["proxy", "sites-de1", "sites-nl1"]
+    assert cfg["routing"]["balancers"] == [{
+        "tag": "auto", "selector": tags, "strategy": {"type": "leastPing"},
+        "fallbackTag": "proxy"}]
+    assert cfg["observatory"] == {
+        "subjectSelector": tags, "probeURL": siteroutes.PROBE_URL,
+        "probeInterval": "60s", "enableConcurrency": True}
+    assert cfg["api"]["services"] == ["StatsService", "RoutingService"]
+    assert [o["tag"] for o in cfg["outbounds"]].count("sites-de1") == 1
+    balanced = [r for r in cfg["routing"]["rules"] if r.get("balancerTag") == "auto"]
+    assert len(balanced) >= 2 and not any("outboundTag" in r for r in balanced)
+
+
+def test_no_automatic_item_leaves_the_config_without_any_balancer():
+    cfg, _, _ = _render(items=AUTO_ITEMS[1:])
+    assert "observatory" not in cfg and "balancers" not in cfg["routing"]
+    assert cfg["api"]["services"] == ["StatsService"]
+
+
+def test_no_candidate_keeps_the_sites_on_the_main_server():
+    for candidates in ([], [PLAIN]):
+        cfg, _, logged = _auto_render(candidates)
+        assert "observatory" not in cfg and cfg["api"]["services"] == ["StatsService"]
+        rule = next(r for r in cfg["routing"]["rules"]
+                    if "domain:youtube.com" in r.get("domain", []))
+        assert rule["outboundTag"] == "proxy" and "balancerTag" not in rule
+        assert any("no server is ready" in line for line in logged)
+
+
+def test_a_tag_that_starts_another_tag_never_pulls_in_a_stranger():
+    short, long = _server("ab", "ab.example"), _server("abc", "abc.example")
+    items = [AUTO_ITEMS[0], {"profile_uid": "abc", "domains": ["example.org"]}]
+    PROFILES["abc"] = long
+    try:
+        cfg, _, _ = _auto_render([short, DE], items)
+    finally:
+        del PROFILES["abc"]
+    tags = cfg["observatory"]["subjectSelector"]
+    assert tags == cfg["routing"]["balancers"][0]["selector"] == ["sites-de1"]
+    every = [o["tag"] for o in cfg["outbounds"]]
+    assert [t for t in every if any(t.startswith(s) for s in tags)] == tags
+
+
+def test_automatic_candidates_reach_the_firewall_list():
+    routes, _ = _prepare(AUTO_ITEMS)
+    routes[0].candidates = [MAIN, DE]
+    assert connection._extra_profiles([], routes) == [MAIN, DE]
+
+
+def test_the_connection_fills_the_automatic_candidates(monkeypatch):
+    monkeypatch.setattr(connection.ProfileStore, "list", lambda _s: [DE, PLAIN])
+    monkeypatch.setattr(connection.ProfileStore, "get", lambda _s, uid: PROFILES.get(uid))
+    monkeypatch.setattr(connection.ResultStore, "load",
+                        lambda _s: {"de1": {"delay_ms": 90}, "pl1": {"delay_ms": 10}})
+    conn = connection.Connection()
+    routes = conn._site_routes({"site_routes": AUTO_ITEMS, "core": _core()})
+    assert routes[0].candidates == [DE] and routes[1].candidates == []
+
+
+def test_xray_accepts_the_automatic_config(tmp_path, monkeypatch):
+    if not paths.xray_exe().exists():
+        pytest.skip("bundled xray binary not present")
+    monkeypatch.setattr(xraycheck.paths, "state_dir", lambda: tmp_path)
+    cfg, _, _ = _auto_render([MAIN, DE], include_tun=False)
+    assert cfg["observatory"]
+    assert xraycheck.check_config(json.dumps(cfg)) is None

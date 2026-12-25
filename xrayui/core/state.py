@@ -12,7 +12,7 @@ _FILES = (
     "active_if.txt", "active_ip.txt", "gateway.txt", "relay_ip.txt",
     "tunidx.txt", "connected.flag", "dns-mode.txt", "dns-servers.txt",
     "gateway.flag", "tethering.txt", "profile.txt", "chain.txt",
-    "lane-routes.txt",
+    "lane-routes.txt", "metrics-port.txt",
 )
 
 
@@ -39,6 +39,15 @@ class State:
 
     def _write(self, name: str, value: object) -> None:
         fsio.write_private(self._p(name), str(value))
+
+    @property
+    def metrics_port(self) -> int:
+        """The loopback port of the running Xray's counters, 0 when unknown."""
+        text = self._read("metrics-port.txt")
+        return int(text) if text.isdecimal() else 0
+
+    def save_metrics_port(self, port: int) -> None:
+        self._write("metrics-port.txt", port)
 
     def save(self, iface: Interface, server_ip: str, tun_index: int, dns: DnsState,
              profile_uid: str = "", chain_uid: str = "") -> None:
@@ -111,6 +120,31 @@ class State:
 
     def update_gateway(self, gateway: str) -> None:
         self._write("gateway.txt", gateway)
+
+    # Not in _FILES: it names the network this machine is on, not the connection.
+    def place_id(self) -> str:
+        try:
+            return self._read("place.txt")
+        except (OSError, ValueError):
+            return ""
+
+    def set_place(self, place_id: str) -> None:
+        if place_id:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self._write("place.txt", place_id)
+        else:
+            self._p("place.txt").unlink(missing_ok=True)
+
+    # The "not now" networks: here because settings drops keys it has no default for.
+    def skipped_places(self) -> list[str]:
+        try:
+            return self._read("places-skipped.txt").split()
+        except (OSError, ValueError):
+            return []
+
+    def set_skipped_places(self, fingerprints: list[str]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._write("places-skipped.txt", "\n".join(fingerprints))
 
     def set_gateway(self, on: bool) -> None:
         if on:

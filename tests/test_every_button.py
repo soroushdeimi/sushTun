@@ -31,7 +31,7 @@ _HANDLERS = (
     "_start_test", "_use_fastest", "_remove_failed", "_remove_duplicates",
     "_add_sub", "_update_all_subs", "_edit_sub", "_refresh_sub", "_delete_sub",
     "_open_settings", "_toggle_fragment", "_toggle_low_usage", "_set_routing_mode",
-    "_toggle_gateway", "_run_tool",
+    "_toggle_gateway", "_run_tool", "_open_speed",
 )
 
 
@@ -138,6 +138,7 @@ def test_activity_tool_buttons(win):
     buttons = [b for b in win.tools.findChildren(QPushButton) if b.isVisibleTo(win.tools)]
     assert buttons
     for button in buttons:
-        assert _clicked(win, button.click) == ["_run_tool"], button.text()
+        handler = "_open_speed" if button is win.tools.btn_slow else "_run_tool"
+        assert _clicked(win, button.click) == [handler], button.text()
     run = next(b for b in win.activity_page.diagnostics.findChildren(QPushButton))
     assert _clicked(win, run.click) == ["_run_tool"]

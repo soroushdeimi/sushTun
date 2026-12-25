@@ -90,6 +90,9 @@ class Profile:
     header_type: str = ""
     xhttp_mode: str = ""
     xhttp_extra: str = ""
+    # How many connections xhttp may keep open to this server at once;
+    # 0 = automatic, and the rendered config stays exactly as it was.
+    xhttp_connections: int = 0
     allow_insecure: bool = False
     ech: str = ""
     pcs: str = ""

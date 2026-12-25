@@ -204,9 +204,13 @@ class _Probe(QWidget):
         self.states: list[MapState] = []
         self.selected: list[str | None] = []
         self.focused: list[str] = []
+        self.rates: list[dict] = []
 
     def set_state(self, state: MapState) -> None:
         self.states.append(state)
+
+    def set_rates(self, rates: dict) -> None:
+        self.rates.append(rates)
 
     def set_selected(self, key: str | None) -> None:
         self.selected.append(key)
@@ -222,6 +226,22 @@ def test_the_page_hands_a_state_to_its_map(qapp):
     page = RoutesPage(map_factory=lambda: probe)
     page.set_state(STATE)
     assert probe.states == [STATE]
+
+
+def test_the_page_hands_a_speed_to_its_map(qapp):
+    """The page decides nothing about a speed: `set_rates()` goes straight to
+    the map, as the window read the counters and worked out the lines."""
+    probe = _Probe()
+    page = RoutesPage(map_factory=lambda: probe)
+    page.set_rates({"main": 12.5, "direct": None})
+    assert probe.rates == [{"main": 12.5, "direct": None}]
+    page.set_rates({})
+    assert probe.rates[-1] == {}
+    # A map that carries no `set_rates()` simply takes nothing, rather than
+    # the page failing to build.
+    bare = QWidget()
+    other = RoutesPage(map_factory=lambda: bare)
+    other.set_rates({"main": 1.0})
 
 
 def test_select_opens_the_panel_and_none_closes_it(qapp):
@@ -951,14 +971,14 @@ def test_a_dropped_file_is_reported_with_its_path(qapp, tmp_path):
     mime.setUrls([QUrl.fromLocalFile(str(path))])
     page.dropEvent(QDropEvent(QPoint(4, 4), Qt.CopyAction, mime,
                               Qt.LeftButton, Qt.NoModifier))
-    assert dropped == [str(path)]
+    assert [Path(p) for p in dropped] == [path]
     # A drop with no file in it (a text selection, say) is left alone.
     plain = QMimeData()
     plain.setText("just some text")
     event = QDropEvent(QPoint(4, 4), Qt.CopyAction, plain,
                        Qt.LeftButton, Qt.NoModifier)
     page.dropEvent(event)
-    assert dropped == [str(path)]
+    assert [Path(p) for p in dropped] == [path]
 
 
 def test_a_dropped_file_that_is_not_a_tunnel_goes_to_the_import(window, qapp,
@@ -1741,3 +1761,240 @@ def test_the_cards_connect_button_is_the_one_the_window_wires(window, qapp,
         window.status_card.btn_reconnect.click()
     qapp.processEvents()
     assert asked == ["_connect", "_reconnect_now"] * 2
+
+
+# -- the ticket strip, the drop and the receipt ------------------------------
+
+def _sites_of(window) -> list:
+    """The saved site route list, read straight off the settings."""
+    return list(window.settings.get("site_routes") or [])
+
+
+def test_the_page_draws_the_saved_sites_as_tickets(window, qapp):
+    """The strip holds the saved sites: the window hands the list over when
+    it draws the map."""
+    from xrayui.core.profiles import Profile
+
+    window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                              port=443, id="u", uid="srv"))
+    window.settings["site_routes"] = [
+        {"profile_uid": "srv", "domains": ["example.com"], "enabled": True}]
+    window._show_page(main_window.PAGE_ROUTES)
+    window._refresh_routes()
+    qapp.processEvents()
+    keys = [ticket.property("ticketKey")
+            for ticket in window.routes_page.tickets._tickets]
+    assert "site:example.com" in keys
+
+
+def test_a_drop_saves_the_list_and_shows_the_receipt(window, qapp, monkeypatch):
+    """A drop on a line: the window saves the list, keeps the old one for
+    Undo, refreshes the map and the badges, and shows the receipt."""
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+
+    page = window.routes_page
+    # The drop's own answer: the saved list with the ticket assigned.
+    items = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(items, "Saved.")
+    qapp.processEvents()
+
+    assert _sites_of(window) == items
+    assert not page.receipt.isHidden()
+    assert page.receipt_label.text()
+    assert not page.btn_undo.isHidden()
+    # Not connected: nothing to reconnect.
+    assert page.btn_receipt_reconnect.isHidden()
+    # The badges were refreshed: the server now carries one site.
+    uses = main_window.routes_state.server_uses(
+        window.settings.get("local_proxies") or [],
+        window.settings.get("site_routes") or [])
+    assert uses["srv"].sites == 1
+
+
+def test_undo_twice_walks_back_both_drops(window, qapp):
+    """Undo restores the exact list from before each drop, one press at a
+    time: two drops, two undos, back to the empty list."""
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+
+    first = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    second = [{"profile_uid": "srv", "domains": ["domain:youtube.com",
+                                                 "domain:instagram.com"],
+               "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(first, "Saved.")
+    qapp.processEvents()
+    assert _sites_of(window) == first
+    page.siteRoutesChanged.emit(second, "Saved.")
+    qapp.processEvents()
+    assert _sites_of(window) == second
+
+    # Undo once: the first list, exactly.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == first
+    # Undo twice: the empty list, exactly.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == []
+    # And no third undo: nothing left to walk back.
+    page.btn_undo.click()
+    qapp.processEvents()
+    assert _sites_of(window) == []
+
+
+def test_undo_never_overwrites_a_later_change(window, qapp):
+    window.settings["site_routes"] = []
+    dropped = [{"profile_uid": "", "domains": ["domain:a.example"],
+                "enabled": True, "target": "direct"}]
+    elsewhere = [{"profile_uid": "", "domains": ["domain:b.example"],
+                  "enabled": True, "target": "block"}]
+    window.routes_page.siteRoutesChanged.emit(dropped, "Saved.")
+    window.settings["site_routes"] = elsewhere
+    window.routes_page.btn_undo.click()
+    assert _sites_of(window) == elsewhere
+    assert window.routes_page.btn_undo.isHidden()
+
+
+def test_the_receipt_asks_for_a_reconnect_and_then_says_it_is_active(
+        window, qapp, monkeypatch):
+    monkeypatch.setattr(window.conn, "is_connected", lambda: True)
+    page = window.routes_page
+    asked = []
+    monkeypatch.setattr(window, "_reconnect", lambda *a: asked.append(1),
+                        raising=False)
+    page.siteRoutesChanged.emit([], "Saved.")
+    assert not page.btn_receipt_reconnect.isHidden() and not asked
+    page.receipt_applied()
+    assert page.btn_receipt_reconnect.isHidden()
+    assert tr("It is active now.") in page.receipt_label.text()
+
+
+def test_a_drop_renders_through_siteroutes_prepare_without_a_warning(
+        window, qapp):
+    """The saved settings after a drop: `siteroutes.prepare()` renders them
+    with no warning at all."""
+    from xrayui.core import siteroutes
+    from xrayui.core.profiles import Profile
+
+    profile = window.store.save(Profile(name="Frankfurt",
+                                        address="de.example.com", port=443,
+                                        id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    window.settings["site_routes"] = []
+    window._show_page(main_window.PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+    items = [{"profile_uid": "srv", "domains": ["domain:youtube.com"],
+              "enabled": True, "target": "server"}]
+    page.siteRoutesChanged.emit(items, "Saved.")
+    qapp.processEvents()
+
+    routes, warnings = siteroutes.prepare(
+        window.settings["site_routes"], window.store.get)
+    assert warnings == []
+    assert len(routes) == 1
+    assert routes[0].profile is not None
+
+
+def test_the_first_use_hint_is_shown_once(window, qapp):
+    """The one-line hint of the first-use frame shows on the Routes page
+    until the first pick, and is remembered in settings."""
+    from xrayui.ui.main_window import PAGE_ROUTES
+
+    assert window.settings.get("site_hint_seen") is False
+    window._show_page(PAGE_ROUTES)
+    qapp.processEvents()
+    page = window.routes_page
+    assert page.tickets.hint.text() == tr(
+        "Grab a ticket and drag it onto a line.")
+    # A pick dismisses it for good, and the setting says so.
+    page.set_facts(window._routes_facts(), list)
+    page.tickets.picked.emit("preset:youtube")
+    qapp.processEvents()
+    assert window.settings.get("site_hint_seen") is True
+    assert page.tickets.hint.text() != tr(
+        "Grab a ticket and drag it onto a line.")
+
+
+# -- the map's speeds, fed by the window's own status tick --------------------
+
+def test_the_status_tick_feeds_the_maps_speeds(window, qapp, monkeypatch):
+    """One reading answers the status card and the map: the
+    per-outbound counters go to `flowstats.Rates`, `line_rates()` says which
+    line each of them belongs to, and the map gets the answer. No new process
+    and no new timer: the reading is the tick's own."""
+    from xrayui.core.profiles import Profile
+
+    clock = [100.0]
+    monkeypatch.setattr(main_window.time, "monotonic", lambda: clock[0])
+    profile = window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                                        port=443, id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    _connected(window, monkeypatch, profile)
+    window._refresh_routes()
+    qapp.processEvents()
+
+    # The first reading has nothing to compare with: no speed yet, and the
+    # Blocked line is one of them -- never a zero.
+    window._sample_routes({"up": 0, "down": 0,
+                           "outbounds": {"proxy": (0, 0), "direct": (0, 0)}}, clock[0])
+    rates = window.routes_page.map._rates
+    assert rates["main"] is None and rates["direct"] is None
+    assert rates["block"] is None
+
+    # Two seconds and 4 MB on the tunnel's own outbound: 16 Mbit/s on "main".
+    clock[0] = 102.0
+    window._sample_routes({"up": 0, "down": 0,
+                           "outbounds": {"proxy": (0, 4_000_000),
+                                         "direct": (0, 250_000)}}, clock[0])
+    rates = window.routes_page.map._rates
+    assert rates["main"] == pytest.approx(16.0)
+    assert rates["direct"] == pytest.approx(1.0)
+    # And the page handed them to its own map, which is the whole of it.
+    assert window.routes_page.map._rates == rates
+
+
+def test_a_disconnect_takes_the_maps_speeds_away(window, qapp, monkeypatch):
+    """Nothing carries traffic without the tunnel: the counters are forgotten
+    and the map is cleared, so no stale number stays on a line that is off."""
+    from xrayui.core.profiles import Profile
+
+    clock = [0.0]
+    monkeypatch.setattr(main_window.time, "monotonic", lambda: clock[0])
+    profile = window.store.save(Profile(name="Frankfurt", address="de.example.com",
+                                        port=443, id="u", uid="srv"))
+    window.store.set_active(profile.uid)
+    _connected(window, monkeypatch, profile)
+    window._refresh_routes()
+    qapp.processEvents()
+
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (0, 0)}}, clock[0])
+    clock[0] = 1.0
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (500_000, 0)}}, clock[0])
+    assert window.routes_page.map._rates["main"] == pytest.approx(4.0)
+
+    window._clear_route_rates()
+    assert window.routes_page.map._rates == {}
+    # The counters really are forgotten: a new tunnel counts from its own zero.
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (0, 0)}}, clock[0])
+    clock[0] = 2.0
+    window._sample_routes({"up": 0, "down": 0, "outbounds": {"proxy": (500_000, 0)}}, clock[0])
+    assert window.routes_page.map._rates["main"] == pytest.approx(4.0)

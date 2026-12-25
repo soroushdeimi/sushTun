@@ -30,6 +30,8 @@ _ALLOWLIST = {
     "sushTun",
     "English", "فارسی",
     "↑", "↓", "✎", "↻", "✕", "⋯", "—",
+    # The strip's paging arrows: the design's own glyphs, not prose.
+    "‹", "›",
     "20000-30000",
     '{"headers": {"X-Extra": "1"}}',
     "example.com = 93.184.216.34\ncdn.example.com = 1.2.3.4, 5.6.7.8",
@@ -41,6 +43,7 @@ _ALLOWLIST = {
     "443 or 1000-2000 or 80,443,8000-9000",
     "example.com\nhttps://news.example.com/page",
     "10.20.0.0/16",
+    "example.com",  # the doctor's site field placeholder: an address, not prose
 }
 
 

@@ -245,6 +245,13 @@ def _sanitize_ip(ip) -> str | None:
     return ip
 
 
+# Every process rule carries this. Xray checks the source before it looks a
+# program up, and that lookup keeps the computer's addresses for a minute: an
+# IPv6 packet that enters the new tunnel before its own address is set would
+# leave every app unknown until then. The tunnel carries IPv4 only.
+PROCESS_SOURCE = {"source": ["0.0.0.0/0"]}
+
+
 def convert_user_rule(rule: dict) -> list[dict]:
     """One custom rule -> zero or more Xray field rules.
 
@@ -302,7 +309,7 @@ def convert_user_rule(rule: dict) -> list[dict]:
         out_rules.append(r)
     if process:
         r = base()
-        r["process"] = process
+        r.update(PROCESS_SOURCE, process=process)
         out_rules.append(r)
     if not out_rules and (port or network or protocol):
         out_rules.append(base())

@@ -16,9 +16,14 @@ from pathlib import Path
 
 from xrayui import i18n_fa
 from xrayui.core import alerts as alerts_mod
+from xrayui.core import apps as apps_mod
+from xrayui.core import autoroute as autoroute_mod
 from xrayui.core import dns as dns_mod
 from xrayui.core import leakcheck as leakcheck_mod
+from xrayui.core import sitepresets as sitepresets_mod
 from xrayui.core.subscription import Subscription, Usage
+from xrayui.ui import doctor_dialog as doctor_dialog_mod
+from xrayui.ui import places_dialog as places_dialog_mod
 from xrayui.ui import route_map
 from xrayui.ui import routes_panel as routes_panel_mod
 from xrayui.ui import routes_state as routes_state_mod
@@ -214,11 +219,35 @@ _ROUTES_PANEL_KEYS = ({*_KIND_WORDS.values(), *_PAGE_NAMES.values(),
 # routes_state.lane_note() translates a value of LANE_NOTES, not a literal.
 _LANE_NOTE_KEYS = set(routes_state_mod.LANE_NOTES.values())
 
+# The window translates a Decision's reason with tr(decision.reason).
+_AUTO_REASON_KEYS = set(autoroute_mod.REASONS.values())
+
+# routes_state._preset_names() translates each site group's name through
+# tr(preset.name), a value off core/sitepresets.py, so the AST scan cannot see
+# those five keys used either. They are read straight off the module.
+_SITEPRESET_NAME_KEYS = {preset.name for preset in sitepresets_mod.PRESETS}
+# core/apps.py stores each "why this app cannot be recognised" sentence in a
+# NOTE_ constant and the UI translates it with tr(app.note), so the AST scan
+# never sees the literal. The values are read straight off the module.
+_APP_NOTE_KEYS = {value for name, value in vars(apps_mod).items()
+                  if name.startswith("NOTE_") and isinstance(value, str)}
+# doctor_dialog translates a finding's sentence and its action label through
+# two dicts of its own (_SENTENCES, _ACTION_LABELS), so neither key is a
+# literal tr() call the AST scan can see. Both are read off the module.
+_DOCTOR_SENTENCE_KEYS = (set(doctor_dialog_mod._SENTENCES.values())
+                         | {doctor_dialog_mod._FALLBACK})
+_DOCTOR_ACTION_KEYS = set(doctor_dialog_mod._ACTION_LABELS.values())
+# The step list translates the labels core/doctor reports.
+_DOCTOR_STEP_KEYS = set(doctor_dialog_mod.doctor.STEP_LABELS)
+
 _DYNAMIC_KEYS = (_DNS_REASON_KEYS | _AUTOSTART_REASON_KEYS | _ON_STEP_KEYS
                 | _alert_template_keys() | _security_alert_template_keys()
                 | _COLUMN_HEADER_KEYS | _NETWORK_DYNAMIC_KEYS
                  | _LIST_LABEL_KEYS | _ROUTE_STATE_KEYS | _IMPORT_LABEL_KEYS
-                 | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS)
+                 | _ROUTES_KNOWN_NAME_KEYS | _ROUTES_PANEL_KEYS | _LANE_NOTE_KEYS
+                 | _SITEPRESET_NAME_KEYS | _AUTO_REASON_KEYS
+                 | _APP_NOTE_KEYS
+                 | _DOCTOR_SENTENCE_KEYS | _DOCTOR_ACTION_KEYS | _DOCTOR_STEP_KEYS)
 
 
 def test_every_tr_literal_has_a_persian_translation():
@@ -240,9 +269,18 @@ def test_tr_literal_placeholders_match_between_english_and_persian():
     assert not mismatches, "Placeholder mismatches:\n" + "\n".join(mismatches)
 
 
+# places_dialog._KIND_CHOICES holds each button's own title and the line under
+# it as data and translates it with tr(title) / tr(changes), so the AST scan
+# cannot see those literals used either. Read straight off the module.
+_PLACE_KIND_KEYS = frozenset(
+    text for _kind, title, changes in places_dialog_mod._KIND_CHOICES
+    for text in (title, changes))
+
+
 def test_no_unused_fa_keys():
     literal_texts = {text for text, *_ in _LITERAL_CALLS}
-    unused = set(i18n_fa.TRANSLATIONS_FA) - literal_texts - _DYNAMIC_KEYS
+    unused = set(i18n_fa.TRANSLATIONS_FA) - literal_texts - _DYNAMIC_KEYS \
+        - _PLACE_KIND_KEYS
     assert not unused, f"Unused fa keys: {sorted(unused)}"
 
 
@@ -253,6 +291,7 @@ def test_dynamic_key_allowlists_are_still_accurate():
                        ("autostart reasons", _AUTOSTART_REASON_KEYS),
                        ("on_step strings", _ON_STEP_KEYS),
                        ("alert templates", _alert_template_keys()),
+                       ("app notes", _APP_NOTE_KEYS),
                        ("security alert templates", _security_alert_template_keys())):
         missing = keys - set(i18n_fa.TRANSLATIONS_FA)
         assert not missing, f"{name}: missing fa entries for {missing}"
