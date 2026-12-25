@@ -152,6 +152,11 @@ class InsetGroup(QFrame):
         self._rows.addWidget(row)
         return row
 
+    def add_note(self, note: QLabel) -> None:
+        """A line under the rows that takes no room while it is hidden."""
+        note.setContentsMargins(12, 0, 12, 8)
+        self._rows.addWidget(note)
+
 
 class SidebarItem(QAbstractButton):
     """A 28px sidebar nav row: icon + text, optional trailing count, 6px

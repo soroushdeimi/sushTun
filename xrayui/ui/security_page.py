@@ -216,7 +216,7 @@ class SecurityPage(QWidget):
         self.ai_lock_status.setObjectName("Muted")
         self.ai_lock_status.setWordWrap(True)
         self.ai_lock_status.setVisible(False)
-        kill_group._rows.addWidget(self.ai_lock_status)
+        kill_group.add_note(self.ai_lock_status)
         if self._ai_lock_supported:
             self.ai_lock.setChecked(self._read_ai_lock_enabled())
             set_help(self.ai_lock, _ai_lock_help(),

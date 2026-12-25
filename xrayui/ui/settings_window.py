@@ -1062,9 +1062,12 @@ class _HotspotPage(QWidget):
         layout.addWidget(self._failure)
 
         if not self._linux:
+            # No switch outside Linux; the saved setting is still carried
+            # through by collect().
+            if not self._win:
+                return
             # Windows NATs its clients itself and it is unproven that Windows
-            # Firewall sees that traffic: one honest sentence, no switch. The
-            # saved setting is still carried through by collect().
+            # Firewall sees that traffic: one honest sentence.
             note = QLabel(tr("Windows shares the hotspot itself, and it is not known "
                              "whether its firewall can see that traffic, so the "
                              "protection is Linux only."))
@@ -1580,7 +1583,7 @@ class _LocalProxyPage(QWidget):
         self.lan_warning.setObjectName("Muted")
         self.lan_warning.setWordWrap(True)
         self.lan_warning.setVisible(False)
-        group.add_row("", self.lan_warning)
+        group.add_note(self.lan_warning)
 
         self.allow_lan.toggled.connect(self._sync_lan_warning)
         self.lan_user.textChanged.connect(self._sync_lan_warning)

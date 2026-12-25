@@ -864,3 +864,10 @@ def test_reverting_a_windows_edit_does_not_apply(qapp, defaults, monkeypatch):
     QTest.keyClicks(page.ssid, "x")
     QTest.keyClick(page.ssid, Qt.Key_Backspace)
     assert win.values()["gateway"]["apply_on_windows"] is False
+
+
+def test_a_hidden_lan_warning_leaves_no_empty_row(qapp, defaults):
+    from xrayui.ui.settings_window import _LocalProxyPage
+    page = _LocalProxyPage(defaults["core"])
+    # A row of its own stayed there, blank, while the label inside was hidden.
+    assert page.lan_warning.parentWidget().objectName() == "InsetGroup"
