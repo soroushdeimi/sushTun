@@ -260,7 +260,7 @@ foreach ($root in $roots) {
 }
 $start = @($links | ForEach-Object {
   $link = $shell.CreateShortcut($_.FullName)
-  if (-not $link.TargetPath) { continue }
+  if (-not $link.TargetPath) { return }  # `continue` here would end the whole script
   @{ Name = $_.BaseName; Target = $link.TargetPath
      Arguments = $link.Arguments; Icon = $link.IconLocation }
 })
@@ -283,14 +283,18 @@ def _windows_path(text: str) -> str:
     return (text or "").strip().replace("\\", "/")
 
 
-def _windows_icon(location: str) -> str:
-    """A shortcut's icon: "C:\\icons\\app.ico,0" is the file plus an index."""
-    return (location or "").split(",")[0].strip()
+def _windows_icon(location: str, program: str) -> str:
+    """A shortcut's icon: "C:\\icons\\app.ico,0" is the file plus an index.
+    Most say only ",0", the program's own; "%...%" is not a path yet."""
+    icon = (location or "").split(",")[0].strip()
+    return icon if icon and "%" not in icon else program
 
 
 def _windows_skipped(path: str, name: str) -> bool:
-    """An uninstaller or something inside the Windows folder: neither is an
-    app a user would put on a line."""
+    """An uninstaller, something inside the Windows folder, or a shortcut to a
+    document: none is an app a user would put on a line."""
+    if not path.casefold().endswith((".exe", "/", "\\")):
+        return True
     parts = [part for part in _windows_path(path).casefold().split("/") if part]
     if "windows" in parts:
         return True
@@ -344,7 +348,7 @@ def _windows_apps_from(data: dict) -> list[App]:
         matcher = _disk_case(folder or _windows_path(target))
         if folder:
             name = name or Path(folder.rstrip("/")).name
-        shortcuts.append((matcher, name, str(item.get("Icon") or ""),
+        shortcuts.append((matcher, name, _windows_icon(str(item.get("Icon") or ""), target),
                           _windows_path(matcher).casefold(), folder))
     apps: dict[str, App] = {}
     covered: set[str] = set()  # every path already spoken for, by path or by folder
@@ -359,7 +363,7 @@ def _windows_apps_from(data: dict) -> list[App]:
                       or (folder and other.casefold().startswith(folder.casefold()))
                       for other in running_paths)
         apps[key] = App(key=key, name=name or Path(key.rstrip("/")).stem,
-                        matchers=(matcher,), icon=_windows_icon(icon),
+                        matchers=(matcher,), icon=icon,
                         running=running)
         covered.add(key)
         covered.update(other.casefold() for other in running_paths
@@ -379,7 +383,7 @@ def _windows_apps_from(data: dict) -> list[App]:
         # The path as the process list gave it, in the disk's own case: the
         # folded text is only ever the key, and would never match.
         apps[folded] = App(key=folded, name=name or Path(folded).stem,
-                           matchers=(_disk_case(path),), icon="", running=True)
+                           matchers=(_disk_case(path),), icon=path, running=True)
     return _sort(list(apps.values()))
 
 

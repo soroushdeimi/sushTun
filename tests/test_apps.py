@@ -668,3 +668,29 @@ def test_our_own_programs_are_never_listed():
     exes = {Path(m).name.casefold() for a in apps.list_apps() for m in a.matchers}
     assert not (names & {name.casefold() for name in apps._OWN_EXES})
     assert not (exes & set(apps._OWN_EXES))
+
+
+def test_the_windows_script_skips_one_shortcut_not_all_of_them():
+    """Inside ForEach-Object `continue` ends the whole script without a word,
+    so one shortcut with no target left the list empty."""
+    piped = apps._WINDOWS_PS.split("$start = ", 1)[1]
+    code = "\n".join(line.split("#")[0] for line in piped.splitlines())
+    assert "if (-not $link.TargetPath) { return }" in code
+    assert "continue" not in code
+
+
+def test_windows_documents_are_no_apps_and_a_plain_icon_is_the_programs_own():
+    def link(name, target, icon):
+        return {"Name": name, "Target": target, "Arguments": "", "Icon": icon}
+
+    found = apps._windows_apps_from({
+        "start": [link("Manual", "C:\\App\\help.chm", ",0"),
+                  link("Site", "C:\\App\\site.url", ",0"),
+                  link("App", "C:\\App\\App.exe", ",0"),
+                  link("Var", "C:\\Var\\Var.exe", "%ProgramFiles%\\Var\\v.ico,0"),
+                  link("Own", "C:\\Own\\Own.exe", "C:\\Own\\own.ico,0")],
+        "running": [{"Name": "setup", "Path": "C:\\Tmp\\setup.tmp"},
+                    {"Name": "bare", "Path": "C:\\Bare\\bare.exe"}]})
+    assert {a.name: a.icon for a in found} == {
+        "App": "C:\\App\\App.exe", "Var": "C:\\Var\\Var.exe",
+        "Own": "C:\\Own\\own.ico", "bare": "C:\\Bare\\bare.exe"}

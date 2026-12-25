@@ -148,6 +148,8 @@ def world(monkeypatch, tmp_path):
     # The lane's own machine and binary: nothing here reads this one's.
     monkeypatch.setattr(ovpnrun, "find_runnable_binary",
                         lambda: "/usr/sbin/openvpn")
+    # Like connection.IS_WIN below: Windows would ask that binary for an adapter.
+    monkeypatch.setattr(ovpnrun, "IS_WIN", False)
     monkeypatch.setattr(ovpnrun, "_MACHINE", FakeMachine())
     monkeypatch.setattr(ovpnrun, "_own_pids", lambda _config: [])
     monkeypatch.setattr(connection.machine_mod, "lanes_input",

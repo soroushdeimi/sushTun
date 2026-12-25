@@ -971,14 +971,14 @@ def test_a_dropped_file_is_reported_with_its_path(qapp, tmp_path):
     mime.setUrls([QUrl.fromLocalFile(str(path))])
     page.dropEvent(QDropEvent(QPoint(4, 4), Qt.CopyAction, mime,
                               Qt.LeftButton, Qt.NoModifier))
-    assert dropped == [str(path)]
+    assert [Path(p) for p in dropped] == [path]
     # A drop with no file in it (a text selection, say) is left alone.
     plain = QMimeData()
     plain.setText("just some text")
     event = QDropEvent(QPoint(4, 4), Qt.CopyAction, plain,
                        Qt.LeftButton, Qt.NoModifier)
     page.dropEvent(event)
-    assert dropped == [str(path)]
+    assert [Path(p) for p in dropped] == [path]
 
 
 def test_a_dropped_file_that_is_not_a_tunnel_goes_to_the_import(window, qapp,

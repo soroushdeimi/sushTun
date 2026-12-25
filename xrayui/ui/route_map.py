@@ -511,8 +511,12 @@ def reduced_motion() -> bool:
     """Whether the system asks for less motion: Qt's own accessibility
     hint where it has one, and False wherever it gives no answer."""
     app = QGuiApplication.instance()
-    hints = app.styleHints().accessibility() if app is not None else None
-    return getattr(hints, "motionPreference", None) == Qt.MotionPreference.ReducedMotion
+    # Qt before 6.12 has no such preference, and before 6.10 no such hints.
+    preference = getattr(Qt, "MotionPreference", None)
+    accessibility = getattr(app.styleHints(), "accessibility", None) if app else None
+    if preference is None or accessibility is None:
+        return False
+    return getattr(accessibility(), "motionPreference", None) == preference.ReducedMotion
 
 
 def _import_circle(map_layout: MapLayout) -> float:

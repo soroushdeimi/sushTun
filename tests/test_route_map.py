@@ -1403,3 +1403,13 @@ def test_a_long_speed_and_detail_take_two_rows_instead_of_cutting_the_detail(qap
     assert stop_rows(speed, detail, metrics, wide - 20, True) == [detail, speed]
     assert stop_rows(speed, detail, metrics, wide - 20, False) == [f"{speed} · {detail}"]
     assert stop_rows("", "", metrics, wide, True) == []
+
+
+def test_an_older_qt_without_the_motion_preference_still_draws(qapp, monkeypatch):
+    """PySide6 6.6 is allowed; the preference came with 6.12."""
+    from types import SimpleNamespace
+
+    from xrayui.ui import route_map
+
+    monkeypatch.setattr(route_map, "Qt", SimpleNamespace())
+    assert route_map.reduced_motion() is False

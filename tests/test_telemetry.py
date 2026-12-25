@@ -78,7 +78,10 @@ def test_a_closed_connection_is_reopened_within_the_same_read(listener, reader):
 
 @pytest.mark.parametrize("body", [b"", b"not json", b"[1]", b"\xff\xfe",
                                   b'{"stats": [1]}', b'{"stats": {"inbound": 3}}',
-                                  b'{"x": "' + b"a" * (telemetry.MAX_BYTES + 10) + b'"}'])
+                                  b'{"x": "' + b"a" * (telemetry.MAX_BYTES + 10) + b'"}'],
+                         # Windows caps an environment variable, where pytest puts the id.
+                         ids=["empty", "text", "list", "bytes", "bad-list", "bad-map",
+                              "too-long"])
 def test_garbage_never_raises_and_the_next_read_works(listener, reader, body):
     listener.body = body
     sample = reader.read()
