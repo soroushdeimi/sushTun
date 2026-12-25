@@ -17,12 +17,26 @@ _GOOD = {
 }
 
 
+_HELD = threading.Event()
+
+
+@pytest.fixture(autouse=True)
+def _let_slow_probes_go():
+    """A probe the run did not wait for ends with its test, not in the next one."""
+    _HELD.clear()
+    before = set(threading.enumerate())
+    yield
+    _HELD.set()
+    for thread in _doctor_threads(before):
+        thread.join(5)
+
+
 def _probes(asked=None, delays=None, **over):
     def make(name, value):
         def probe():
             if asked is not None:
                 asked.append(name)
-            time.sleep((delays or {}).get(name, 0))
+            _HELD.wait((delays or {}).get(name, 0))
             return value
         return probe
     return {name: make(name, value) for name, value in {**_GOOD, **over}.items()}
@@ -53,18 +67,18 @@ def test_a_wrong_clock_is_not_certain_until_the_tunnel_answered():
 
 
 def test_a_finding_after_the_site_rules_does_not_wait_for_the_slow_rest():
-    probes = _probes(site_owner="block", delays={"site_ok": 1.0})
+    probes = _probes(site_owner="block", delays={"site_ok": 5.0})
     (_, finding), took = _timed(probes, "x.example")
     assert finding == Finding("SITE_BLOCKED", "open_routes")
-    assert took < 0.5
+    assert took < 2.5  # the slow probe takes 5 s
 
 
 def test_a_missing_probe_is_known_to_be_none():
     probes = {"connected": lambda: False, "tunnel_ok": lambda: True,
-              "direct_internet": lambda: time.sleep(1.0)}
+              "direct_internet": lambda: _HELD.wait(5.0) and None}
     (_, finding), took = _timed(probes, None)
     assert finding == Finding("NOT_CONNECTED", "connect")
-    assert took < 0.5
+    assert took < 2.5  # the slow probe takes 5 s
 
 
 def test_answers_are_read_as_they_land_not_in_list_order():
@@ -77,10 +91,10 @@ def test_answers_are_read_as_they_land_not_in_list_order():
 
 def test_no_network_ends_the_run_right_after_its_probe():
     probes = _probes(default_route=False, delays={
-        "connected": 1.0, "guard_holding": 1.0, "sub_expired": 1.0})
+        "connected": 5.0, "guard_holding": 5.0, "sub_expired": 5.0})
     (_, finding), took = _timed(probes, None)
     assert finding.code == "NO_NETWORK"
-    assert took < 0.1
+    assert took < 2.5  # the slow probes take 5 s
 
 
 @pytest.mark.parametrize("connected", [False, None])
@@ -112,9 +126,26 @@ def test_the_clock_needs_an_https_answer(direct, tunnel, asked_clock):
 
 @pytest.mark.parametrize("site", [None, "x.example"])
 def test_a_healthy_run_is_parallel(site):
-    (_, finding), took = _timed(_probes(delays=dict.fromkeys(_GOOD, 0.2)), site)
+    lock, now, peak = threading.Lock(), 0, 0
+
+    def counted(probe):
+        def call():
+            nonlocal now, peak
+            with lock:
+                now += 1
+                peak = max(peak, now)
+            try:
+                return probe()
+            finally:
+                with lock:
+                    now -= 1
+        return call
+
+    probes = _probes(delays=dict.fromkeys(_GOOD, 0.2))
+    (_, finding), took = _timed({n: counted(p) for n, p in probes.items()}, site)
     assert finding.code == ("SITE_OK" if site else "ALL_OK")
-    assert took < 0.7  # three rounds of four, not one probe after another
+    assert peak == 4  # rounds of four, not one probe after another
+    assert took < 0.2 * len(_GOOD) * 0.75
 
 
 def test_at_most_four_daemon_threads_and_none_is_left():
@@ -146,19 +177,19 @@ def test_the_budget_ends_the_run_and_nothing_is_reported_later(monkeypatch):
     monkeypatch.setattr(doctor, "RUN_BUDGET_S", 0.1)
     seen = []
     (facts, finding), took = _timed(
-        {"default_route": lambda: time.sleep(0.4) or True}, None,
+        {"default_route": lambda: time.sleep(1.5) or True}, None,
         on_step=lambda label, mark: seen.append(mark))
-    assert took < 0.3
+    assert took < 1.2
     assert finding.code == "CANNOT_TELL" and facts.default_route is None
-    time.sleep(0.5)
+    time.sleep(1.6)
     assert seen == ["running"] and _doctor_threads() == []
 
 
 def test_cancel_returns_while_a_probe_is_still_working():
     cancel = threading.Event()
     threading.Timer(0.1, cancel.set).start()
-    _, took = _timed({"default_route": lambda: time.sleep(1.0)}, None, cancel=cancel)
-    assert took < 0.4
+    _, took = _timed({"default_route": lambda: _HELD.wait(5.0) and None}, None, cancel=cancel)
+    assert took < 2.5  # the slow probe takes 5 s
 
 
 @pytest.mark.parametrize("name, value, mark", [

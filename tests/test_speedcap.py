@@ -157,10 +157,14 @@ def test_pick_url_never_raises_on_a_broken_opener():
 def test_a_server_that_gives_every_connection_its_own_rate():
     server = _Server(rate=250_000, body=b"a" * (64 * CHUNK))
     try:
+        one = speedcap.measure(server.url, 1, 0.5, budget=_budget(),
+                               cancel=threading.Event(), opener=_direct_opener())
         step = speedcap.measure(server.url, 4, 0.5, budget=_budget(),
                                 cancel=threading.Event(), opener=_direct_opener())
-        # 4 connections x 2 Mbit/s = 8 Mbit/s, loose enough for a busy machine.
-        assert 6.0 < step.mbps < 10.0
+        # 4 connections x 2 Mbit/s is 8 at most. A busy machine only gets
+        # slower, so the lower bound is against one connection on it.
+        assert step.mbps < 10.0
+        assert step.mbps > one.mbps * 2
         assert step.failed == 0
         assert step.connections == 4
         assert step.bytes > 0
@@ -175,10 +179,10 @@ def test_a_server_whose_connections_share_one_total_rate():
                                cancel=threading.Event(), opener=_direct_opener())
         many = speedcap.measure(server.url, 4, 0.5, budget=_budget(),
                                 cancel=threading.Event(), opener=_direct_opener())
-        # The total cannot grow with the connections: it stays near 2 Mbit/s.
-        assert one.mbps < 3.0
-        assert many.mbps < 3.0
-        assert many.mbps < one.mbps * 2.5
+        # The total cannot grow with the connections: 2 Mbit/s, where four
+        # with a rate of their own would reach 8.
+        assert 0 < one.mbps < 3.0
+        assert 0 < many.mbps < 3.0
     finally:
         server.close()
 

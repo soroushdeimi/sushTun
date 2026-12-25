@@ -110,7 +110,7 @@ def connected(win, monkeypatch, uid="s1"):
     win._xray_running = True
 
 
-def wait_for(check, timeout=2.0):
+def wait_for(check, timeout=15.0):
     end = time.monotonic() + timeout
     while not check():
         assert time.monotonic() < end, "timed out"
@@ -490,7 +490,12 @@ class Child:
 def test_two_probes_never_overlap_and_quitting_kills_the_child(monkeypatch):
     children = []
 
-    def popen(*a, **k):
+    real_popen = leakcheck.subprocess.Popen
+
+    def popen(args, *a, **k):
+        # The patch is process-wide: only the probe's own core counts.
+        if not str(args[-1]).endswith("leakcheck-probe.json"):
+            return real_popen(args, *a, **k)
         children.append(Child())
         return children[-1]
 

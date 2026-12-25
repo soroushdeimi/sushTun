@@ -366,6 +366,7 @@ def test_macos_reads_the_gateway_mac_from_scutil_in_one_call(monkeypatch):
     goes in the SAME scutil call as the `list`."""
     from xrayui.core import places
 
+    monkeypatch.setattr(places, "IS_MAC", True)
     monkeypatch.setattr(sys, "platform", "darwin")
     ran = _fake_run(monkeypatch, {"scutil": SCUTIL_TWO_SERVICES})
     monkeypatch.setattr(places, "_mac_detect",
@@ -388,6 +389,7 @@ def test_macos_reads_the_gateway_mac_from_scutil_in_one_call(monkeypatch):
 def test_macos_scutil_is_first_and_arp_is_the_second_choice(monkeypatch):
     from xrayui.core import places
 
+    monkeypatch.setattr(places, "IS_MAC", True)
     monkeypatch.setattr(sys, "platform", "darwin")
     ran = _fake_run(monkeypatch, lambda args, _k: (
         SCUTIL_TWO_SERVICES if args == ["scutil"] else

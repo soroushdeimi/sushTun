@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
 import sys
 import time
 
@@ -180,14 +181,13 @@ def format_baseline(s: dict) -> str:
 
 def _query_stats_process(port: int) -> dict | None:
     """The old way: one `xray api statsquery` process per read."""
-    out = proc.run(
-        [str(paths.xray_exe()), "api", "statsquery", f"--server=127.0.0.1:{port}"],
-        timeout=5,
-    ).stdout.strip()
     try:
-        data = json.loads(out)
-    except ValueError:
-        return None
+        data = json.loads(proc.run(
+            [str(paths.xray_exe()), "api", "statsquery", f"--server=127.0.0.1:{port}"],
+            timeout=5,
+        ).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None  # no core, no answer, or not JSON: there is no reading
     up = down = 0
     for s in data.get("stat") or []:
         name = s.get("name", "")
