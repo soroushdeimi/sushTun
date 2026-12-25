@@ -47,6 +47,7 @@ class ConnectionHeader(QFrame):
     serverlessOnlyRequested = Signal()
     reconnectRequested = Signal()
     serverlessToggled = Signal(bool)
+    warpToggled = Signal(bool)
     fixRequested = Signal()
     slowRequested = Signal()
 
@@ -101,7 +102,7 @@ class ConnectionHeader(QFrame):
         mid.addWidget(self.place_line)
         row1.addLayout(mid, 1)
 
-        actions = QHBoxLayout()
+        self._actions = actions = QHBoxLayout()
         actions.setSpacing(6)
         self.btn_connect = QPushButton(tr("Connect"))
         self.btn_connect.setObjectName("Primary")
@@ -129,6 +130,15 @@ class ConnectionHeader(QFrame):
                     "or as the first link of a chain."),
                  tr("Your CDN server keeps getting reset by the filter? Turn this on and "
                     "connect again."))
+        self.btn_warp = QPushButton(tr("WARP"))
+        self.btn_warp.setObjectName("HeaderAction")
+        self.btn_warp.setCheckable(True)
+        self.btn_warp.toggled.connect(self.warpToggled)
+        set_help(self.btn_warp,
+                 tr("Adds Cloudflare after your server: you, then your server, then "
+                    "Cloudflare, then the site. Sites see a Cloudflare address instead of "
+                    "your server's."),
+                 tr("A site blocks your server or keeps asking if you are a robot? Turn this on."))
         # Start compact: a first resize to a narrow width is measured against
         # this, and the label only comes back once there is room (resizeEvent).
         self._compact_serverless(True)
@@ -195,13 +205,14 @@ class ConnectionHeader(QFrame):
         # row and the notice row. Wide it holds nothing (0 height); narrow
         # the stats box is moved here, under the meta line.
         self._row3 = QHBoxLayout()
+        self._row3.addWidget(self.btn_warp, 0, Qt.AlignLeading | Qt.AlignBottom)
         outer.addLayout(self._row3)
 
         # ── Row 4: reconnect notice ──
         self._notice_label = QLabel("")
         self._notice_label.setObjectName("Muted")
         self._notice_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._notice_full = ""
+        self._notice_full = self._notice_given = ""
         self.btn_reconnect = QPushButton(tr("Reconnect now"))
         self.btn_reconnect.setObjectName("Primary")
         self.btn_reconnect.clicked.connect(self.reconnectRequested)
@@ -248,6 +259,13 @@ class ConnectionHeader(QFrame):
         self.btn_serverless.setChecked(on)
         del blocker
 
+    def set_warp(self, on: bool, working: bool = False) -> None:
+        """The button as saved, without a signal; dim while the account is made."""
+        blocker = QSignalBlocker(self.btn_warp)
+        self.btn_warp.setChecked(on)
+        del blocker
+        self.btn_warp.setEnabled(not working)
+
     def _build_more_button(self) -> QToolButton:
         more = IconButton("ellipsis", tr("More connection actions"))
         set_help(more,
@@ -287,6 +305,8 @@ class ConnectionHeader(QFrame):
             self._narrow = narrow
             self._place_stats(narrow)
             self._compact_serverless(narrow)
+            # The labels are cut to the widths they have after the move.
+            self.layout().activate()
         self._elide_meta()
         self._elide_notice()
 
@@ -299,9 +319,14 @@ class ConnectionHeader(QFrame):
 
     def _place_stats(self, narrow: bool) -> None:
         if narrow:
+            # No room for it beside Disconnect: it shares the stats' own row.
+            self._actions.removeWidget(self.btn_warp)
+            self._row3.addWidget(self.btn_warp, 0, Qt.AlignLeading | Qt.AlignBottom)
             self._row2.removeWidget(self._stats_box)
             self._row3.addWidget(self._stats_box, 0, Qt.AlignRight)
         else:
+            self._row3.removeWidget(self.btn_warp)
+            self._actions.insertWidget(self._actions.indexOf(self.btn_more), self.btn_warp)
             self._row3.removeWidget(self._stats_box)
             self._row2.addWidget(self._stats_box)
         self._stats_box.show()
@@ -423,13 +448,19 @@ class ConnectionHeader(QFrame):
             self.set_timer("")
 
     def show_reconnect(self, text: str) -> None:
-        self._notice_full = ltr(text) if text else ""
+        self._notice_given = text
+        persian = any("\u0600" <= ch <= "\u06ff" for ch in text)
+        self._notice_full = text if persian else ltr(text)
         _elide_to_fit(self._notice_label, self._notice_full, Qt.ElideRight)
         self._notice_label.setVisible(True)
         self.btn_reconnect.setVisible(True)
 
+    def notice(self) -> str:
+        """The notice on screen as it was given, "" without one."""
+        return self._notice_given
+
     def hide_reconnect(self) -> None:
-        self._notice_full = ""
+        self._notice_full = self._notice_given = ""
         self._notice_label.clear()
         self._notice_label.setToolTip("")
         self._notice_label.setVisible(False)

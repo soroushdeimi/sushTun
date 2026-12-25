@@ -59,6 +59,8 @@ dependencies.
 - **Sites and apps on their own line** — drag YouTube, Telegram, the AI sites or a program from
   your computer onto a server, Direct or Blocked. The Automatic line keeps its sites on the best
   of your tested servers and moves them when that server dies.
+- **WARP behind your server** — one button puts Cloudflare WARP after your own server, so
+  sites see a Cloudflare address instead of your server's. No WARP server or key to look for.
 - **"Fix it for me" and "Why am I slow?"** — plain answers, each with a button that does the fix.
 - **Places** — connect by itself or turn on the kill switch in a cafe, and leave home as it is.
 - **Routes page** — one map of where your traffic goes: the main tunnel, each VPN, what goes
