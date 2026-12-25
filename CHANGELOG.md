@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.18.2
+
+### Fixed
+- **The AI lock could keep every AI site blocked while the VPN was connected.** Saving any setting could quietly switch the lock off in the settings while its block stayed in place, and connecting then did not remove it. The same mistake could also leave you without the lock you had turned on. Only the lock's own switch moves it now, and a connected tunnel always removes a leftover block.
+- The same block could stay when the firewall rules failed to load, when the start-up job ran after you had connected, or when you turned the lock on after restarting the app over a running tunnel.
+- Saving Settings said the OS firewall had changed when it had not.
+
+### Notes
+- Checked with the real firewall on a Linux virtual machine: the old version stays blocked, this one opens. On macOS and Windows it was checked by automated tests only.
+- If you use the AI lock, open Settings, Security once after updating and check that it is still on.
+
+<!-- fa -->
+
+### چی درست شده
+- **قفل AI ممکن بود با این‌که VPN وصله، همه‌ی سایت‌های AI رو بسته نگه داره.** ذخیره‌ی هر تنظیمی می‌تونست بی‌صدا قفل رو توی تنظیمات خاموش کنه، ولی خود بلاک سر جاش می‌موند و وصل شدن هم برش نمی‌داشت. همین اشتباه می‌تونست قفلی رو که روشن کرده بودی هم از کار بندازه. حالا فقط کلید خود قفل عوضش می‌کنه و تونل وصل همیشه بلاک باقی‌مونده رو برمی‌داره.
+- همین بلاک ممکن بود وقتی قانون‌های فایروال درست بار نمی‌شدن، وقتی کار شروع سیستم بعد از وصل شدنت اجرا می‌شد، یا وقتی برنامه رو روی یه تونل روشن دوباره باز می‌کردی و قفل رو می‌زدی هم بمونه.
+- ذخیره‌ی تنظیمات الکی می‌گفت فایروال سیستم عوض شده.
+
+### نکته‌ها
+- با فایروال واقعی روی یه ماشین مجازی لینوکس چک شده: نسخه‌ی قبلی بسته می‌مونه و این یکی باز می‌شه. روی مک و ویندوز فقط با تست خودکار چک شده.
+- اگه از قفل AI استفاده می‌کنی، بعد از به‌روزرسانی یه بار تنظیمات، امنیت رو باز کن و ببین هنوز روشنه.
+
 ## v0.18.1
 
 ### Added

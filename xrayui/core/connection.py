@@ -1593,6 +1593,11 @@ class Connection:
         not running, nothing answers it and Windows shows No Internet.
         """
         if xray_mod.is_xray_running():
+            if self.state.is_connected():
+                # A tunnel an earlier run of the app made. The lock must know
+                # it, or turning the lock on now would block the AI sites.
+                ai_lock.tunnel_up(self._tun_alias(),
+                                  [self.state.server_ip] if self.state.server_ip else [])
             return False
         self._sweep_leftover_lanes()
         # The AI lock rules from the last run may be stale (an app crash skips
