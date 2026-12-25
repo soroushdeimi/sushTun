@@ -555,3 +555,17 @@ def test_the_chain_dialog_shows_what_stops_the_chain(win):
     dlg.deleteLater()
     dlg2.deleteLater()
     dlg3.deleteLater()
+
+
+def test_the_sites_dialog_keeps_the_apps_of_every_item(win):
+    tg = {"key": "/A/T.app", "name": "Telegram", "matchers": ["/A/T.app/"]}
+    mail = {"key": "/A/M.app", "name": "Mail", "matchers": ["/A/M.app/"]}
+    win.settings["site_routes"] = [
+        {"profile_uid": "de1", "domains": [], "apps": [tg], "enabled": True},
+        {"target": "direct", "domains": [], "apps": [mail], "enabled": True}]
+    data = win._server_dialog_data("de1")
+    dlg = server_actions.SiteRoutesDialog(DE, data["owners"], data["routes"], win)
+    dlg.sites.setPlainText("a.example")
+    dlg._accept()
+    win._server_dialog_done((dlg, dlg.outcome))
+    assert [item.get("apps") for item in win.settings["site_routes"]] == [[mail], [tg]]

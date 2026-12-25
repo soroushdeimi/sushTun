@@ -1619,6 +1619,7 @@ class MainWindow(QMainWindow):
                 self.store.list(), results, core_cfg=self.settings.get("core"))),
             auto_tags=steering.chooser.candidates if steering else (),
             auto_server=self._tag_server(chosen) if chosen else "",
+            apps_off=self.conn.is_connected() and getattr(self.conn, "apps_off", False),
             proxy_items=tuple(self.settings.get("local_proxies") or []),
             site_items=tuple(self.settings.get("site_routes") or []),
             get_profile=self.store.get,
@@ -2782,18 +2783,21 @@ class MainWindow(QMainWindow):
                 # A direct/block item is not a deleted server: it keeps its
                 # target, its sites and its groups.
                 domains = [d for d in item.get("domains") or [] if d not in moved]
-                if domains or item.get("presets"):
+                if domains or item.get("presets") or item.get("apps"):
                     items.append({**item, "domains": domains})
             # This dialog writes the server's own item: the domains are
             # exactly what it lists, and its groups stay where they are.
             # An empty list drops the item only when it has no groups either.
             groups = [item.get("presets") for item in own if item.get("presets")]
             presets = groups[0] if groups else None
-            if outcome["domains"] or presets:
+            apps = [app for item in own for app in siteroutes.apps_of(item)]
+            if outcome["domains"] or presets or apps:
                 item = {"profile_uid": dlg.profile.uid,
                         "domains": list(outcome["domains"]), "enabled": True}
                 if presets:
                     item["presets"] = presets
+                if apps:
+                    item["apps"] = apps
                 items.append(item)
             cfgs["site_routes"] = items
         elif isinstance(dlg, server_actions.ChainDialog):

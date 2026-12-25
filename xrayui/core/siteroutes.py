@@ -1,4 +1,4 @@
-"""Site routes: sites that always leave through one chosen server.
+"""Site routes: sites and apps that always leave through one chosen server.
 
 Off by default (an empty list). Each item is a list of sites and the server
 they belong to; its routing rules go after the exits' and the local proxies',
@@ -12,7 +12,7 @@ already was. A server the running core cannot carry sends its sites to `block`
 rather than silently sending them somewhere else: the user chose that exit on
 purpose.
 
-Two optional keys, both ignored by an item that has neither:
+Optional keys, all ignored by an item that has none:
 
 - `presets`: ready-made groups (core/sitepresets.py). One item owns a group
   like a site; its rules render after every hand-typed site rule, the github
@@ -20,11 +20,16 @@ Two optional keys, both ignored by an item that has neither:
 - `target`: "server" (the default), "direct", "block" or "auto". The last three
   need no profile_uid and never count as a deleted server. "auto" sites share
   one balancer over the route's candidates (core/autoroute.py).
+- `apps`: [{"key", "name", "matchers"}], stored whole so a config is built
+  without scanning the disk. One item owns a key; an item may hold only apps.
 """
 from __future__ import annotations
 
+import re
+import sys
 from dataclasses import dataclass, field
 
+from .. import paths
 from . import exits as exits_mod
 from . import localproxies as localproxies_mod
 from . import sitepresets
@@ -59,6 +64,7 @@ class SiteRoute:
     blocked: bool = False
     target: str = "server"
     groups: list[tuple[str, list[str], list[str]]] = field(default_factory=list)
+    apps: list[dict] = field(default_factory=list)
     candidates: list[Profile] = field(default_factory=list)
 
 
@@ -99,6 +105,67 @@ def normalise_domains(entries) -> list[str]:
     return out
 
 
+# -- apps ----------------------------------------------------------------------
+
+_ABSOLUTE = re.compile(r"^(/|[A-Za-z]:/)[^/]")
+_OWN_NAMES = ("sushtun", "xray", "tun2socks")
+
+
+def _own_programs() -> list[str]:
+    own = [paths.xray_exe(), paths.tun2socks_bin()]
+    if getattr(sys, "frozen", False):
+        own.append(sys.executable)
+    return [str(p).replace("\\", "/") for p in own]
+
+
+def _usable(matcher) -> bool:
+    """An absolute path or folder that is not one of sushTun's own programs."""
+    if not isinstance(matcher, str) or not _ABSOLUTE.match(matcher):
+        return False
+    last = matcher.rstrip("/").rsplit("/", 1)[-1].casefold()
+    if last.removesuffix(".exe").removesuffix(".app") in _OWN_NAMES:
+        return False
+    return not (matcher.endswith("/")
+                and any(own.startswith(matcher) for own in _own_programs()))
+
+
+def clean_app(entry) -> dict | None:
+    """One saved app with only its usable matchers, or None. O(matchers)."""
+    if not isinstance(entry, dict):
+        return None
+    key, name, matchers = entry.get("key"), entry.get("name"), entry.get("matchers")
+    if not (isinstance(key, str) and key and isinstance(name, str)
+            and isinstance(matchers, (list, tuple))):
+        return None
+    good = [m for m in matchers if _usable(m)]
+    return {"key": key, "name": name or key, "matchers": good} if good else None
+
+
+def apps_of(item) -> list[dict]:
+    """One item's usable apps, each key once."""
+    entries = item.get("apps") if isinstance(item, dict) else None
+    out: dict[str, dict] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        app = clean_app(entry)
+        if app is not None:
+            out.setdefault(app["key"], app)
+    return list(out.values())
+
+
+def _stored_apps(item) -> list:
+    """The raw list, so a move never rewrites what it does not touch."""
+    entries = item.get("apps")
+    return list(entries) if isinstance(entries, list) else []
+
+
+def _without_app(entries: list, key: str) -> list:
+    return [e for e in entries if not (isinstance(e, dict) and e.get("key") == key)]
+
+
+def _app_key(app) -> str:
+    return app.get("key") if isinstance(app, dict) else app
+
+
 # -- the saved items' new keys -------------------------------------------------
 
 _TARGET_DEFAULT = "server"
@@ -120,146 +187,130 @@ def _preset_keys(item) -> list:
     return [k for k in keys if isinstance(k, str)]
 
 
-def _emptied(item, domains=None, presets=None) -> bool:
-    """Whether an item left with neither sites nor groups."""
-    return (not (domains if domains is not None
-                 else normalise_domains(item.get("domains")))) \
-        and not (presets if presets is not None else _preset_keys(item))
+def _emptied(item, domains=None, presets=None, apps=None) -> bool:
+    """Whether an item is left with no site, group or app."""
+    return not (
+        (normalise_domains(item.get("domains")) if domains is None else domains)
+        or (_preset_keys(item) if presets is None else presets)
+        or (_stored_apps(item) if apps is None else apps))
 
 
-def assign(items, *, site=None, preset=None, target=_TARGET_DEFAULT,
+def _one_of(who: str, site, preset, app) -> None:
+    if sum(x is not None for x in (site, preset, app)) != 1:
+        raise ValueError(f"{who}() takes one of site=, preset= or app=")
+
+
+def _strip(item: dict, site, preset, app) -> dict | None:
+    """*item* without the thing: itself when it never had it, None when that
+    empties it."""
+    if app is not None:
+        had = _stored_apps(item)
+        rest = _without_app(had, _app_key(app))
+        if len(rest) == len(had):
+            return item
+        return None if _emptied(item, apps=rest) else {**item, "apps": rest}
+    if preset is not None:
+        keys = _preset_keys(item)
+        if preset not in keys:
+            return item
+        rest = [k for k in keys if k != preset]
+        return None if _emptied(item, presets=rest) else {**item, "presets": rest}
+    domains = normalise_domains(item.get("domains"))
+    rest = [d for d in domains if d != site]
+    if len(rest) == len(domains):
+        return item
+    return None if _emptied(item, domains=rest) else {**item, "domains": rest}
+
+
+def _add(item: dict, site, preset, app) -> dict:
+    """*item* with the thing on it."""
+    if app is not None:
+        return {**item, "apps": [*_without_app(_stored_apps(item), app["key"]), app]}
+    key, value = ("presets", preset) if preset is not None else ("domains", site)
+    have = (list(item.get("presets") or []) if preset is not None
+            else normalise_domains(item.get("domains")))
+    return {**item, key: have if value in have else [*have, value]}
+
+
+def _site(site) -> str:
+    normed = normalise_domains([site])
+    if not normed:
+        raise ValueError(f"invalid site {site!r}")
+    return normed[0]
+
+
+def assign(items, *, site=None, preset=None, app=None, target=_TARGET_DEFAULT,
            profile_uid: str = "") -> list:
-    """Move one site or one preset to one place. New list, input untouched.
+    """Move one site, preset or app to one place. New list, input untouched.
 
-    The site or preset leaves every other item (compared as normalised
-    domains, so "example.com" and "domain:example.com" are the same site),
-    everything else keeps its order, an item left with neither sites nor
-    groups is dropped, and the moved thing joins the existing enabled item of
-    that target or makes a new one. ValueError for an invalid site, an
-    unknown preset, or both (or neither) given.
+    It leaves every other item (sites compared normalised, apps by key), an
+    item left empty is dropped, and it joins the enabled item of that target
+    or makes a new one. ValueError for an invalid or unknown thing. O(items).
     """
-    if (site is None) == (preset is None):
-        raise ValueError("assign() takes one of site= or preset=, not both")
+    _one_of("assign", site, preset, app)
     if target not in TARGETS:
         raise ValueError(f"unknown target {target!r}")
-    if preset is not None:
-        if sitepresets.get(preset) is None:
-            raise ValueError(f"unknown preset {preset!r}")
-        wanted = None
+    if preset is not None and sitepresets.get(preset) is None:
+        raise ValueError(f"unknown preset {preset!r}")
+    if site is not None:
+        site = _site(site)
+    if app is not None:
+        app = clean_app(app)
+        if app is None:
+            raise ValueError("invalid app")
 
-        def match(item):
-            return preset in _preset_keys(item)
-    else:
-        normed = normalise_domains([site])
-        if not normed:
-            raise ValueError(f"invalid site {site!r}")
-        site = normed[0]
-        wanted = site
-
-        def match(item):
-            return site in normalise_domains(item.get("domains"))
-
-    moved_out: list = []
+    out: list = []
     for item in items:
-        if not isinstance(item, dict):
-            moved_out.append(item)
-            continue
-        if match(item):
-            if preset is None:
-                rest = [d for d in normalise_domains(item.get("domains"))
-                        if d != wanted]
-                if not _emptied(item, domains=rest):
-                    moved_out.append({**item, "domains": rest})
-                continue
-            keys = [k for k in _preset_keys(item) if k != preset]
-            if not _emptied(item, presets=keys):
-                moved_out.append({**item, "presets": keys})
-            continue
-        moved_out.append(item)
+        if isinstance(item, dict):
+            item = _strip(item, site, preset, app)
+        if item is not None:
+            out.append(item)
 
-    # The item to join: enabled, of this target and server (or, for
-    # direct/block, of that target at all).
-    for index, item in enumerate(moved_out):
+    for index, item in enumerate(out):
         if not isinstance(item, dict):
             continue
         if item.get("enabled", True) is False or _target_of(item) != target:
             continue
         if target == "server" and (item.get("profile_uid") or "") != profile_uid:
             continue
-        if preset is None:
-            domains = normalise_domains(item.get("domains"))
-            if site not in domains:
-                domains.append(site)
-            moved_out[index] = {**item, "domains": domains}
-        else:
-            keys = list(item.get("presets") or [])
-            if preset not in keys:
-                keys.append(preset)
-            moved_out[index] = {**item, "presets": keys}
-        return moved_out
+        out[index] = _add(item, site, preset, app)
+        return out
     join = {"profile_uid": profile_uid, "domains": [], "enabled": True,
             "target": target}
-    if preset is not None:
-        join["presets"] = [preset]
-    else:
-        join["domains"] = [site]
-    moved_out.append(join)
-    return moved_out
+    return [*out, _add(join, site, preset, app)]
 
 
-def release(items, *, site=None, preset=None) -> list:
-    """Remove one site or one preset everywhere: it follows the main line
-    again. New list, input untouched."""
-    if (site is None) == (preset is None):
-        raise ValueError("release() takes one of site= or preset=, not both")
+def release(items, *, site=None, preset=None, app=None) -> list:
+    """Remove one thing everywhere: it follows the main line again. New list,
+    input untouched. O(items)."""
+    _one_of("release", site, preset, app)
+    if site is not None:
+        site = _site(site)
     out = []
     for item in items:
-        if not isinstance(item, dict):
+        if isinstance(item, dict):
+            item = _strip(item, site, preset, app)
+        if item is not None:
             out.append(item)
-            continue
-        if preset is None:
-            normed = normalise_domains([site])
-            if not normed:
-                raise ValueError(f"invalid site {site!r}")
-            rest = [d for d in normalise_domains(item.get("domains"))
-                    if d != normed[0]]
-            if len(rest) == len(normalise_domains(item.get("domains"))):
-                out.append(item)  # the item never had it: keep it as it is
-                continue
-            if not _emptied(item, domains=rest):
-                out.append({**item, "domains": rest})
-            continue
-        keys = _preset_keys(item)
-        if preset not in keys:
-            out.append(item)
-            continue
-        rest = [k for k in keys if k != preset]
-        if not _emptied(item, presets=rest):
-            out.append({**item, "presets": rest})
-        continue
     return out
 
 
-def owner(items, *, site=None, preset=None) -> tuple[str, str] | None:
-    """(target, profile_uid) of the enabled item that holds the site or the
-    preset, or None when nothing does. A non-dict item holds nothing."""
+def owner(items, *, site=None, preset=None, app=None) -> tuple[str, str] | None:
+    """(target, profile_uid) of the enabled item that holds the thing, or None."""
+    wanted = normalise_domains([site]) if site is not None else []
     for item in items:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
             continue
-        if item.get("enabled", True) is False:
-            continue
-        keys = _preset_keys(item)
-        if preset is not None and preset in keys:
+        if ((preset is not None and preset in _preset_keys(item))
+                or (wanted and wanted[0] in normalise_domains(item.get("domains")))
+                or (app is not None
+                    and any(a["key"] == _app_key(app) for a in apps_of(item)))):
             return (_target_of(item), item.get("profile_uid") or "")
-        if site is not None:
-            normed = normalise_domains([site])
-            if normed and normed[0] in normalise_domains(item.get("domains")):
-                return (_target_of(item), item.get("profile_uid") or "")
     return None
 
 
 def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
-    """The site routes to render, and one warning per site or item dropped.
+    """The site routes to render, and one warning per site, app or item dropped.
 
     A site belongs to one server only, so an item whose site another server
     already has keeps the rest of its sites and loses only that one. A route
@@ -278,6 +329,7 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
     warnings: list[str] = []
     owner: dict[str, Profile] = {}
     claimed: dict[str, str] = {}  # preset key -> who keeps it, by name
+    taken: dict[str, str] = {}    # app key -> who keeps it, by name
     for item in items:
         if not isinstance(item, dict):
             warnings.append("Site route skipped: not a site route.")
@@ -312,9 +364,26 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
                 continue  # the first enabled item keeps the group whole
             claimed[key] = who
             groups.append((key, list(preset.domains), list(preset.ips)))
+        apps: list[dict] = []
+        lost_apps = False
+        raw = item.get("apps", [])
+        usable = apps_of(item)
+        entries = raw if isinstance(raw, list) else None
+        if entries is None or any(clean_app(e) is None
+                                  or len(clean_app(e)["matchers"]) != len(e["matchers"])
+                                  for e in entries):
+            warnings.append("Site route: an app entry that cannot be used was left out.")
+        for app in usable:
+            if app["key"] in taken:
+                warnings.append(f"Site route: the app '{app['name']}' already goes "
+                                f"through {taken[app['key']]}.")
+                lost_apps = True
+                continue
+            taken[app["key"]] = who
+            apps.append(app)
         if target != "server":
             # No server for these: the target is the whole answer.
-            if not all_domains and not groups:
+            if not all_domains and not groups and not apps:
                 warnings.append("Site route skipped: add at least one site.")
                 continue
             domains = [d for d in all_domains if d not in owner]
@@ -325,16 +394,16 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
                     warnings.append(f"Site route: '{d}' {state} already.")
             for d in domains:
                 owner[d] = _SLOTS[target][0]
-            kept.append(SiteRoute(None, domains, target=target, groups=groups))
+            kept.append(SiteRoute(None, domains, target=target, groups=groups, apps=apps))
             continue
         if profile is None:
             warnings.append("Site route: its server no longer exists, so its "
                             "sites go nowhere until you pick another.")
-            if all_domains or groups:
+            if all_domains or groups or apps:
                 kept.append(SiteRoute(None, all_domains, blocked=True,
-                                      groups=groups))
+                                      groups=groups, apps=apps))
             continue
-        if not all_domains and not groups and not lost_groups:
+        if not (all_domains or groups or apps or lost_groups or lost_apps):
             warnings.append("Site route skipped: add at least one site.")
             continue
         domains = [d for d in all_domains if d not in owner]
@@ -344,11 +413,11 @@ def prepare(items, get_profile) -> tuple[list[SiteRoute], list[str]]:
                 warnings.append(
                     f"Site route: '{d}' already goes through "
                     f"{first.name or first.address}.")
-        if not domains and not groups:
+        if not domains and not groups and not apps:
             continue  # the group warning above already said where it went
         for d in domains:
             owner[d] = profile
-        kept.append(SiteRoute(profile, domains, groups=groups))
+        kept.append(SiteRoute(profile, domains, groups=groups, apps=apps))
     return kept, warnings
 
 
@@ -367,13 +436,15 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
     """One outbound per server the sites leave through, and their rules.
 
     A server the running core cannot carry sends its sites to `block`, with a
-    warning. Rule order over all routes: hand-typed domains, then group rules
-    with github last. All "auto" routes share one balancer. O(sites + servers
+    warning. Rule order over all routes: hand-typed domains, then one process
+    rule per item with apps, then group rules with github last: the user named
+    a site by hand, and an app is more exact than a group. All "auto" routes share one balancer. O(sites + servers
     * outbounds).
     """
     rules: list[dict] = []
     warnings: list[str] = []
     typed: list[dict] = []
+    app_rules: list[dict] = []
     group_rules: list[tuple[bool, int, dict]] = []  # (is github, order, rule)
     built: set[str] = set()
     auto = _auto_tags(cfg, routes, core_cfg, active, on_legacy, built)
@@ -403,6 +474,10 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
         if route.domains:
             typed.append({"type": "field", "domain": list(route.domains),
                           **_leave_by(tag)})
+        if route.apps:
+            matchers = dict.fromkeys(m for app in route.apps for m in app["matchers"])
+            app_rules.append({"type": "field", "process": list(matchers),
+                              **_leave_by(tag)})
         for order, (key, domains, ips) in enumerate(route.groups):
             for kind, values in (("domain", domains), ("ip", ips)):
                 if values:
@@ -411,6 +486,7 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
                          {"type": "field", kind: list(values), **_leave_by(tag)}))
     group_rules.sort(key=lambda entry: (entry[0], entry[1]))
     rules.extend(typed)
+    rules.extend(app_rules)
     rules.extend(rule for _github, _order, rule in group_rules)
     if any(r.target == "auto" for r in routes):
         warnings.extend(_apply_balancer(cfg, rules, auto))

@@ -92,6 +92,8 @@ class Facts:
     auto_tags: tuple[str, ...] = ()
     auto_server: str = ""
 
+    apps_off: bool = False   # the running connection leaves app rules out
+
     hotspot_on: bool = False
     hotspot_devices: int | None = None
 
@@ -196,9 +198,27 @@ def _bare_domain(entry) -> str:
     return str(entry).removeprefix("domain:").removeprefix("full:")
 
 
+def _app_names(item) -> list[str]:
+    return [app["name"] for app in siteroutes_mod.apps_of(item)]
+
+
+def apps_on(facts: Facts, key: str) -> list[dict]:
+    """The apps one line carries, for its sheet. O(items)."""
+    out: list[dict] = []
+    for item in facts.site_items:
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
+            continue
+        target = item.get("target", "server")
+        line = (f"sites:{item.get('profile_uid') or ''}" if target == "server"
+                else target)
+        if line == key:
+            out.extend(siteroutes_mod.apps_of(item))
+    return out
+
+
 def _target_names(facts: Facts, target: str) -> list[str]:
     """The names the saved site items of one target carry: their hand-typed
-    sites and their groups, translated."""
+    sites, apps and groups, translated."""
     out: list[str] = []
     for item in facts.site_items:
         if not isinstance(item, dict) or item.get("target") != target:
@@ -207,6 +227,7 @@ def _target_names(facts: Facts, target: str) -> list[str]:
             continue
         out.extend(_bare_domain(d) for d in (item.get("domains") or []) if d)
         out.extend(_preset_names(item))
+        out.extend(_app_names(item))
     return _unique(out)
 
 
@@ -396,14 +417,15 @@ def site_lines(facts: Facts) -> list[RouteLine]:
             continue
         domains = [_bare_domain(d) for d in (item.get("domains") or []) if d]
         groups = _preset_names(item)
-        if not domains and not groups:
+        apps = _app_names(item)
+        if not (domains or groups or apps):
             continue
         uid = item.get("profile_uid") or ""
         profile = facts.get_profile(uid) if facts.get_profile is not None else None
         if item.get("target") in ("direct", "block", "auto"):
             continue  # no server of its own: its shared line carries it
         name = (profile.name if profile is not None else "") or uid or tr("Nowhere")
-        shown = groups + domains
+        shown = groups + apps + domains
         out.append(RouteLine(
             key=f"sites:{uid or ','.join(shown)}",
             role="proxy",

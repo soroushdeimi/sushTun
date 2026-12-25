@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 from .. import paths
@@ -52,6 +53,9 @@ IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
 SOCKS_HOST = "127.0.0.1"
 SOCKS_PORT = coreopts.DEFAULT_SOCKS_PORT
+# Behind tun2socks every connection comes from tun2socks itself.
+APPS_OFF_WARNING = ("Apps cannot be told apart on this connection, so app rules "
+                    "are left out.")
 # The kill switch blackholes the whole IPv4 space, and the IPv6 blackholes
 # cover the server's own address too, so an IPv6-only server cannot be
 # reached with the kill switch on. Refused before anything is torn down.
@@ -278,6 +282,7 @@ def _home_subnets() -> list[str]:
 class Connection:
     def __init__(self, on_step: Callable[[str], None] | None = None) -> None:
         self._log = on_step or (lambda _m: None)
+        self.apps_off = False  # this connection runs without the app rules
         self.state = State()
         self.xray = xray_mod.XrayProcess()
         self.tun2socks = t2s.Tun2socks()
@@ -1258,6 +1263,7 @@ class Connection:
         system_dns = _system_dns(dns_cfg, iface.alias, dns)
         bootstrap = _bootstrap_dns(iface.alias, dns) if serverless.is_only(profile) else None
         native = True
+        self.apps_off = False
 
         self.metrics_port = _free_metrics_port()
 
@@ -1356,6 +1362,10 @@ class Connection:
     def _start_macos_bridge(self, build, exits, forwards, core_cfg: dict,
                             server_ip: str, proxies=(), routes=()) -> None:
         """Xray with a SOCKS inbound only, bridged to the utun by tun2socks."""
+        if any(route.apps for route in routes):
+            routes = [replace(route, apps=[]) for route in routes]
+            self.apps_off = True
+            self._log(f"WARNING: {APPS_OFF_WARNING}")
         # Same validation render already applied to socks-in, so the port this
         # waits on and bridges from is the one Xray actually opened.
         socks_port = coreopts.valid_socks_port(core_cfg.get("socks_port"))

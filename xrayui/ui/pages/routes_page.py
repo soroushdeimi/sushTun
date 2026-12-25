@@ -1,6 +1,6 @@
 """The Routes page: the connection card, the row of site tickets, the map of
 every line that leaves this computer, the two small ways in, and the 310 px
-detail panel beside the map.
+detail panel beside the map. The panel also lists the apps on its line.
 
 The map is its own widget, `ui/route_map.py`; `map_factory` lets a test put a
 probe with the same signals in its place. The tickets are `ui/tickets.py`'s
@@ -20,12 +20,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core import siteroutes
 from ...i18n import tr
 from ..help import set_help
 from ..route_drag import ANOTHER_KEY, PickBar, RouteDrag, item_of, offers
 from ..route_map import RouteMap
 from ..routes_model import MapState, RouteLine
 from ..routes_panel import RoutePanel
+from ..routes_state import apps_on
 from ..theme import LINE, MUTED, SUNKEN, SURFACE
 from ..tickets import TicketStrip
 
@@ -125,6 +127,7 @@ class RoutesPage(QWidget):
         self._drag.started.connect(self._first_picked)
         self._drag.testRequested.connect(self.testRequested)
         self.tickets.addressEntered.connect(lambda host: self._drag.pick(f"site:{host}"))
+        self.tickets.modeChanged.connect(lambda _mode: self._drag.cancel())
 
         # A file dropped anywhere on the page. AcceptDrops is on the page, not
         # on the map: the map draws the file, it does not take it.
@@ -224,6 +227,14 @@ class RoutesPage(QWidget):
         self.panel.setVisible(False)
         self.panel.closed.connect(self._panel_closed)
         self.panel.openPageRequested.connect(self.openPageRequested)
+        # The line's apps, each with Move and Remove, above the panel's body.
+        self.line_apps = QWidget(self.panel)
+        self.line_apps.setStyleSheet("background:transparent;")
+        QVBoxLayout(self.line_apps).setContentsMargins(0, 0, 0, 0)
+        self.panel.layout().insertWidget(
+            self.panel.layout().indexOf(self.panel.scroll), self.line_apps)
+        self.line_apps.hide()
+        self._line_apps_shown: list = []
 
         self.frame.installEventFilter(self)
         outer.addWidget(self.frame, 1)
@@ -259,6 +270,7 @@ class RoutesPage(QWidget):
             line = RouteLine(key=key, role="", name=key, caption="",
                              state="off")
         self.panel.show_line(line, record)
+        self._fill_line_apps()
         self.panel.setVisible(True)
         self._place_panel()
         # The owner hands the panel every saved lane through this signal,
@@ -292,9 +304,61 @@ class RoutesPage(QWidget):
         (uid, name) and is only called when the user wants another one: it
         reads files."""
         self._facts, self._servers = facts, servers
+        self.tickets.set_apps_off(facts.apps_off)
+        self._fill_line_apps()
 
     def _judge(self, ticket: str, keys) -> dict:
-        return offers(self._facts, item_of(ticket), keys) if self._facts else {}
+        if not self._facts:
+            return {}
+        item = item_of(ticket)
+        if item["kind"] == "app":
+            item["app"] = self.tickets.app(item["key"])
+            if item["app"] is None:
+                return {}
+        return offers(self._facts, item, keys)
+
+    def _fill_line_apps(self) -> None:
+        apps = apps_on(self._facts, self.panel.key) if self._facts else []
+        shown = [(app["key"], app["name"]) for app in apps]
+        self.line_apps.setVisible(bool(shown))
+        if shown == self._line_apps_shown:
+            return  # a refresh must not take the focus from a button
+        self._line_apps_shown = shown
+        layout = self.line_apps.layout()
+        while layout.count():
+            old = layout.takeAt(0).widget()
+            old.hide()
+            old.deleteLater()
+        title = QLabel(tr("Apps on this line"))
+        title.setObjectName("Muted")
+        layout.addWidget(title)
+        for key, name in shown:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(6)
+            label = QLabel(name)
+            label.setWordWrap(True)
+            line.addWidget(label, 1)
+            for text, action, slot in ((tr("Move"), "move", self._move_app),
+                                       (tr("Remove"), "remove", self._remove_app)):
+                button = QPushButton(text)
+                button.setProperty("appAction", f"{action}:{key}")
+                button.setAccessibleName(f"{text} {name}")
+                button.clicked.connect(lambda _on=False, slot=slot, key=key,
+                                       name=name: slot(key, name))
+                line.addWidget(button)
+            layout.addWidget(row)
+
+    def _move_app(self, key: str, _name: str) -> None:
+        """Pick it up as if its ticket was clicked; the panel gets out of the way."""
+        self._close_panel()
+        self._drag.pick(f"app:{key}")
+
+    def _remove_app(self, key: str, name: str) -> None:
+        self.siteRoutesChanged.emit(
+            siteroutes.release(list(self._facts.site_items), app=key),
+            tr("{name} follows the main server again.", name=name))
 
     def _choose_server(self, ticket: str) -> None:
         """The saved servers that may take the ticket, at the bar's place."""

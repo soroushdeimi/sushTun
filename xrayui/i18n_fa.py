@@ -2965,4 +2965,35 @@ TRANSLATIONS_FA: dict[str, str] = {
     "Changed. Reconnect for it to take effect.":
         "عوض شد. برای اینکه اعمال شه دوباره وصل شو.",
     "The setting could not be changed.": "تنظیم عوض نشد.",
+
+    # -- apps on a line -----------------------------------------------------
+    "Sites":
+        "سایت\u200cها",
+    "Apps":
+        "برنامه\u200cها",
+    "Search your apps":
+        "تو برنامه\u200cهات بگرد",
+    "Look for apps again":
+        "دوباره دنبال برنامه\u200cها بگرد",
+    "Looking for your apps…":
+        "دارم برنامه\u200cهات رو پیدا می\u200cکنم…",
+    "Drag to a line or click an app, then a line.":
+        "بکش روی یه خط، یا اول روی برنامه کلیک کن و بعد روی خط.",
+    "No app by that name.":
+        "برنامه\u200cای با این اسم نیست.",
+    "No apps found. Press refresh to look again.":
+        "برنامه\u200cای پیدا نشد. دکمهٔ تازه\u200cسازی رو بزن تا دوباره بگرده.",
+    "Apps cannot be told apart on this connection, so they follow your other rules.":
+        "روی این اتصال نمی\u200cشه برنامه\u200cها رو از هم تشخیص داد، پس مثل بقیهٔ ترافیک می\u200cرن.",
+    "{app} ticket":
+        "بلیت {app}",
+    "{name} gets no internet at all.":
+        "{name} دیگه هیچ اینترنتی نداره.",
+    "{name} connects without the VPN.":
+        "{name} بدون VPN وصل می\u200cشه.",
+    "{name} will connect without the VPN.":
+        "{name} از این به بعد بدون VPN وصل می\u200cشه.",
+    "Move":
+        "جابه\u200cجا کن",
+    "Apps on this line": "برنامه\u200cهای این خط",
 }

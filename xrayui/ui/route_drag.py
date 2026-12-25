@@ -1,4 +1,4 @@
-"""Drag a site ticket onto a line of the Routes map.
+"""Drag a site or app ticket onto a line of the Routes map.
 
 One state machine for the mouse and the keyboard: idle -> picked -> idle, or
 idle -> aiming -> idle while the button is held. All lines are judged once, at
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..core import routing as routing_mod
 from ..core import sitepresets, siteroutes, strict
-from ..i18n import tr
+from ..i18n import ltr, tr
 from .theme import ACCENT, LINE, SUNKEN, SURFACE, TEXT
 
 IDLE = "idle"
@@ -437,10 +437,11 @@ class _Subject:
     owner: tuple[str, str] | None
     blocked: bool    # the user's own routing rules block it
     strict: bool     # strict mode keeps it on the main server
+    app: dict | None = None  # what gets saved, for an app
 
 
 def item_of(ticket: str) -> dict:
-    """A ticket's key, "preset:ai" or "site:example.com", as an item."""
+    """A ticket's key, "preset:ai", "site:example.com" or "app:<key>", as an item."""
     kind, _, key = ticket.partition(":")
     return {"kind": kind, "key": key}
 
@@ -459,6 +460,11 @@ def plan(facts, item: dict, key: str) -> Offer:
 
 def _subject(facts, item: dict) -> _Subject:
     key = str(item.get("key") or "")
+    if item.get("kind") == "app":
+        app = item["app"]
+        owner = siteroutes.owner(facts.site_items, app=key)
+        # Isolated: a Latin name first would turn a Persian sentence around.
+        return _Subject(None, "", ltr(app["name"]), owner, False, False, app)
     if item.get("kind") == "preset":
         group = sitepresets.get(key)
         hosts = ([_MAIN_SITE[key]] if key in _MAIN_SITE else
@@ -501,8 +507,12 @@ def _offer(facts, it: _Subject, key: str) -> Offer:
         if it.owner is not None and it.owner[0] == key:
             return Offer(False, tr("It is already here."))
         if key == BLOCK_KEY:
-            before = tr("{name} will not open at all.", name=it.name)
+            before = (tr("{name} gets no internet at all.", name=it.name) if it.app
+                      else tr("{name} will not open at all.", name=it.name))
             after = tr("{name} is blocked.", name=it.name)
+        elif it.app:
+            before = tr("{name} connects without the VPN.", name=it.name)
+            after = tr("{name} will connect without the VPN.", name=it.name)
         else:
             before = tr("{name} opens without the VPN.", name=it.name)
             after = tr("{name} will open without the VPN.", name=it.name)
@@ -532,7 +542,8 @@ def _offer(facts, it: _Subject, key: str) -> Offer:
 
 def _moved(facts, it: _Subject, target: str | None, uid: str = "") -> list:
     """The saved list with the ticket on *target*, None for the main server."""
-    what = {"preset": it.preset} if it.preset is not None else {"site": it.site}
+    what = ({"app": it.app} if it.app else
+            {"preset": it.preset} if it.preset is not None else {"site": it.site})
     items = list(facts.site_items)
     if target is None:
         return siteroutes.release(items, **what)
