@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from .. import paths
-from . import proc, userfs
+from . import macos_helper, proc, userfs
 
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -143,7 +143,12 @@ def mac_agent_path(home: Path) -> Path:
 def mac_agent_bytes() -> bytes:
     import plistlib
     if getattr(sys, "frozen", False):
-        program = [str(Path(sys.executable).resolve())]
+        # Started by the password-free helper, this process is the helper's
+        # copy, which goes away with the helper and lags behind updates.
+        exe = (macos_helper.SOURCE_APP / "Contents/MacOS/sushtun"
+               if macos_helper.running_from_copy()
+               else Path(sys.executable).resolve())
+        program = [str(exe)]
     else:
         program = [sys.executable, str(Path(__file__).resolve().parent.parent.parent / "app_main.py")]
     return plistlib.dumps({

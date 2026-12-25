@@ -74,6 +74,14 @@ RATE_WINDOW = 60.0
 # installed plist means the plist must be reinstalled, not silently used.
 HELPER_VERSION = 1
 
+# A launch daemon's copy starts the app, and the app calls route, ifconfig and
+# networksetup by name: without /sbin and /usr/sbin nothing connects.
+_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+# How long the client waits for a reply. launchd answers the connect at once,
+# then starts the daemon, which takes seconds on a first run.
+REPLY_TIMEOUT = 20.0
+
 # launchctl(1) and the session wrapper, same as elevate.py uses.
 _LAUNCHCTL = "/bin/launchctl"
 
@@ -272,8 +280,11 @@ def _launch_command(uid: int, session: list[str]) -> list[str]:
     No path or argument comes from the request: the helper executes exactly
     what ``elevate._elevated_cmd`` + ``elevate._session_launch_prefix`` do
     today, with the hardened copy standing in for the launcher's own binary.
+    The user is the peer: without SUDO_UID the app would not know whose
+    clipboard, browser, files and login items it works with.
     """
-    return [*_session_launch_prefix(uid), str(HELPER_APP_EXE), *session]
+    who = [f"{_SESSION_ARG}{_MAC_UID}={uid}"] if uid else []
+    return [*_session_launch_prefix(uid), str(HELPER_APP_EXE), *session, *who]
 
 
 # -- plist -------------------------------------------------------------------
@@ -364,12 +375,29 @@ def install_commands(source_app: str = str(SOURCE_APP),
     ]
 
 
-def uninstall_commands() -> list[list[str]]:
-    """The argv steps that remove the helper, run as root."""
+def running_from_copy() -> bool:
+    """True when this process is the helper's own copy of the app."""
+    return Path(sys.executable).is_relative_to(HELPER_APP_DIR)
+
+
+def uninstall_commands(wait_for: int | None = None) -> list[list[str]]:
+    """The argv steps that remove the helper, run as root.
+
+    `wait_for` is the pid of an app running from the copy: its files (the Xray
+    core among them) are needed until it quits, so only then is the copy
+    removed, unless the helper has been installed again by then.
+    """
+    plist = shlex.quote(str(PLIST_PATH))
+    remove = f"rm -rf {shlex.quote(str(HELPER_APP_DIR))}"
+    if wait_for is not None:
+        remove = (f"(while kill -0 {int(wait_for)} 2>/dev/null; do sleep 2; done; "
+                  f"[ -e {plist} ] || {remove}) >/dev/null 2>&1 &")
+    else:
+        remove += ";"
     script = (
         f"/bin/launchctl bootout system/{shlex.quote(LABEL)} 2>/dev/null; "
-        f"rm -rf {shlex.quote(str(HELPER_APP_DIR))}; "
-        f"rm -f {shlex.quote(str(PLIST_PATH))} {shlex.quote(str(SOCK_PATH))}\n"
+        f"rm -f {plist} {shlex.quote(str(SOCK_PATH))}; "
+        f"{remove}\n"
     )
     return [
         ["osascript", "-e", _admin_script(script)],
@@ -393,9 +421,9 @@ def _recv_all(sock: socket.socket) -> bytes:
     return b"".join(chunks)
 
 
-def _connect(timeout: float = 2.0) -> socket.socket:
+def _connect(timeout: float | None = None) -> socket.socket:
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
+    s.settimeout(REPLY_TIMEOUT if timeout is None else timeout)
     s.connect(str(SOCK_PATH))
     return s
 
@@ -524,7 +552,7 @@ def uninstall() -> bool:
     """Remove the helper: bootout, then delete the plist and socket."""
     if not _is_mac():
         return False
-    for argv in uninstall_commands():
+    for argv in uninstall_commands(os.getpid() if running_from_copy() else None):
         try:
             subprocess.run(argv, capture_output=True, text=True)
         except OSError:
@@ -653,7 +681,7 @@ def _spawn(cmd: list[str]) -> None:
         subprocess.Popen(
             cmd,
             stdin=devnull, stdout=log, stderr=log,
-            env={},  # a clean environment: nothing from the helper rides along
+            env={"PATH": _PATH},  # nothing else from the helper rides along
             start_new_session=True,
         )
     finally:
