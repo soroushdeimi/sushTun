@@ -158,3 +158,15 @@ def test_default_is_yes(win, monkeypatch):
 
 def test_helper_offer_seen_defaults_to_false():
     assert app_settings.DEFAULTS["helper_offer_seen"] is False
+
+
+def test_a_helper_left_behind_by_an_update_is_offered_again_once(win, monkeypatch):
+    _as_macos(monkeypatch, offer=True)
+    monkeypatch.setattr(macos_helper, "installed", lambda: True)
+    win._elevated = True
+    win.settings["helper_offer_seen"] = True  # asked before it was installed
+    win.maybe_offer_macos_helper()
+    first = win._helper_offer
+    assert first is not None and first.text() == "Update the password-free helper?"
+    win.maybe_offer_macos_helper()
+    assert win._helper_offer is first

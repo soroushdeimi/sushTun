@@ -3707,28 +3707,37 @@ class MainWindow(QMainWindow):
 
         Only when the helper is not already healthy (a healthy helper would
         have started this launch without a password), and never again once the
-        user has been asked. A no-op everywhere else.
+        user has been asked. An installed helper left behind by an app update
+        is the exception: it is offered again, once per version. A no-op
+        everywhere else.
         """
         if sys.platform != "darwin" or not self._elevated:
             return
-        if self.settings.get("helper_offer_seen"):
-            return
         from ..core import macos_helper
-        if not macos_helper.should_offer():
+        stale = macos_helper.installed()
+        seen = (self.settings.get("helper_update_seen") == __version__ if stale
+                else self.settings.get("helper_offer_seen"))
+        if seen or not macos_helper.should_offer():
             return
-        self._show_helper_offer()
+        self._show_helper_offer(stale)
 
-    def _show_helper_offer(self) -> None:
+    def _show_helper_offer(self, stale: bool = False) -> None:
         # Non-modal: it must not block the window the user just got past the
         # password prompt for. A reference is kept so the dialog is not
         # garbage-collected while it is open.
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question)
         box.setWindowTitle(tr("sushTun"))
-        box.setText(tr("Skip the password next time?"))
-        box.setInformativeText(tr(
-            "Install a small background helper (one password) so sushTun opens "
-            "without asking again. You can remove it any time."))
+        if stale:
+            box.setText(tr("Update the password-free helper?"))
+            box.setInformativeText(tr(
+                "The helper is from another version of sushTun, so it asked for "
+                "your password again. Updating it takes one password."))
+        else:
+            box.setText(tr("Skip the password next time?"))
+            box.setInformativeText(tr(
+                "Install a small background helper (one password) so sushTun opens "
+                "without asking again. You can remove it any time."))
         yes = box.addButton(tr("Yes"), QMessageBox.AcceptRole)
         box.addButton(tr("No"), QMessageBox.RejectRole)
         box.addButton(tr("Later"), QMessageBox.ActionRole)
@@ -3759,6 +3768,7 @@ class MainWindow(QMainWindow):
 
     def _mark_helper_offer_seen(self) -> None:
         self.settings["helper_offer_seen"] = True
+        self.settings["helper_update_seen"] = __version__
         app_settings.save(self.settings)
 
     def _tour_steps(self) -> list[Step]:

@@ -2084,6 +2084,9 @@ TRANSLATIONS_FA: dict[str, str] = {
     "sushTun can stop your real IP from leaking to AI sites. Recommended for AI accounts: the kill switch, strict mode and the leak check, in Settings → Security. The OS firewall is the strongest layer, but it can cut your internet if something goes wrong. Nothing is protected before you connect or after you disconnect, and Serverless-only always uses your real IP.":
         "sushTun می‌تواند جلوی نشت IP واقعی‌ات به سایت‌های هوش مصنوعی را بگیرد. برای حساب‌های هوش مصنوعی پیشنهاد می‌شود: کیل‌سوئیچ، حالت سخت‌گیرانه و بررسی نشت، در تنظیمات ← امنیت. فایروالِ سیستم قوی‌ترین لایه است، ولی اگر چیزی خراب شود ممکن است اینترنتت را قطع کند. قبل از وصل شدن و بعد از قطع شدن هیچ‌چیز محافظت نمی‌شود، و حالت «فقط سرورلس» همیشه از IP واقعی‌ات استفاده می‌کند.",
     "Skip the password next time?": "بار بعدی گذرواژه را رد کنی؟",
+    "Update the password-free helper?": "کمکیِ بدون‌گذرواژه رو به‌روز کنم؟",
+    "The helper is from another version of sushTun, so it asked for your password again. Updating it takes one password.":
+        "این کمکی مال یه نسخه‌ی دیگه‌ی sushTunه، واسه همین دوباره گذرواژه خواست. به‌روز کردنش فقط یه بار گذرواژه می‌خواد.",
     "Install a small background helper (one password) so sushTun opens without asking again. You can remove it any time.":
         "یک کمکی کوچک در پس‌زمینه نصب کن (یک‌بار گذرواژه) تا sushTun دیگر بدون پرسیدن باز شود. هر وقت خواستی می‌توانی حذفش کنی.",
     "Yes": "بله",

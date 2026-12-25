@@ -223,6 +223,7 @@ DEFAULTS: dict = {
     # been asked "skip the password next time?" (and answered No/Later), the
     # offer is never repeated. macOS installed apps only; a no-op elsewhere.
     "helper_offer_seen": False,
+    "helper_update_seen": "",  # the version whose helper update was offered
     "updates": {
         "check": True,
         "last_check": 0,  # epoch seconds; 0 = never
