@@ -311,6 +311,10 @@ TRANSLATIONS_FA: dict[str, str] = {
         "(دونقطه و فاصله مشکلی ندارد و حذف خواهد شد).",
     "Missing fields": "فیلدهای ناقص",
     "Invalid server": "سرور نادرسته",
+    "Anti-filter: \"{field}\" takes a number or a range like 10-20.":
+        "ضدفیلتر: تو «{field}» یه عدد یا یه بازه مثل 10-20 بنویس.",
+    "Anti-filter: \"Packets\" is tlshello or a range like 1-3.":
+        "ضدفیلتر: «Packets» یا tlshello هست یا یه بازه مثل 1-3.",
     "Saved. These lines are not addresses, so they are ignored: {lines}":
         "ذخیره شد. این خط‌ها نشانی نیستن و نادیده گرفته می‌شن: {lines}",
     "Unknown protocol: {name}": "این پروتکل رو نمی‌شناسم: {name}",

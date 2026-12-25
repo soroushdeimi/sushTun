@@ -613,6 +613,19 @@ class _AntiFilterPage(QWidget):
             },
         }
 
+    def problem(self) -> str | None:
+        """Why Done is refused: a typed value the connection would quietly
+        replace with the default."""
+        bad = coreopts.invalid_anti_filter(self.collect())
+        if bad is None:
+            return None
+        name = {"packets": tr("Packets"), "length": tr("Length"),
+                "interval": tr("Interval"), "noise length": tr("Packet size"),
+                "noise delay": tr("Delay (ms)")}[bad]
+        return tr("Anti-filter: \"{field}\" takes a number or a range like 10-20.",
+                  field=name) if bad != "packets" else tr(
+            "Anti-filter: \"Packets\" is tlshello or a range like 1-3.")
+
     def apply_to(self, target: dict) -> None:
         target["fragment"] = self.collect()["fragment"]
         target["mux"] = self.collect()["mux"]
@@ -2263,7 +2276,8 @@ class SettingsWindow(QDialog):
     def _on_done(self) -> None:
         if self._busy:
             return
-        problem = (self._pages["exits"].problem() or self._pages["hotspot"].problem()
+        problem = (self._pages["anti-filter"].problem()
+                   or self._pages["exits"].problem() or self._pages["hotspot"].problem()
                    or self._pages["forwards"].problem(self._pages["exits"].collect()))
         if problem:
             self._show_status(problem)

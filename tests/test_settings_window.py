@@ -871,3 +871,17 @@ def test_a_hidden_lan_warning_leaves_no_empty_row(qapp, defaults):
     page = _LocalProxyPage(defaults["core"])
     # A row of its own stayed there, blank, while the label inside was hidden.
     assert page.lan_warning.parentWidget().objectName() == "InsetGroup"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("frag_packets", "zz"), ("frag_length", "abc"), ("frag_interval", "10ms"),
+    ("noise_length", "9000"), ("noise_delay", "x"),
+])
+def test_done_refuses_an_anti_filter_value_it_would_not_use(qapp, defaults, field, value):
+    win = SettingsWindow(defaults)
+    page = win._pages["anti-filter"]
+    assert page.problem() is None
+    getattr(page, field).setText(value)
+    win._on_done()
+    assert page.problem() and win._status_label.text() == page.problem()
+    assert not win._busy
