@@ -13,8 +13,8 @@
 - If WARP dies, traffic waits. It does not fall back to your server's address. sushTun says so after about half a minute, and WARP comes back by itself when it can.
 - Press WARP the first time while connected: the account is made through your server.
 - WARP does not work with Multiplexing, with Serverless only, or with a server that has no encryption of its own. sushTun says which one it is.
-- Checked with a real tunnel on a Linux virtual machine: web, DNS over UDP, a direct and a blocked site, WARP cut off and back, and Xray killed with the kill switch on. On a Mac the WARP path itself was run, but not the whole tunnel. Not yet run on Windows.
-- Speed measured on one connection: about 21 to 25 Mbit/s through WARP, about 28 without it.
+- Checked with a real tunnel on a Linux virtual machine: web, DNS over UDP, a direct and a blocked site, WARP cut off and back, and Xray killed with the kill switch on. Also run in the real app on a Mac: the button, the account, WARP on and off, web and UDP. Not yet run on Windows.
+- WARP costs speed, and how much varies. On one connection the installed app gave 12.8 Mbit/s with WARP and 31.6 without it; test runs outside the app gave 21 to 25 against 28.
 
 <!-- fa -->
 
@@ -29,8 +29,8 @@
 - اگه WARP قطع بشه، ترافیک صبر می‌کنه و با آدرس سرورت بیرون نمی‌ره. بعد از حدود نیم دقیقه برنامه بهت می‌گه، و هر وقت WARP برگرده خودش دوباره کار می‌کنه.
 - بار اول وقتی وصلی WARP رو بزن، چون اکانتش از راه سرورت ساخته می‌شه.
 - WARP با Multiplexing، با «فقط سرورلس» و با سروری که خودش رمزنگاری نداره کار نمی‌کنه. برنامه بهت می‌گه مشکل کدومه.
-- با تونل واقعی روی یه ماشین مجازی لینوکس تست شده: وب، DNS روی UDP، سایت مستقیم و مسدود، قطع و وصل شدن WARP، و کشته شدن Xray با kill switch روشن. روی مک فقط خود مسیر WARP اجرا شده، نه کل تونل. روی ویندوز هنوز اجرا نشده.
-- سرعت روی یه اتصال اندازه گرفته شده: با WARP حدود ۲۱ تا ۲۵ مگابیت، بدون WARP حدود ۲۸.
+- با تونل واقعی روی یه ماشین مجازی لینوکس تست شده: وب، DNS روی UDP، سایت مستقیم و مسدود، قطع و وصل شدن WARP، و کشته شدن Xray با kill switch روشن. روی مک هم توی خود برنامه اجرا شده: دکمه، ساختن اکانت، روشن و خاموش کردن WARP، وب و UDP. روی ویندوز هنوز اجرا نشده.
+- WARP سرعت رو کم می‌کنه و مقدارش ثابت نیست. روی یه اتصال، خود برنامه با WARP حدود ۱۲٫۸ مگابیت داد و بدونش ۳۱٫۶. تست‌های بیرون از برنامه ۲۱ تا ۲۵ در برابر ۲۸ بودن.
 
 ## v0.18.0
 
