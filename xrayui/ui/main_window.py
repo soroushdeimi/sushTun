@@ -1951,7 +1951,11 @@ class MainWindow(QMainWindow):
         from ..core import importer
 
         text = str(record.profile.get("conf", "")) if isinstance(record.profile, dict) else ""
-        profile = importer.parse_wg_conf(text)
+        try:
+            profile = importer.parse_wg_conf(text)
+        except ValueError as exc:
+            QMessageBox.warning(self, tr("Add a tunnel"), str(exc))
+            return
         profile.name = record.name or profile.name
         self.store.save(profile)
         if not self.store.active_uid():
