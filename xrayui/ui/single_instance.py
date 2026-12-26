@@ -111,6 +111,9 @@ def notify_running(show: bool = True, name: str = NAME) -> bool:
     if show:
         sock.write(_SHOW)
         sock.waitForBytesWritten(500)
+        # Stay until the listener has read it and hung up: a Windows pipe
+        # drops the line if this process is gone before a busy window looks.
+        sock.waitForDisconnected(5000)
     sock.disconnectFromServer()
     return True
 
@@ -191,3 +194,4 @@ class InstanceServer(QObject):
     def _read(self, sock: QLocalSocket) -> None:
         if bytes(sock.readAll().data()).startswith(_SHOW.strip()):
             self.show_requested.emit()
+            sock.disconnectFromServer()

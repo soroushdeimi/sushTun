@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 import pytest
@@ -48,6 +50,24 @@ def test_a_second_launch_asks_the_running_copy_to_show(qapp, name):
     assert server.is_listening()
     assert single_instance.notify_running(name=name) is True
     assert _pump_until(lambda: shown == [1])
+
+
+def test_a_busy_window_still_gets_the_second_launchs_request(qapp, name):
+    # A second launch is its own process and exits at once. On Windows the
+    # request was lost when the running window looked at the pipe after that.
+    server = single_instance.InstanceServer(name)
+    shown = []
+    server.show_requested.connect(lambda: shown.append(1))
+    code = ("from xrayui.ui import single_instance as s;"
+            f"print(s.notify_running(name={name!r}), flush=True)")
+    launch = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+                              cwd=paths.resource_dir())
+    try:
+        time.sleep(2)  # busy: nothing is read while the launch knocks
+        assert _pump_until(lambda: shown == [1], ms=5000)
+        assert launch.communicate(timeout=10)[0].strip() == "True"
+    finally:
+        launch.kill()
 
 
 def test_a_login_launch_only_checks_and_does_not_pop_the_window(qapp, name):
