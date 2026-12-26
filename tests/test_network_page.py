@@ -438,3 +438,18 @@ def test_copy_address_puts_the_destination_on_the_clipboard(qapp):
     actions = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert actions == [tr("Copy address"), tr("Copy row")]
     page.close()
+
+
+def test_the_window_gives_the_page_the_margins_of_its_neighbours(qapp, monkeypatch):
+    # It was the one page without them: its title and buttons touched the edge.
+    from xrayui.ui.main_window import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_auto_connect_on_startup", lambda self: None)
+    monkeypatch.setattr("xrayui.core.connection.Connection.recover_if_stale",
+                        lambda self, **kw: False)
+    window = MainWindow(elevated=True)
+    try:
+        assert (window.network_page.layout().contentsMargins()
+                == window.routes_page.layout().contentsMargins())
+    finally:
+        window.close()

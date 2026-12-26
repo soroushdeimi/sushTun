@@ -2018,3 +2018,21 @@ def test_a_tunnel_file_that_cannot_be_used_says_why_and_is_not_saved(qapp, tmp_p
     dlg._accept()
     assert said == [parsed.error] and dlg.result_record is None
     dlg.deleteLater()
+
+
+def test_an_empty_tunnel_dialog_says_that_no_file_is_chosen(qapp):
+    # Path() is truthy, so the label read "." until a file was picked.
+    dlg = lane_dialog.LaneDialog()
+    assert dlg.file_label.text() == "No file chosen yet."
+
+
+def test_a_main_server_file_that_cannot_be_one_says_why(window, monkeypatch):
+    # The dialog let it through; the import then raised and nothing was shown.
+    said: list[str] = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning",
+                        lambda *a, **k: said.append(a[2]))
+    record = store_mod.LaneRecord(profile={"conf": "[Interface]\n[Peer]\n"})
+    before = len(window.store.list())
+    window._tunnel_as_main(record)
+    assert said and "PrivateKey" in said[0]
+    assert len(window.store.list()) == before

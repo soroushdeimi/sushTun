@@ -686,7 +686,7 @@ class ChainEditor(QDialog):
             role = tr('Entry') if i == 0 else tr('Exit') if i == len(chain.hops) - 1 else ''
             heading = local_number(i + 1) + (' · ' + role if role else '')
             item.setText(heading + '   ' + self._item(uid).text())
-            individual = chains.validate(chains.Chain(hops=[uid]), self.profiles)[1:]
+            individual = chains.validate(chains.Chain(hops=[uid]), self.profiles, i + 1)[1:]
             if chain.hops.count(uid) > 1:
                 individual.append(tr('This server appears twice.'))
             if individual:

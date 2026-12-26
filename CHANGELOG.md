@@ -6,16 +6,21 @@
 - **Reconnect could leave you disconnected.** With Serverless or WARP switched on for a server that cannot do it, "Reconnect now" first ended the working connection and only then said why it could not connect. It now checks first and keeps you connected.
 - **Mac: the password-free start.** The app it opened could not find the system's network commands, so it could not connect, and it did not know whose clipboard, browser and files to use. After an app update it went back to asking for the password without a word; now it offers to update the helper.
 - **Mac: the keyboard language could not be switched inside sushTun.** The app runs with administrator rights, and macOS offered it the administrator's languages, not yours. It now uses yours. A language you add while sushTun is open appears after you open it again.
+- **Mac: opening Settings could freeze the window for about 5 seconds**, and Security said IPv6 was not covered while the kill switch did cover it. The same mistaken DNS question as in 0.18.4, in another place.
 - **Editing a server could break it.** Opening and saving a server with a cipher or transport the list does not know silently changed it.
 - **Mac:** a window hidden with Cmd+H did not come back from the Dock, and long fields such as an address, a UUID or a key were cut off.
+- **Windows:** every Connect was about 3 seconds slower since 0.18.2, even with the AI lock off. Opening sushTun a second time could show nothing. Persian names of network cards, programs and folders came out as question marks. Win+arrows and dragging to a screen edge did not snap the window, and the selected server was drawn in broken pieces.
+- **Sites on a line:** a Persian domain, an IP address, or an address with a port (example.com:443) had no effect. They work now.
 - Wrong entries are no longer accepted or dropped in silence: a port or address that can never work, lines in Routing that are not addresses, anti-filter values, and tunnel files that cannot be used. sushTun says what is wrong.
 - Smaller ones: the site field on Routes was too narrow to read, "0 B left" for a subscription without a quota, a chain without a name, and hotspot hints on a Mac, which has none.
 
 ### Notes
 - Every page and nearly every setting of the Mac version was gone through in a separate window with made-up servers, in English and Persian.
-- The password-free start was checked by automated tests only, not yet on a real Mac.
+- The password-free start was used on a real Mac: it opened without a password and connected.
+- On a real Windows PC the window was gone through the same way. The real tunnel and Setup were not tested there.
+- On a Linux virtual machine the real tunnel was run: sites and apps on their lines, the Automatic line, 8 reconnects and a killed Xray with the kill switch on, and the AI lock. Every page was opened by mouse; the packages were not installed by hand.
 - The reconnect fix was checked in the installed app on a Mac: with Serverless on for a server that cannot do it, the connection stayed up.
-- The keyboard problem was reproduced on a Mac in a small test window that runs the way sushTun does, and the cure worked there. Keyboards that are input methods, such as Chinese or Japanese, are not covered.
+- Typing in two languages was checked in the installed app on a Mac. Keyboards that are input methods, such as Chinese or Japanese, are not covered.
 
 <!-- fa -->
 
@@ -23,16 +28,21 @@
 - **اتصال دوباره ممکن بود قطعت کنه.** اگه سرورلس یا WARP رو برای سروری روشن می‌کردی که باهاش کار نمی‌کنه، دکمه‌ی اتصال دوباره اول اتصال سالمت رو می‌بست و بعد می‌گفت چرا نمی‌تونه وصل بشه. حالا اول چک می‌کنه و وصل می‌مونی.
 - **مک: شروع بدون رمز.** برنامه‌ای که این‌طوری باز می‌شد دستورهای شبکه‌ی سیستم رو پیدا نمی‌کرد و نمی‌تونست وصل بشه. نمی‌دونست با کلیپ‌بورد، مرورگر و فایل‌های کدوم کاربر کار کنه. بعد از به‌روزرسانی هم بی‌صدا دوباره رمز می‌خواست؛ حالا پیشنهاد می‌ده که به‌روز بشه.
 - **مک: زبان کیبورد توی خود برنامه عوض نمی‌شد.** برنامه با دسترسی مدیر سیستم اجرا می‌شه و مک زبان‌های اون رو بهش می‌داد، نه زبان‌های تو رو. حالا زبان‌های خودت رو داره. اگه وقتی برنامه بازه زبان جدیدی اضافه کنی، بعد از دوباره باز کردنش دیده می‌شه.
+- **مک: باز کردن تنظیمات ممکن بود پنجره رو حدود ۵ ثانیه یخ بزنه**، و بخش امنیت می‌گفت IPv6 پوشش داده نشده، در حالی که kill switch پوششش داده بود. همون پرسش اشتباه DNS که توی 0.18.4 بود، یه جای دیگه.
 - **ویرایش سرور ممکن بود خرابش کنه.** اگه رمزنگاری یا نوع انتقال سرور توی لیست نبود، باز کردن و ذخیره کردنش بی‌صدا عوضش می‌کرد.
 - **مک:** پنجره‌ای که با Cmd+H مخفی می‌شد از Dock برنمی‌گشت، و فیلدهای بلند مثل آدرس، UUID و کلید نصفه دیده می‌شدن.
+- **ویندوز:** از 0.18.2 هر اتصال حدود ۳ ثانیه کندتر شده بود، حتی با قفل AI خاموش. باز کردن دوباره‌ی برنامه ممکن بود هیچی نشون نده. اسم‌های فارسی کارت شبکه، برنامه‌ها و پوشه‌ها علامت سؤال می‌شدن. پنجره با Win+فلش و کشیدن به لبه‌ی صفحه نمی‌چسبید و سرور انتخاب‌شده تیکه‌تیکه دیده می‌شد.
+- **سایت‌ها روی خط:** دامنه‌ی فارسی، آدرس IP یا آدرس با پورت (example.com:443) اثری نداشت. حالا کار می‌کنن.
 - چیزهای اشتباه دیگه بی‌صدا قبول یا حذف نمی‌شن: پورت یا آدرسی که هیچ‌وقت کار نمی‌کنه، خط‌هایی توی مسیریابی که آدرس نیستن، مقدارهای ضدفیلتر و فایل تونلی که قابل استفاده نیست. برنامه می‌گه مشکل چیه.
 - ریزترها: فیلد سایت توی صفحه‌ی مسیرها اون‌قدر باریک بود که خونده نمی‌شد، «۰ بایت مونده» برای اشتراک بدون سقف، زنجیره‌ی بی‌اسم، و راهنمای هات‌اسپات روی مک که اصلاً نداره.
 
 ### نکته‌ها
 - همه‌ی صفحه‌ها و تقریباً همه‌ی تنظیمات نسخه‌ی مک توی یه پنجره‌ی جدا با سرورهای ساختگی، فارسی و انگلیسی، بررسی شدن.
-- شروع بدون رمز فقط با تست خودکار چک شده و هنوز روی مک واقعی اجرا نشده.
+- شروع بدون رمز روی یه مک واقعی استفاده شد: بدون رمز باز شد و وصل شد.
+- روی یه ویندوز واقعی هم پنجره‌ی برنامه همین‌طوری بررسی شد. تونل واقعی و نصب‌کننده اون‌جا تست نشدن.
+- روی یه ماشین مجازی لینوکس تونل واقعی اجرا شد: سایت‌ها و برنامه‌ها روی خط خودشون، خط خودکار، ۸ بار اتصال دوباره و کشته شدن Xray با kill switch روشن، و قفل AI. همه‌ی صفحه‌ها با موس باز شدن؛ بسته‌های نصب دستی نصب نشدن.
 - اصلاح اتصال دوباره توی برنامه‌ی نصب‌شده روی مک چک شد: سرورلس برای سروری روشن بود که باهاش کار نمی‌کنه و اتصال وصل موند.
-- مشکل کیبورد روی مک، توی یه پنجره‌ی آزمایشی که مثل sushTun اجرا می‌شه تکرار شد و راه‌حل همون‌جا جواب داد. زبان‌هایی مثل چینی و ژاپنی که روش ورودی جدا دارن رو شامل نمی‌شه.
+- نوشتن به دو زبان توی برنامه‌ی نصب‌شده روی مک چک شد. زبان‌هایی مثل چینی و ژاپنی که روش ورودی جدا دارن رو شامل نمی‌شه.
 
 ## v0.18.5
 

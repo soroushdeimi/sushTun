@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 from . import proc
 from ._firewall_common import complement_ranges, split_ips
@@ -76,6 +77,14 @@ def _exists(name: str) -> bool:
     return r.returncode == 0 and name.lower() in r.stdout.lower()
 
 
+def _existing(names: list[str]) -> list[str]:
+    """The rules of `names` that exist. Side by side: one netsh takes ~0.1 s,
+    and a connect with the lock off asks about every possible name."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return [name for name, there in zip(names, pool.map(_exists, names), strict=True)
+                if there]
+
+
 def apply(ips: list[str], tun: str | None) -> None:
     """Install or update the AI lock firewall rules.
 
@@ -102,9 +111,8 @@ def apply(ips: list[str], tun: str | None) -> None:
     new_gen = "b" if active_gen == "a" else "a"
 
     # First, delete any leftover rules in the new generation (so names don't duplicate).
-    for name in _rule_names(new_gen):
-        if _exists(name):
-            proc.run(_delete_argv(name))
+    for name in _existing(_rule_names(new_gen)):
+        proc.run(_delete_argv(name))
 
     new_rules = []
 
@@ -135,9 +143,8 @@ def apply(ips: list[str], tun: str | None) -> None:
             added_names.append(name)
 
         # Success: delete the OLD generation's rules (the one that was active before).
-        for name in _rule_names(active_gen):
-            if _exists(name):
-                proc.run(_delete_argv(name))
+        for name in _existing(_rule_names(active_gen)):
+            proc.run(_delete_argv(name))
 
     except AiLockError:
         # Rollback: delete the rules we just added.
@@ -155,11 +162,10 @@ def remove() -> list[str]:
         return []
 
     warnings = []
-    for name in _all_rule_names():
-        if _exists(name):
-            result = proc.run(_delete_argv(name))
-            if result.returncode != 0:
-                warnings.append(f"could not remove firewall rule {name}")
+    for name in _existing(_all_rule_names()):
+        result = proc.run(_delete_argv(name))
+        if result.returncode != 0:
+            warnings.append(f"could not remove firewall rule {name}")
 
     return warnings
 
@@ -169,4 +175,4 @@ def is_active() -> bool:
     if not supported():
         return False
 
-    return any(_exists(name) for name in _all_rule_names())
+    return bool(_existing(_all_rule_names()))

@@ -76,7 +76,8 @@ def _display_name(profile: Profile | None) -> str:
     return (profile.name if profile is not None and profile.name else tr("Missing server"))
 
 
-def validate(chain: Chain, profiles: Iterable[Profile] | Mapping[str, Profile]) -> list[str]:
+def validate(chain: Chain, profiles: Iterable[Profile] | Mapping[str, Profile],
+             first_hop: int = 1) -> list[str]:
     problems = []
     if not _valid_uid(chain.uid):
         problems.append(tr("The chain has an invalid ID."))
@@ -87,7 +88,7 @@ def validate(chain: Chain, profiles: Iterable[Profile] | Mapping[str, Profile]) 
     known = _profile_map(profiles)
     seen = set()
     previous_network = ""
-    for index, uid in enumerate(chain.hops, 1):
+    for index, uid in enumerate(chain.hops, first_hop):
         if not _valid_uid(uid):
             problems.append(tr("Hop {hop} has an invalid profile ID.", hop=index))
             continue

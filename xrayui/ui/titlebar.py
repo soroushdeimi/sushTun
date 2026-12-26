@@ -5,6 +5,8 @@ native title bar, which already looks like this.
 """
 from __future__ import annotations
 
+import ctypes
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QWidget
@@ -19,6 +21,31 @@ _COLORS = {
 }
 _INACTIVE = ("#4b4e54", "#3f4247")
 _DIAMETER = 12.0
+
+_GWL_STYLE = -16
+_WS_THICKFRAME = 0x00040000
+_WM_NCCALCSIZE = 0x0083
+
+
+def allow_snap(hwnd: int) -> None:
+    """Give a frameless window the frame style Windows snaps by (Win+arrows,
+    dragging to a screen edge). keeps_frame_as_client() stops it being drawn."""
+    user32 = ctypes.windll.user32
+    style = user32.GetWindowLongW(hwnd, _GWL_STYLE)
+    if style & _WS_THICKFRAME:
+        return
+    user32.SetWindowLongW(hwnd, _GWL_STYLE, style | _WS_THICKFRAME)
+    # NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED
+    user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+
+
+def keeps_frame_as_client(message: int) -> bool:
+    """True for the message that asks how much of the window is frame: the
+    answer "none" is what keeps the window looking frameless."""
+    from ctypes import wintypes
+
+    msg = wintypes.MSG.from_address(message)
+    return msg.message == _WM_NCCALCSIZE and bool(msg.wParam)
 
 
 class TrafficLight(QAbstractButton):

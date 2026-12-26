@@ -101,6 +101,15 @@ def _endpoint_error(p: Profile) -> str:
     if "://" in p.address or any(c.isspace() or c == "/" for c in p.address):
         return tr("The address is only the server's name or IP, "
                   "without http:// or spaces.")
+    if ":" in p.address:  # only an IPv6 address has one; a port has its own box
+        host = p.address
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return tr("The address is only the server's name or IP, "
+                      "without http:// or spaces.")
     return ""
 
 
