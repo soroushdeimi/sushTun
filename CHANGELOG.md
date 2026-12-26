@@ -5,6 +5,7 @@
 ### Fixed
 - **Reconnect could leave you disconnected.** With Serverless or WARP switched on for a server that cannot do it, "Reconnect now" first ended the working connection and only then said why it could not connect. It now checks first and keeps you connected.
 - **Mac: the password-free start.** The app it opened could not find the system's network commands, so it could not connect, and it did not know whose clipboard, browser and files to use. After an app update it went back to asking for the password without a word; now it offers to update the helper.
+- **Mac: the keyboard language could not be switched inside sushTun.** The app runs with administrator rights, and macOS offered it the administrator's languages, not yours. It now uses yours. A language you add while sushTun is open appears after you open it again.
 - **Editing a server could break it.** Opening and saving a server with a cipher or transport the list does not know silently changed it.
 - **Mac:** a window hidden with Cmd+H did not come back from the Dock, and long fields such as an address, a UUID or a key were cut off.
 - Wrong entries are no longer accepted or dropped in silence: a port or address that can never work, lines in Routing that are not addresses, anti-filter values, and tunnel files that cannot be used. sushTun says what is wrong.
@@ -13,13 +14,15 @@
 ### Notes
 - Every page and nearly every setting of the Mac version was gone through in a separate window with made-up servers, in English and Persian.
 - The password-free start was checked by automated tests only, not yet on a real Mac.
-- A user reports that the keyboard language cannot be changed while the app runs on a Mac. We could not reproduce it, and it is still open.
+- The reconnect fix was checked in the installed app on a Mac: with Serverless on for a server that cannot do it, the connection stayed up.
+- The keyboard problem was reproduced on a Mac in a small test window that runs the way sushTun does, and the cure worked there. Keyboards that are input methods, such as Chinese or Japanese, are not covered.
 
 <!-- fa -->
 
 ### چی درست شده
 - **اتصال دوباره ممکن بود قطعت کنه.** اگه سرورلس یا WARP رو برای سروری روشن می‌کردی که باهاش کار نمی‌کنه، دکمه‌ی اتصال دوباره اول اتصال سالمت رو می‌بست و بعد می‌گفت چرا نمی‌تونه وصل بشه. حالا اول چک می‌کنه و وصل می‌مونی.
 - **مک: شروع بدون رمز.** برنامه‌ای که این‌طوری باز می‌شد دستورهای شبکه‌ی سیستم رو پیدا نمی‌کرد و نمی‌تونست وصل بشه. نمی‌دونست با کلیپ‌بورد، مرورگر و فایل‌های کدوم کاربر کار کنه. بعد از به‌روزرسانی هم بی‌صدا دوباره رمز می‌خواست؛ حالا پیشنهاد می‌ده که به‌روز بشه.
+- **مک: زبان کیبورد توی خود برنامه عوض نمی‌شد.** برنامه با دسترسی مدیر سیستم اجرا می‌شه و مک زبان‌های اون رو بهش می‌داد، نه زبان‌های تو رو. حالا زبان‌های خودت رو داره. اگه وقتی برنامه بازه زبان جدیدی اضافه کنی، بعد از دوباره باز کردنش دیده می‌شه.
 - **ویرایش سرور ممکن بود خرابش کنه.** اگه رمزنگاری یا نوع انتقال سرور توی لیست نبود، باز کردن و ذخیره کردنش بی‌صدا عوضش می‌کرد.
 - **مک:** پنجره‌ای که با Cmd+H مخفی می‌شد از Dock برنمی‌گشت، و فیلدهای بلند مثل آدرس، UUID و کلید نصفه دیده می‌شدن.
 - چیزهای اشتباه دیگه بی‌صدا قبول یا حذف نمی‌شن: پورت یا آدرسی که هیچ‌وقت کار نمی‌کنه، خط‌هایی توی مسیریابی که آدرس نیستن، مقدارهای ضدفیلتر و فایل تونلی که قابل استفاده نیست. برنامه می‌گه مشکل چیه.
@@ -28,7 +31,8 @@
 ### نکته‌ها
 - همه‌ی صفحه‌ها و تقریباً همه‌ی تنظیمات نسخه‌ی مک توی یه پنجره‌ی جدا با سرورهای ساختگی، فارسی و انگلیسی، بررسی شدن.
 - شروع بدون رمز فقط با تست خودکار چک شده و هنوز روی مک واقعی اجرا نشده.
-- یه کاربر گفته وقتی برنامه روی مک بازه، زبان کیبورد عوض نمی‌شه. ما نتونستیم تکرارش کنیم و هنوز بازه.
+- اصلاح اتصال دوباره توی برنامه‌ی نصب‌شده روی مک چک شد: سرورلس برای سروری روشن بود که باهاش کار نمی‌کنه و اتصال وصل موند.
+- مشکل کیبورد روی مک، توی یه پنجره‌ی آزمایشی که مثل sushTun اجرا می‌شه تکرار شد و راه‌حل همون‌جا جواب داد. زبان‌هایی مثل چینی و ژاپنی که روش ورودی جدا دارن رو شامل نمی‌شه.
 
 ## v0.18.5
 
