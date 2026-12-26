@@ -69,7 +69,7 @@ from ..core.lanes import store as lane_store_mod
 from ..core.profiles import Profile, ProfileStore
 from ..core.xray import is_xray_running
 from ..i18n import ltr, tr
-from . import clipboard_bridge, routes_state, server_actions
+from . import clipboard_bridge, routes_state, server_actions, titlebar
 from .dns_dialog import DnsDialog
 from .doctor_dialog import DoctorDialog
 from .flags import flag_pixmap
@@ -4556,6 +4556,8 @@ class MainWindow(QMainWindow):
             self._handle = self.windowHandle()
             if self._handle is not None:
                 self._handle.installEventFilter(self)
+        if self._frameless and sys.platform == "win32":
+            titlebar.allow_snap(int(self.winId()))
         self._apply_polling_policy()
         self._refresh_status()
         if self._place_ask:
@@ -4600,6 +4602,12 @@ class MainWindow(QMainWindow):
             if edges and self._handle.startSystemResize(edges):
                 return True
         return super().eventFilter(obj, event)
+
+    def nativeEvent(self, event_type, message):  # noqa: N802
+        if (self._frameless and sys.platform == "win32"
+                and titlebar.keeps_frame_as_client(int(message))):
+            return True, 0
+        return False, 0  # QWidget's own answer
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
