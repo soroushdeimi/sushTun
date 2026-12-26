@@ -31,6 +31,9 @@ def main() -> int:
     if not elevate.is_admin() and elevate.relaunch_as_admin():
         return 0  # elevated instance takes over
     paths.ensure_dirs()
+    if sys.platform == "darwin":
+        from xrayui.core import mac_keyboard
+        mac_keyboard.adopt_users_layouts()
     from xrayui.ui.app import run
     return run(argv, elevated=elevate.is_admin(), autostart=autostart)
 

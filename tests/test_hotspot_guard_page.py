@@ -776,3 +776,10 @@ def test_a_failed_restart_says_the_hotspot_could_not_start_again(qapp, defaults,
     assert "could not start again" in page._failure.text()
     assert "NetworkManager refused the hotspot profile" in page._failure.text()
     assert win.result() == 0
+
+
+def test_macos_says_nothing_about_windows(qapp, defaults, monkeypatch):
+    monkeypatch.setattr(sw.sys, "platform", "darwin")
+    page = sw._HotspotPage(defaults)
+    assert not [lab.text() for lab in page.findChildren(QLabel)
+                if "Windows" in lab.text() and not lab.isHidden()]

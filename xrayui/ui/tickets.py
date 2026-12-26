@@ -70,6 +70,7 @@ GRIP_DOT = 2.0              # px
 GRIP_STEP = 5               # px
 NOTE_PX = 11                # px: the sentence under a greyed app's name
 SEARCH_WIDTH = 150          # px
+ADDRESS_WIDTH = 260  # enough to read the site being typed
 
 
 def _name_font(base: QFont) -> QFont:
@@ -376,6 +377,8 @@ class TicketStrip(QWidget):
         self.address.setLayoutDirection(Qt.LeftToRight)
         self.address.setFixedHeight(TICKET_HEIGHT)
         self.address.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        # The tickets beside it take the row, leaving room for four letters.
+        self.address.setMinimumWidth(ADDRESS_WIDTH)
         self.address.setVisible(False)
         self.address.returnPressed.connect(self._commit_address)
         self.address.textChanged.connect(self._on_address_text)

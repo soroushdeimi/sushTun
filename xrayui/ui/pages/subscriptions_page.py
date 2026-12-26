@@ -19,6 +19,7 @@ from ...i18n import ltr, tr
 from ..help import set_help
 from ..mac import IconButton
 from ..subscription_panel import _ago, _bar_color
+from ..theme import LINE
 
 
 class _PageSubscriptionRow(QFrame):
@@ -175,7 +176,9 @@ class _SidebarSubRow(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         name = QLabel(sub.name)
-        amount = QLabel(ltr(tr("{amount} left", amount=human_bytes(sub.usage.remaining))))
+        # A provider that reports no quota has no amount: not "0 B left".
+        amount = QLabel(ltr(tr("{amount} left", amount=human_bytes(sub.usage.remaining)))
+                        if sub.usage.total else "")
         amount.setObjectName("Muted")
         top.addWidget(name)
         top.addStretch(1)
@@ -184,7 +187,7 @@ class _SidebarSubRow(QWidget):
 
         bar = QFrame()
         bar.setFixedHeight(5)
-        color = _bar_color(sub.usage.percent_left)
+        color = _bar_color(sub.usage.percent_left) if sub.usage.total else LINE
         bar.setStyleSheet(
             f"QFrame{{background:{color};border:none;border-radius:2px;}}"
         )

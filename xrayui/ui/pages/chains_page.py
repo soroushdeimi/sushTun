@@ -650,7 +650,8 @@ class ChainEditor(QDialog):
         return item
 
     def result_chain(self):
-        return chains.Chain(uid=self.chain.uid, name=self.name.text().strip(),
+        # Like a server without a name: never a card with an empty title.
+        return chains.Chain(uid=self.chain.uid, name=self.name.text().strip() or "Chain",
                             hops=[self.path.item(i).data(Qt.UserRole) for i in range(self.path.count())])
 
     def add_hop(self):

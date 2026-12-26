@@ -613,6 +613,19 @@ class _AntiFilterPage(QWidget):
             },
         }
 
+    def problem(self) -> str | None:
+        """Why Done is refused: a typed value the connection would quietly
+        replace with the default."""
+        bad = coreopts.invalid_anti_filter(self.collect())
+        if bad is None:
+            return None
+        name = {"packets": tr("Packets"), "length": tr("Length"),
+                "interval": tr("Interval"), "noise length": tr("Packet size"),
+                "noise delay": tr("Delay (ms)")}[bad]
+        return tr("Anti-filter: \"{field}\" takes a number or a range like 10-20.",
+                  field=name) if bad != "packets" else tr(
+            "Anti-filter: \"Packets\" is tlshello or a range like 1-3.")
+
     def apply_to(self, target: dict) -> None:
         target["fragment"] = self.collect()["fragment"]
         target["mux"] = self.collect()["mux"]
@@ -1062,9 +1075,12 @@ class _HotspotPage(QWidget):
         layout.addWidget(self._failure)
 
         if not self._linux:
+            # No switch outside Linux; the saved setting is still carried
+            # through by collect().
+            if not self._win:
+                return
             # Windows NATs its clients itself and it is unproven that Windows
-            # Firewall sees that traffic: one honest sentence, no switch. The
-            # saved setting is still carried through by collect().
+            # Firewall sees that traffic: one honest sentence.
             note = QLabel(tr("Windows shares the hotspot itself, and it is not known "
                              "whether its firewall can see that traffic, so the "
                              "protection is Linux only."))
@@ -1580,7 +1596,7 @@ class _LocalProxyPage(QWidget):
         self.lan_warning.setObjectName("Muted")
         self.lan_warning.setWordWrap(True)
         self.lan_warning.setVisible(False)
-        group.add_row("", self.lan_warning)
+        group.add_note(self.lan_warning)
 
         self.allow_lan.toggled.connect(self._sync_lan_warning)
         self.lan_user.textChanged.connect(self._sync_lan_warning)
@@ -2260,7 +2276,8 @@ class SettingsWindow(QDialog):
     def _on_done(self) -> None:
         if self._busy:
             return
-        problem = (self._pages["exits"].problem() or self._pages["hotspot"].problem()
+        problem = (self._pages["anti-filter"].problem()
+                   or self._pages["exits"].problem() or self._pages["hotspot"].problem()
                    or self._pages["forwards"].problem(self._pages["exits"].collect()))
         if problem:
             self._show_status(problem)

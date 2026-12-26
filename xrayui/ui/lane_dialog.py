@@ -389,6 +389,11 @@ class LaneDialog(QDialog):
             self.use_box.setVisible(parsed.kind == KIND_WIREGUARD
                                     and self._record is None)
             self._fill_ranges(None)
+        else:
+            # Nothing of an earlier file may stay beside the refusal.
+            self._fill_ranges(None)
+            self.no_ranges.hide()
+            self.use_box.setVisible(False)
         self._show_notes()
 
     # -- the ranges -------------------------------------------------------
@@ -438,6 +443,10 @@ class LaneDialog(QDialog):
     def _show_notes(self) -> None:
         """What the file held that this lane does not use, in plain words.
         No key and no password is ever in any of these strings."""
+        if self._parsed.error:
+            self.notes_label.setText(self._parsed.error)
+            self.notes_label.setVisible(True)
+            return
         notes: list[str] = list(self._parsed.problems)
         notes.extend(self._parsed.notes)
         for key, why in self._parsed.dropped:
@@ -484,6 +493,9 @@ class LaneDialog(QDialog):
                 and self._parsed.kind == KIND_WIREGUARD)
 
     def _accept(self) -> None:
+        if self._parsed.error:
+            QMessageBox.warning(self, tr("Add a tunnel"), self._parsed.error)
+            return
         record = self.result()
         if record is None:
             QMessageBox.warning(self, tr("Add a tunnel"),

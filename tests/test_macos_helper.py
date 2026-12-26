@@ -10,11 +10,15 @@ from __future__ import annotations
 import errno
 import json
 import os
+import plistlib
 import shlex
+import shutil
 import socket
 import stat
+import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -351,7 +355,7 @@ def test_the_launch_command_runs_the_hardened_copy_in_the_users_session(monkeypa
     monkeypatch.setattr(os.path, "exists", lambda p: p == "/bin/launchctl")
     cmd = h._launch_command(501, ["--session-env=LANG=en"])
     assert cmd == ["/bin/launchctl", "asuser", "501", str(h.HELPER_APP_EXE),
-                   "--session-env=LANG=en"]
+                   "--session-env=LANG=en", "--session-env=SUDO_UID=501"]
 
 
 def test_the_launch_command_has_no_wrapper_for_root(monkeypatch):
@@ -363,7 +367,8 @@ def test_the_launch_command_has_no_wrapper_for_root(monkeypatch):
 def test_the_launch_command_has_no_wrapper_without_launchctl(monkeypatch):
     monkeypatch.setattr(h, "_LAUNCHCTL", "/bin/launchctl")
     monkeypatch.setattr(os.path, "exists", lambda p: False)
-    assert h._launch_command(501, []) == [str(h.HELPER_APP_EXE)]
+    assert h._launch_command(501, []) == [str(h.HELPER_APP_EXE),
+                                          "--session-env=SUDO_UID=501"]
 
 
 # -- real unix socket: client <-> helper in-process --------------------------
@@ -785,3 +790,131 @@ def test_the_helper_flags_are_macos_only(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(sys, "argv", ["sushtun", "--helper"])
     assert app_main._helper_flag() is None  # other OSes are untouched
+
+
+# -- what the started app needs ----------------------------------------------
+
+def test_the_started_app_learns_who_the_user_is(monkeypatch):
+    monkeypatch.setattr(elevate, "IS_MAC", True)
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    cmd = h._launch_command(501, [])
+    elevate.apply_session_env(cmd)
+    assert os.environ.get("SUDO_UID") == "501"
+    monkeypatch.delenv("SUDO_UID")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS tools")
+def test_the_started_app_finds_the_network_tools(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(h.subprocess, "Popen", lambda cmd, **kw: seen.update(kw))
+    monkeypatch.setattr(h, "HELPER_LOG", str(tmp_path / "helper.log"))
+    h._spawn(["x"])
+    for tool in ("route", "ifconfig", "networksetup", "netstat", "scutil", "pfctl"):
+        assert shutil.which(tool, path=seen["env"].get("PATH", os.defpath)), tool
+
+
+def test_a_daemon_that_takes_a_few_seconds_to_start_is_waited_for(monkeypatch):
+    path = _next_sock()
+    path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+
+    def slow():
+        conn, _ = server.accept()
+        time.sleep(3)
+        conn.recv(4096)
+        conn.sendall(json.dumps({"op": "pong", "version": h.__version__}).encode())
+        conn.close()
+        server.close()
+
+    threading.Thread(target=slow, daemon=True).start()
+    monkeypatch.setattr(h, "SOCK_PATH", path)
+    with h.starting():
+        assert h.healthy()
+    path.unlink(missing_ok=True)
+
+
+# -- running from the helper's own copy --------------------------------------
+
+def test_uninstall_from_the_copy_keeps_its_files_until_the_app_quits(tmp_path, monkeypatch):
+    copy = tmp_path / "copy.app"
+    copy.mkdir()
+    plist = tmp_path / "helper.plist"
+    monkeypatch.setattr(h, "HELPER_APP_DIR", copy)
+    monkeypatch.setattr(h, "PLIST_PATH", plist)
+    monkeypatch.setattr(h, "SOCK_PATH", tmp_path / "helper.sock")
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        script = h.uninstall_commands(wait_for=app.pid)[0][2]
+        script = script.split('do shell script "', 1)[1].rsplit('" with admin', 1)[0]
+        script = script.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+        script = script.replace("/bin/launchctl", "true")
+        subprocess.run(["/bin/sh", "-c", script], check=True, timeout=10)
+        time.sleep(0.5)
+        assert copy.exists()
+    finally:
+        app.kill()
+        app.wait()
+    deadline = time.monotonic() + 10
+    while copy.exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert not copy.exists()
+
+
+def test_start_at_login_opens_the_installed_app_not_the_helpers_copy(monkeypatch):
+    from xrayui.core import autostart
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(h.HELPER_APP_EXE))
+    program = plistlib.loads(autostart.mac_agent_bytes())["ProgramArguments"]
+    assert program[0] == "/Applications/sushTun.app/Contents/MacOS/sushtun"
+
+
+# -- a daemon that never answers ---------------------------------------------
+
+@pytest.fixture
+def silent_daemon(monkeypatch):
+    """What launchd gives for a daemon that hangs: the connect works, no reply."""
+    path = _next_sock()
+    path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(8)
+    monkeypatch.setattr(h, "SOCK_PATH", path)
+    monkeypatch.setattr(h, "REPLY_TIMEOUT", 0.3)
+    monkeypatch.setattr(h, "START_TIMEOUT", 0.6, raising=False)
+    yield
+    server.close()
+    path.unlink(missing_ok=True)
+
+
+def _timed(call):
+    began = time.monotonic()
+    result = call()
+    return result, time.monotonic() - began
+
+
+def test_a_silent_daemon_falls_back_to_the_password_within_the_limit(silent_daemon,
+                                                                     monkeypatch):
+    from xrayui import paths
+    monkeypatch.setattr(paths, "installed", lambda: True)
+    started, took = _timed(elevate._relaunch_macos_via_helper)
+    assert started is False and 0.5 < took < 1.0
+
+
+def test_ping_and_launch_share_one_limit(silent_daemon):
+    def both():
+        with h.starting():
+            h.ping()
+            with pytest.raises(h.Refusal):
+                h.launch([])
+
+    assert _timed(both)[1] < 1.0
+
+
+def test_the_window_does_not_wait_long_for_a_silent_daemon(silent_daemon, monkeypatch):
+    from xrayui import paths
+    monkeypatch.setattr(h, "_is_mac", lambda: True)
+    monkeypatch.setattr(paths, "installed", lambda: True)
+    offer, took = _timed(h.should_offer)
+    assert offer is True and took < 0.55

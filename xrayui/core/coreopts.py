@@ -49,6 +49,25 @@ def fragment_eligible(profile: Profile) -> bool:
     return profile.security in ("tls", "reality")
 
 
+def invalid_anti_filter(core_cfg: dict) -> str | None:
+    """The first typed anti-filter value that would be replaced by its default,
+    as "field" or None. Empty fields mean the default and are fine."""
+    frag = core_cfg.get("fragment") or {}
+    noise = core_cfg.get("udp_noise") or {}
+    packets = str(frag.get("packets") or "").strip()
+    if packets and not _PACKETS_RE.match(packets):
+        return "packets"
+    for key in ("length", "interval"):
+        value = str(frag.get(key) or "").strip()
+        if value and not _RANGE_RE.match(value):
+            return key
+    for key, low, high in (("length", 1, 1200), ("delay", 0, 1000)):
+        value = str(noise.get(key) or "").strip()
+        if value and _range(value, low, high) is None:
+            return f"noise {key}"
+    return None
+
+
 def build_fragment_mask(cfg: dict) -> dict:
     """The fragment mask object. A bad field falls back to the documented
     default rather than failing the whole thing -- a typo in settings.json

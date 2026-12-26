@@ -9,6 +9,7 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -31,6 +32,14 @@ _POPUP_BG = "#3a3a3d"         # .popup / .tbtn.box background
 _POPUP_LINE = "#48484c"       # .popup / .tbtn.box border
 _SELECTED_BG = QColor(255, 255, 255, 26)   # rgba(255,255,255,0.10) checked row
 _HOVER_BG = QColor(255, 255, 255, 15)      # rgba(255,255,255,0.06) hover row
+
+
+def form_layout(parent=None) -> QFormLayout:
+    """A form whose fields fill the row. macOS keeps them at their size hint,
+    which cuts an address, a UUID or a key off in the middle."""
+    form = QFormLayout(parent)
+    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+    return form
 
 
 class Switch(QAbstractButton):
@@ -142,6 +151,11 @@ class InsetGroup(QFrame):
 
         self._rows.addWidget(row)
         return row
+
+    def add_note(self, note: QLabel) -> None:
+        """A line under the rows that takes no room while it is hidden."""
+        note.setContentsMargins(12, 0, 12, 8)
+        self._rows.addWidget(note)
 
 
 class SidebarItem(QAbstractButton):

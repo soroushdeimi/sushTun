@@ -750,6 +750,9 @@ class MainWindow(QMainWindow):
         self.alert_banner = AlertBanner()
         self.step_label = QLabel("")
         self.step_label.setObjectName("Muted")
+        # In line with the page under it, and a long error wraps, not clips.
+        self.step_label.setContentsMargins(16, 0, 16, 0)
+        self.step_label.setWordWrap(True)
 
         # alias for _on_conn_done / _reconnect_now / tests
         self.btn_connect = self.status_card.btn_connect
@@ -1163,7 +1166,7 @@ class MainWindow(QMainWindow):
         self.act_hide = QAction(tr("Hide sushTun"), self)
         self.act_hide.setMenuRole(QAction.ApplicationSpecificRole)
         self.act_hide.setShortcut(QKeySequence("Ctrl+H"))  # Cmd+H on macOS
-        self.act_hide.triggered.connect(self.hide)
+        self.act_hide.triggered.connect(self._hide_window)
         self.act_quit = QAction(tr("Quit sushTun"), self)
         self.act_quit.setMenuRole(QAction.QuitRole)
         self.act_quit.setShortcut(QKeySequence.Quit)
@@ -1273,6 +1276,10 @@ class MainWindow(QMainWindow):
                 widget.del_()
             else:
                 widget.textCursor().removeSelectedText()
+
+    def _hide_window(self) -> None:
+        self.hide()
+        self._hidden_to_tray = True  # so a Dock click brings it back
 
     def _show_window(self) -> None:
         self._hidden_to_tray = False
@@ -3703,28 +3710,37 @@ class MainWindow(QMainWindow):
 
         Only when the helper is not already healthy (a healthy helper would
         have started this launch without a password), and never again once the
-        user has been asked. A no-op everywhere else.
+        user has been asked. An installed helper left behind by an app update
+        is the exception: it is offered again, once per version. A no-op
+        everywhere else.
         """
         if sys.platform != "darwin" or not self._elevated:
             return
-        if self.settings.get("helper_offer_seen"):
-            return
         from ..core import macos_helper
-        if not macos_helper.should_offer():
+        stale = macos_helper.installed()
+        seen = (self.settings.get("helper_update_seen") == __version__ if stale
+                else self.settings.get("helper_offer_seen"))
+        if seen or not macos_helper.should_offer():
             return
-        self._show_helper_offer()
+        self._show_helper_offer(stale)
 
-    def _show_helper_offer(self) -> None:
+    def _show_helper_offer(self, stale: bool = False) -> None:
         # Non-modal: it must not block the window the user just got past the
         # password prompt for. A reference is kept so the dialog is not
         # garbage-collected while it is open.
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question)
         box.setWindowTitle(tr("sushTun"))
-        box.setText(tr("Skip the password next time?"))
-        box.setInformativeText(tr(
-            "Install a small background helper (one password) so sushTun opens "
-            "without asking again. You can remove it any time."))
+        if stale:
+            box.setText(tr("Update the password-free helper?"))
+            box.setInformativeText(tr(
+                "The helper is from another version of sushTun, so it asked for "
+                "your password again. Updating it takes one password."))
+        else:
+            box.setText(tr("Skip the password next time?"))
+            box.setInformativeText(tr(
+                "Install a small background helper (one password) so sushTun opens "
+                "without asking again. You can remove it any time."))
         yes = box.addButton(tr("Yes"), QMessageBox.AcceptRole)
         box.addButton(tr("No"), QMessageBox.RejectRole)
         box.addButton(tr("Later"), QMessageBox.ActionRole)
@@ -3755,9 +3771,16 @@ class MainWindow(QMainWindow):
 
     def _mark_helper_offer_seen(self) -> None:
         self.settings["helper_offer_seen"] = True
+        self.settings["helper_update_seen"] = __version__
         app_settings.save(self.settings)
 
     def _tour_steps(self) -> list[Step]:
+        # Where this system cannot share a hotspot (macOS), do not offer one.
+        sharing = [Step(tr("Hotspot"),
+                        tr("Share the tunnel with your phone: turn this on and join your "
+                           "computer's Wi-Fi hotspot."),
+                        lambda: self.sidebar._hotspot_row, PAGE_SERVERS)
+                   ] if hotspot.supported() else []
         return [
             Step(tr("Welcome to sushTun"),
                  tr("sushTun sends your computer's internet through a server you "
@@ -3791,10 +3814,7 @@ class MainWindow(QMainWindow):
                  tr("Put servers in a row so your traffic hops through each one. "
                     "Test tells you where you exit and which link breaks."),
                  lambda: self.sidebar.item_chains, PAGE_SERVERS),
-            Step(tr("Hotspot"),
-                 tr("Share the tunnel with your phone: turn this on and join your "
-                    "computer's Wi-Fi hotspot."),
-                 lambda: self.sidebar._hotspot_row, PAGE_SERVERS),
+            *sharing,
             Step(tr("Protect your real IP"),
                  tr("sushTun can stop your real IP from leaking to AI sites. "
                     "Recommended for AI accounts: the kill switch, strict mode "

@@ -196,3 +196,13 @@ def test_a_disabled_item_has_no_apps_in_its_sheet():
     facts = routes_state.Facts(site_items=(
         {"target": "direct", "apps": [copy.deepcopy(GONE)], "enabled": False},))
     assert routes_state.apps_on(facts, "direct") == []
+
+
+def test_the_site_field_is_wide_enough_to_read(qapp):  # noqa: F811 - fixture
+    strip = tickets.TicketStrip()
+    strip.resize(800, strip.sizeHint().height())
+    strip.show()
+    strip._open_address()
+    qapp.processEvents()
+    assert strip.address.width() >= 240
+    strip.close()

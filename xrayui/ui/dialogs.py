@@ -44,7 +44,7 @@ from ..core.profiles import Profile, normalize_pcs, valid_pcs, valid_pqv
 from ..core.subscription import DEFAULT_USER_AGENT, Subscription
 from ..i18n import tr
 from .help import help_html, set_help
-from .mac import InsetGroup, Switch
+from .mac import InsetGroup, Switch, form_layout
 from .masque_dialog import MasquePanel
 from .rule_editor import CollapsibleSection
 from .workers import Worker
@@ -77,6 +77,31 @@ def _mark_primary(button: QPushButton) -> None:
     button.setObjectName("Primary")
     button.style().unpolish(button)
     button.style().polish(button)
+
+
+def _choice(items: list[str], current: str) -> QComboBox:
+    """A combo showing `current` even when the list does not know it: an
+    imported server must not change by being opened and saved."""
+    box = QComboBox()
+    box.addItems(items)
+    if current and current not in items:
+        box.addItem(current)
+    if current:
+        box.setCurrentText(current)
+    return box
+
+
+def _endpoint_error(p: Profile) -> str:
+    """Why this server can never be reached, or "". Missing values have their
+    own messages."""
+    if p.protocol not in _PROTOCOLS:
+        return tr("Unknown protocol: {name}", name=p.protocol)
+    if not 1 <= p.port <= 65535:
+        return tr("The port must be a number from 1 to 65535.")
+    if "://" in p.address or any(c.isspace() or c == "/" for c in p.address):
+        return tr("The address is only the server's name or IP, "
+                  "without http:// or spaces.")
+    return ""
 
 
 class ImportDialog(QDialog):
@@ -426,7 +451,7 @@ class ProfileEditDialog(QDialog):
     def _form_tab(self, p: Profile) -> QWidget:
         w = QWidget()
         outer = QVBoxLayout(w)
-        form = QFormLayout()
+        form = form_layout()
         outer.addLayout(form)
         self.f_name = QLineEdit(p.name)
         self.f_protocol = QComboBox()
@@ -440,20 +465,10 @@ class ProfileEditDialog(QDialog):
         self.f_id = QLineEdit(p.id)
         self.f_encryption = QLineEdit(p.encryption)
         self.f_flow = QLineEdit(p.flow)
-        self.f_vmess_security = QComboBox()
-        self.f_vmess_security.addItems(_VMESS_SECURITIES)
-        self.f_vmess_security.setCurrentText(
-            p.vmess_security if p.vmess_security in _VMESS_SECURITIES else "auto")
-        self.f_ss_method = QComboBox()
-        self.f_ss_method.addItems(_SS_METHODS)
-        if p.ss_method in _SS_METHODS:
-            self.f_ss_method.setCurrentText(p.ss_method)
-        self.f_network = QComboBox()
-        self.f_network.addItems(_NETWORKS)
-        self.f_network.setCurrentText(p.network)
-        self.f_security = QComboBox()
-        self.f_security.addItems(_SECURITIES)
-        self.f_security.setCurrentText(p.security)
+        self.f_vmess_security = _choice(_VMESS_SECURITIES, p.vmess_security)
+        self.f_ss_method = _choice(_SS_METHODS, p.ss_method)
+        self.f_network = _choice(_NETWORKS, p.network)
+        self.f_security = _choice(_SECURITIES, p.security)
         self.f_sni = QLineEdit(p.sni)
         self.f_fp = QLineEdit(p.fp)
         self.f_alpn = QLineEdit(p.alpn)
@@ -552,7 +567,7 @@ class ProfileEditDialog(QDialog):
             f.setLayoutDirection(Qt.LeftToRight)
 
         adv_widget = QWidget()
-        adv_form = QFormLayout(adv_widget)
+        adv_form = form_layout(adv_widget)
         adv_form.setContentsMargins(0, 4, 0, 0)
         lab_header_type = self._add_row(adv_form, tr("Header type"), self.f_header_type)
         lab_xhttp_mode = self._add_row(adv_form, "xhttp mode", self.f_xhttp_mode)
@@ -815,7 +830,8 @@ class ProfileEditDialog(QDialog):
             p.encryption = self.f_encryption.text().strip() or "none"
             p.flow = self.f_flow.text().strip()
             p.vmess_security = self.f_vmess_security.currentText()
-            p.ss_method = self.f_ss_method.currentText()
+            if p.protocol == "shadowsocks":
+                p.ss_method = self.f_ss_method.currentText()
             p.network = "tcp" if p.protocol in ("http", "socks") else self.f_network.currentText()
             p.security = "none" if p.protocol == "socks" else self.f_security.currentText()
             p.sni = self.f_sni.text().strip()
@@ -878,6 +894,10 @@ class ProfileEditDialog(QDialog):
             if err:
                 QMessageBox.warning(self, tr("Missing fields"), err)
                 return
+        err = _endpoint_error(self._profile)
+        if err:
+            QMessageBox.warning(self, tr("Invalid server"), err)
+            return
         if self._profile.protocol in ("http", "socks") and not self._profile.address:
             QMessageBox.warning(self, tr("Missing fields"), tr("Address is required."))
             return
@@ -1043,7 +1063,7 @@ class SettingsDialog(QDialog):
 
         content = QWidget()
         layout = QVBoxLayout(content)
-        form = QFormLayout()
+        form = form_layout()
         layout.addLayout(form)
 
         self.ping_target = QLineEdit(str(settings.get("ping_target", "1.1.1.1")))
@@ -1091,7 +1111,7 @@ class SettingsDialog(QDialog):
         self._workers: set = set()
 
         geo_group = QGroupBox(tr("Geo data"))
-        geo_form = QFormLayout(geo_group)
+        geo_form = form_layout(geo_group)
 
         self.geo_source = QComboBox()
         self.geo_source.addItems(list(geo_mod.SOURCES))
@@ -1121,7 +1141,7 @@ class SettingsDialog(QDialog):
         # -- Startup ------------------------------------------------------
         startup_cfg = settings.get("startup") or {}
         startup_group = QGroupBox(tr("Startup"))
-        startup_form = QFormLayout(startup_group)
+        startup_form = form_layout(startup_group)
         self._autostart_ok, autostart_reason = autostart.is_supported()
         self.start_on_login = QCheckBox(tr("Start sushTun when I log in"))
         self.start_on_login.setChecked(bool(startup_cfg.get("start_on_login")))
@@ -1173,7 +1193,7 @@ class SettingsDialog(QDialog):
         adv_layout.setContentsMargins(0, 4, 0, 0)
 
         frag_group = QGroupBox(tr("Anti-filter"))
-        frag_form = QFormLayout(frag_group)
+        frag_form = form_layout(frag_group)
         self.frag_enabled = QCheckBox(tr("Enabled"))
         self.frag_enabled.setChecked(bool(frag_cfg.get("enabled")))
         frag_form.addRow(self.frag_enabled)
@@ -1193,7 +1213,7 @@ class SettingsDialog(QDialog):
         adv_layout.addWidget(frag_group)
 
         mux_group = QGroupBox(tr("Multiplexing"))
-        mux_form = QFormLayout(mux_group)
+        mux_form = form_layout(mux_group)
         self.mux_enabled = QCheckBox(tr("Enabled"))
         self.mux_enabled.setChecked(bool(mux_cfg.get("enabled")))
         mux_form.addRow(self.mux_enabled)
@@ -1214,7 +1234,7 @@ class SettingsDialog(QDialog):
         adv_layout.addWidget(mux_group)
 
         sniff_group = QGroupBox(tr("Sniffing"))
-        sniff_form = QFormLayout(sniff_group)
+        sniff_form = form_layout(sniff_group)
         self.sniff_enabled = QCheckBox(tr("Enabled"))
         self.sniff_enabled.setChecked(bool(sniff_cfg.get("enabled", True)))
         sniff_form.addRow(self.sniff_enabled)
@@ -1224,7 +1244,7 @@ class SettingsDialog(QDialog):
         adv_layout.addWidget(sniff_group)
 
         proxy_group = QGroupBox(tr("Local proxy"))
-        proxy_form = QFormLayout(proxy_group)
+        proxy_form = form_layout(proxy_group)
         self.socks_port = QSpinBox()
         self.socks_port.setRange(1024, 65535)
         self.socks_port.setValue(coreopts.valid_socks_port(core_cfg.get("socks_port")))
@@ -1250,7 +1270,7 @@ class SettingsDialog(QDialog):
         adv_layout.addWidget(proxy_group)
 
         fp_group = QGroupBox(tr("Default TLS fingerprint"))
-        fp_form = QFormLayout(fp_group)
+        fp_form = form_layout(fp_group)
         self.default_fp = QComboBox()
         self.default_fp.addItem(tr("(off)"), "")
         for name in coreopts.DEFAULT_FP_CHOICES:
