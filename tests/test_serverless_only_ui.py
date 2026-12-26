@@ -196,7 +196,7 @@ def test_exit_detected_stores_nothing_for_the_mode(win, monkeypatch):
 def test_picking_a_server_in_only_mode_reconnects_to_it(win, monkeypatch):
     prompts: list[str] = []
     monkeypatch.setattr(win.status_card, "show_reconnect", prompts.append)
-    picked = Profile(name="picked", address="example.com")
+    picked = Profile(name="picked", address="example.com", id="password")
     win.store.save(picked)
     only_state(win, monkeypatch, connected=True)
     order: list = []
