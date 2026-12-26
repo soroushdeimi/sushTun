@@ -895,6 +895,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._scrolled(self._routing_page))  # 2
         self._stack.addWidget(self._scrolled(self._dns_page))      # 3
         self._stack.addWidget(activity)                            # 4
+        self.network_page.layout().setContentsMargins(16, 12, 16, 12)
         self._stack.addWidget(self._scrolled(self.network_page))   # 5
 
         self._stack.addWidget(self.chains_page)
