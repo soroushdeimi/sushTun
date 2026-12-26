@@ -39,6 +39,13 @@ class Application(QApplication):
         return super().event(event)
 
 
+def set_widget_style(app) -> None:
+    """Fusion on Windows, as on Linux, where the theme was drawn: the native
+    "windows11" style paints its own selection over the style sheet."""
+    if sys.platform == "win32":
+        app.setStyle("Fusion")
+
+
 def load_bundled_fonts() -> list[str]:
     """Register the bundled Persian faces; returns the families Qt now has."""
     from PySide6.QtGui import QFontDatabase
@@ -89,6 +96,7 @@ def run(argv: list[str], elevated: bool = True, autostart: bool = False) -> int:
         # Parented to the app, which keeps it alive for the whole session.
         SessionClipboard(app)
         clipboard_bridge.ClipboardKeys(app)
+    set_widget_style(app)
     load_bundled_fonts()
     app.setApplicationName("sushTun")
     # GNOME on Wayland pairs a window with its launcher (and so its dock and
