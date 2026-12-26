@@ -398,3 +398,21 @@ def test_windows_is_active():
         # Remove it.
         _ai_lock_windows.remove()
         assert _ai_lock_windows.is_active() is False
+
+
+def test_windows_rule_queries_run_side_by_side(monkeypatch):
+    # A connect with the lock off asks about every possible rule. One netsh
+    # takes about 0.1 s, so one after another added seconds to each connect.
+    import threading
+
+    both = threading.Barrier(2, timeout=5)
+
+    def netsh(argv, **kwargs):
+        both.wait()  # only returns when a second query runs at the same time
+        return Mock(returncode=1, stdout="", stderr="")
+
+    monkeypatch.setattr(_ai_lock_windows.proc, "run", netsh)
+    monkeypatch.setattr(_ai_lock_windows, "supported", lambda: True)
+
+    assert _ai_lock_windows.is_active() is False
+    assert _ai_lock_windows.remove() == []
