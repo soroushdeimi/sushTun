@@ -168,3 +168,13 @@ def test_a_chain_saved_without_a_name_still_has_one():
     editor = ChainEditor([], {})
     editor.name.setText("   ")
     assert editor.result_chain().name == "Chain"
+
+
+def test_a_row_names_its_own_hop_number():
+    # Each row was checked as a chain of its own, so every error said "Hop 1".
+    QApplication.instance() or QApplication([])
+    items = profiles()
+    items[1].protocol = "wireguard"
+    editor = ChainEditor(items, {}, chains.Chain(hops=[items[0].uid, items[1].uid]))
+    assert "Hop 2 (" in editor.path.item(1).text()
+    assert "Hop 1 (" not in editor.path.item(1).text()
