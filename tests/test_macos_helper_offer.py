@@ -54,6 +54,8 @@ def win(qapp, tmp_path, monkeypatch, flush_widgets):
 def _as_macos(monkeypatch, offer=True):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(macos_helper, "should_offer", lambda: offer)
+    # Not the helper that may really be installed on this Mac.
+    monkeypatch.setattr(macos_helper, "installed", lambda: False)
 
 
 def _button(box, text):
