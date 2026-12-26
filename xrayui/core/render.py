@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import unicodedata
 from pathlib import Path
 
 from .. import paths
@@ -88,6 +89,26 @@ def _apply_routing(cfg: dict, rules: list[dict], domain_strategy: str | None,
         existing[before + len(blocks):] = existing[before + len(blocks):] + others
     strategy = domain_strategy if domain_strategy in routing_mod.DOMAIN_STRATEGIES else None
     routing["domainStrategy"] = strategy or "IPIfNonMatch"
+
+
+def _punycode(rule: str) -> str:
+    prefix, sep, name = rule.partition(":")
+    if rule.isascii() or prefix not in ("domain", "full"):
+        return rule
+    labels = unicodedata.normalize("NFKC", name).split(".")
+    return prefix + sep + ".".join(
+        x if x.isascii() else "xn--" + x.encode("punycode").decode() for x in labels)
+
+
+def _ascii_domains(cfg: dict) -> None:
+    """Browsers ask for an international name as xn--..., and Xray compares
+    what was asked with the rule as written."""
+    for rule in cfg.get("routing", {}).get("rules", []):
+        if "domain" in rule:
+            rule["domain"] = [_punycode(d) for d in rule["domain"]]
+    for server in cfg.get("dns", {}).get("servers", []):
+        if isinstance(server, dict) and "domains" in server:
+            server["domains"] = [_punycode(d) for d in server["domains"]]
 
 
 def _drop_tun_inbound(cfg: dict) -> None:
@@ -337,6 +358,7 @@ def build_text(
     if tun_mtu:
         _apply_mtu(cfg, tun_mtu)
     _apply_iface_alias(cfg, iface_alias)
+    _ascii_domains(cfg)
     return json.dumps(cfg, indent=2, ensure_ascii=False)
 
 
