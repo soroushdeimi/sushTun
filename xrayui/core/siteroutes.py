@@ -25,6 +25,7 @@ Optional keys, all ignored by an item that has none:
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import sys
 from dataclasses import dataclass, field
@@ -89,7 +90,9 @@ def _normalise(entry) -> str | None:
         # A pasted link keeps its host: the user, the port, the path and the
         # query are all dropped.
         netloc = text.split("://", 1)[1].split("/", 1)[0]
-        text = netloc.rsplit("@", 1)[-1].rsplit(":", 1)[0]
+        host = netloc.rsplit("@", 1)[-1]
+        # An IPv6 host is bracketed, and its own colons are not a port.
+        text = host[1:].partition("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0]
         if not text.strip():
             return None
     # "example.com:443" would be saved as a name no request ever has.
@@ -105,6 +108,22 @@ def normalise_domains(entries) -> list[str]:
         if normed and normed not in out:
             out.append(normed)
     return out
+
+
+def _address(matcher: str) -> str | None:
+    """The IP or CIDR a domain matcher holds, or None for a real name."""
+    kind, _, value = matcher.partition(":")
+    if kind not in ("domain", "full"):
+        return None
+    # Xray reads no zone and no netmask, though ipaddress takes both.
+    address, slash, prefix = value.partition("/")
+    if "%" in address or (slash and not prefix.isdigit()):
+        return None
+    try:
+        ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        return None
+    return value
 
 
 # -- apps ----------------------------------------------------------------------
@@ -473,9 +492,13 @@ def apply(cfg: dict, routes: list[SiteRoute], core_cfg: dict | None,
                     cfg.setdefault("outbounds", []).append(
                         exits_mod.exit_outbound(route.profile, tag, core_cfg))
                     built.add(tag)
-        if route.domains:
-            typed.append({"type": "field", "domain": list(route.domains),
-                          **_leave_by(tag)})
+        # A domain rule never matches a connection made to an address. The two
+        # need separate rules: Xray requires every field of one rule to match.
+        names = [d for d in route.domains if _address(d) is None]
+        addresses = [a for d in route.domains if (a := _address(d)) is not None]
+        for kind, values in (("domain", names), ("ip", addresses)):
+            if values:
+                typed.append({"type": "field", kind: values, **_leave_by(tag)})
         if route.apps:
             matchers = dict.fromkeys(m for app in route.apps for m in app["matchers"])
             app_rules.append({"type": "field", **PROCESS_SOURCE, "process": list(matchers),
