@@ -54,11 +54,14 @@ def child_env(extra: dict | None = None) -> dict[str, str]:
     return env
 
 
-def run(args, *, env=None, timeout=None, check=False, stdin=None) -> subprocess.CompletedProcess:
+def run(args, *, env=None, timeout=None, check=False, stdin=None,
+        encoding=None) -> subprocess.CompletedProcess:
     return subprocess.run(
         args,
         capture_output=True,
         text=True,
+        encoding=encoding,
+        errors="replace" if encoding else None,
         env=child_env(env),
         timeout=timeout,
         check=check,
@@ -69,8 +72,11 @@ def run(args, *, env=None, timeout=None, check=False, stdin=None) -> subprocess.
 
 
 def powershell(script: str, *, env=None, timeout=None) -> subprocess.CompletedProcess:
+    # Windows PowerShell writes to a pipe in the OEM code page, which has no
+    # Persian at all and is not the one Python reads with.
+    script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script
     args = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
-    return run(args, env=env, timeout=timeout)
+    return run(args, env=env, timeout=timeout, encoding="utf-8")
 
 
 def ps_lines(script: str, *, env=None, timeout=None) -> list[str]:
