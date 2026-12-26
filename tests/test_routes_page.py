@@ -2018,3 +2018,9 @@ def test_a_tunnel_file_that_cannot_be_used_says_why_and_is_not_saved(qapp, tmp_p
     dlg._accept()
     assert said == [parsed.error] and dlg.result_record is None
     dlg.deleteLater()
+
+
+def test_an_empty_tunnel_dialog_says_that_no_file_is_chosen(qapp):
+    # Path() is truthy, so the label read "." until a file was picked.
+    dlg = lane_dialog.LaneDialog()
+    assert dlg.file_label.text() == "No file chosen yet."

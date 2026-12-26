@@ -343,7 +343,7 @@ class LaneDialog(QDialog):
     def _file_text(self) -> str:
         if self._record is not None:
             return tr("Editing {name}", name=self._record.name or self._record.uid)
-        if not self._parsed.path:
+        if self._parsed.path == Path():  # an empty Path is truthy
             return tr("No file chosen yet.")
         return ltr(str(self._parsed.path))
 
