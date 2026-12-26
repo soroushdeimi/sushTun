@@ -17,9 +17,10 @@
 ### Notes
 - Every page and nearly every setting of the Mac version was gone through in a separate window with made-up servers, in English and Persian.
 - The password-free start was used on a real Mac: it opened without a password and connected.
-- On a real Windows PC the window was gone through the same way. The real tunnel and Setup were not tested there, and Linux had automated tests only.
+- On a real Windows PC the window was gone through the same way. The real tunnel and Setup were not tested there.
+- On a Linux virtual machine the real tunnel was run: sites and apps on their lines, the Automatic line, 8 reconnects and a killed Xray with the kill switch on, and the AI lock. Every page was opened by mouse; the packages were not installed by hand.
 - The reconnect fix was checked in the installed app on a Mac: with Serverless on for a server that cannot do it, the connection stayed up.
-- The keyboard problem was reproduced on a Mac in a small test window that runs the way sushTun does, and the cure worked there. Keyboards that are input methods, such as Chinese or Japanese, are not covered.
+- Typing in two languages was checked in the installed app on a Mac. Keyboards that are input methods, such as Chinese or Japanese, are not covered.
 
 <!-- fa -->
 
@@ -38,9 +39,10 @@
 ### نکته‌ها
 - همه‌ی صفحه‌ها و تقریباً همه‌ی تنظیمات نسخه‌ی مک توی یه پنجره‌ی جدا با سرورهای ساختگی، فارسی و انگلیسی، بررسی شدن.
 - شروع بدون رمز روی یه مک واقعی استفاده شد: بدون رمز باز شد و وصل شد.
-- روی یه ویندوز واقعی هم پنجره‌ی برنامه همین‌طوری بررسی شد. تونل واقعی و نصب‌کننده اون‌جا تست نشدن و لینوکس فقط تست خودکار داشته.
+- روی یه ویندوز واقعی هم پنجره‌ی برنامه همین‌طوری بررسی شد. تونل واقعی و نصب‌کننده اون‌جا تست نشدن.
+- روی یه ماشین مجازی لینوکس تونل واقعی اجرا شد: سایت‌ها و برنامه‌ها روی خط خودشون، خط خودکار، ۸ بار اتصال دوباره و کشته شدن Xray با kill switch روشن، و قفل AI. همه‌ی صفحه‌ها با موس باز شدن؛ بسته‌های نصب دستی نصب نشدن.
 - اصلاح اتصال دوباره توی برنامه‌ی نصب‌شده روی مک چک شد: سرورلس برای سروری روشن بود که باهاش کار نمی‌کنه و اتصال وصل موند.
-- مشکل کیبورد روی مک، توی یه پنجره‌ی آزمایشی که مثل sushTun اجرا می‌شه تکرار شد و راه‌حل همون‌جا جواب داد. زبان‌هایی مثل چینی و ژاپنی که روش ورودی جدا دارن رو شامل نمی‌شه.
+- نوشتن به دو زبان توی برنامه‌ی نصب‌شده روی مک چک شد. زبان‌هایی مثل چینی و ژاپنی که روش ورودی جدا دارن رو شامل نمی‌شه.
 
 ## v0.18.5
 
