@@ -235,3 +235,13 @@ def test_bypass_checkbox_value_survives_the_settings_file(qapp, monkeypatch, tmp
     cfg["dns"] = saved
     app_settings.save(cfg)
     assert app_settings.load()["dns"]["bypass_use_system_dns"] is True
+
+
+def test_an_entry_that_is_only_wrong_can_still_be_applied_to_hear_why(qapp):
+    # It is dropped from what would be saved, so nothing looked changed: Apply
+    # stayed off, no reason showed, and leaving threw the text away.
+    page = DnsPage({}, {})
+    page.servers.setPlainText("8.8.8.8:abc")
+    assert page.is_dirty()
+    page.apply()
+    assert "8.8.8.8:abc" in page.status_label.text()

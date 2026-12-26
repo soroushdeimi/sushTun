@@ -334,7 +334,10 @@ class DnsPage(QWidget):
     def _maybe_notify_dirty(self) -> None:
         if self._loading:
             return
-        dirty = self._collect() != self._loaded
+        # _collect() drops what is invalid; Apply must still be there to say why.
+        dirty = (self._collect() != self._loaded
+                 or bool(dns_mod.invalid_server_reasons(self._lines(self.servers)))
+                 or bool(dns_mod.validate_domestic_reasons(self._domestic_entries())))
         if dirty != self._dirty:
             self._set_dirty(dirty)
 
