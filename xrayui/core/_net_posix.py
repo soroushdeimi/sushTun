@@ -879,7 +879,9 @@ def ipv6_blocked() -> bool:
         # `route -n get <addr>` reports the route that would carry <addr>; a
         # blackhole match shows the BLACKHOLE flag. One probe per half.
         for probe in ("1::", "8001::"):
-            out = proc.run(["route", "-n", "get", probe]).stdout
+            # Without -inet6 the address is taken for a name and looked up in
+            # DNS: 5 s, and never an answer.
+            out = proc.run(["route", "-n", "get", "-inet6", probe]).stdout
             if "BLACKHOLE" not in out:
                 return False
         return True

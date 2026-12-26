@@ -6,6 +6,7 @@
 - **Reconnect could leave you disconnected.** With Serverless or WARP switched on for a server that cannot do it, "Reconnect now" first ended the working connection and only then said why it could not connect. It now checks first and keeps you connected.
 - **Mac: the password-free start.** The app it opened could not find the system's network commands, so it could not connect, and it did not know whose clipboard, browser and files to use. After an app update it went back to asking for the password without a word; now it offers to update the helper.
 - **Mac: the keyboard language could not be switched inside sushTun.** The app runs with administrator rights, and macOS offered it the administrator's languages, not yours. It now uses yours. A language you add while sushTun is open appears after you open it again.
+- **Mac: opening Settings could freeze the window for about 5 seconds**, and Security said IPv6 was not covered while the kill switch did cover it. The same mistaken DNS question as in 0.18.4, in another place.
 - **Editing a server could break it.** Opening and saving a server with a cipher or transport the list does not know silently changed it.
 - **Mac:** a window hidden with Cmd+H did not come back from the Dock, and long fields such as an address, a UUID or a key were cut off.
 - **Windows:** every Connect was about 3 seconds slower since 0.18.2, even with the AI lock off. Opening sushTun a second time could show nothing. Persian names of network cards, programs and folders came out as question marks. Win+arrows and dragging to a screen edge did not snap the window, and the selected server was drawn in broken pieces.
@@ -26,6 +27,7 @@
 - **اتصال دوباره ممکن بود قطعت کنه.** اگه سرورلس یا WARP رو برای سروری روشن می‌کردی که باهاش کار نمی‌کنه، دکمه‌ی اتصال دوباره اول اتصال سالمت رو می‌بست و بعد می‌گفت چرا نمی‌تونه وصل بشه. حالا اول چک می‌کنه و وصل می‌مونی.
 - **مک: شروع بدون رمز.** برنامه‌ای که این‌طوری باز می‌شد دستورهای شبکه‌ی سیستم رو پیدا نمی‌کرد و نمی‌تونست وصل بشه. نمی‌دونست با کلیپ‌بورد، مرورگر و فایل‌های کدوم کاربر کار کنه. بعد از به‌روزرسانی هم بی‌صدا دوباره رمز می‌خواست؛ حالا پیشنهاد می‌ده که به‌روز بشه.
 - **مک: زبان کیبورد توی خود برنامه عوض نمی‌شد.** برنامه با دسترسی مدیر سیستم اجرا می‌شه و مک زبان‌های اون رو بهش می‌داد، نه زبان‌های تو رو. حالا زبان‌های خودت رو داره. اگه وقتی برنامه بازه زبان جدیدی اضافه کنی، بعد از دوباره باز کردنش دیده می‌شه.
+- **مک: باز کردن تنظیمات ممکن بود پنجره رو حدود ۵ ثانیه یخ بزنه**، و بخش امنیت می‌گفت IPv6 پوشش داده نشده، در حالی که kill switch پوششش داده بود. همون پرسش اشتباه DNS که توی 0.18.4 بود، یه جای دیگه.
 - **ویرایش سرور ممکن بود خرابش کنه.** اگه رمزنگاری یا نوع انتقال سرور توی لیست نبود، باز کردن و ذخیره کردنش بی‌صدا عوضش می‌کرد.
 - **مک:** پنجره‌ای که با Cmd+H مخفی می‌شد از Dock برنمی‌گشت، و فیلدهای بلند مثل آدرس، UUID و کلید نصفه دیده می‌شدن.
 - **ویندوز:** از 0.18.2 هر اتصال حدود ۳ ثانیه کندتر شده بود، حتی با قفل AI خاموش. باز کردن دوباره‌ی برنامه ممکن بود هیچی نشون نده. اسم‌های فارسی کارت شبکه، برنامه‌ها و پوشه‌ها علامت سؤال می‌شدن. پنجره با Win+فلش و کشیدن به لبه‌ی صفحه نمی‌چسبید و سرور انتخاب‌شده تیکه‌تیکه دیده می‌شد.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 import types
 
 import pytest
@@ -388,14 +389,26 @@ def test_mac_ipv6_blocked_reads_the_route_table(monkeypatch):
     # `route -n get <addr>` reports the route that would carry <addr>; a
     # blackhole match shows the BLACKHOLE flag. One probe per half.
     _mac(monkeypatch, {
-        ("route", "-n", "get", "1::"): (0, "interface: utun5\n  ... BLACKHOLE\n"),
-        ("route", "-n", "get", "8001::"): (0, "interface: utun5\n  ... BLACKHOLE\n")})
+        ("route", "-n", "get", "-inet6", "1::"): (0, "interface: utun5\n  ... BLACKHOLE\n"),
+        ("route", "-n", "get", "-inet6", "8001::"): (0, "interface: utun5\n  ... BLACKHOLE\n")})
     assert posix.ipv6_blocked() is True
     # One half not blackholed -> not covered.
     _mac(monkeypatch, {
-        ("route", "-n", "get", "1::"): (0, "interface: utun5\n  ... BLACKHOLE\n"),
-        ("route", "-n", "get", "8001::"): (0, "interface: en0\n  ... UGSC\n")})
+        ("route", "-n", "get", "-inet6", "1::"): (0, "interface: utun5\n  ... BLACKHOLE\n"),
+        ("route", "-n", "get", "-inet6", "8001::"): (0, "interface: en0\n  ... UGSC\n")})
     assert posix.ipv6_blocked() is False
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the real route command of macOS")
+def test_mac_the_real_route_command_takes_the_probe_for_an_address():
+    # "1::" without -inet6 is a name to it: 5 s of DNS, then "bad address".
+    asked = []
+    real = posix.proc.run
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(posix, "IS_MAC", True)
+        patch.setattr(posix.proc, "run", lambda cmd, **kw: asked.append(real(cmd, **kw)) or asked[-1])
+        posix.ipv6_blocked()
+    assert asked and not [r for r in asked if "bad address" in r.stdout + r.stderr]
 
 
 def test_mac_v6_failure_is_quiet_and_keeps_v4(monkeypatch, caplog):
