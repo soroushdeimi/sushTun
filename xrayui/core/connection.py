@@ -28,6 +28,7 @@ from . import (
     hotspot,
     hotspot_guard,
     network,
+    outbounds,
     places,
     render,
     routing,
@@ -252,6 +253,20 @@ def _entry_of(profile: Profile | chains.ResolvedChain) -> Profile | None:
     return getattr(profile, "entry", None)
 
 
+def _warp_refusal(entry: Profile, plan, cfgs: dict) -> str | None:
+    """Why WARP, when it is on, cannot run with these servers and settings:
+    the same question the renderer asks, but before anything is torn down."""
+    if not (cfgs.get("warp") or {}).get("enabled"):
+        return None
+    if serverless.is_only(entry):
+        return warp.problem({}, serverless_only=True)
+    hops = plan.profiles if plan is not None else [entry]
+    cfg = {"outbounds": [outbounds.build(hop, "proxy") for hop in hops]}
+    if plan is None:
+        coreopts.apply_mux(cfg, cfgs.get("core") or {}, entry)
+    return warp.problem(cfg)
+
+
 def _machine_server_ips(cfgs: dict, server_profile: Profile | None) -> list[str]:
     """The addresses that stay on the physical uplink: the main server and
     every exit server, resolved, so the plan keeps them out of a lane."""
@@ -409,13 +424,13 @@ class Connection:
         kill switch or the firewall is in force, the protection is therefore
         held across the whole rebuild instead.
         """
+        # Checked before anything is torn down: an invalid profile must leave
+        # the live connection untouched.
+        entry, plan = self._check(profile)
         if not self._killswitch_active and not firewall.is_active():
             self.disconnect()
             self.connect(profile)
             return
-        # Checked before anything is torn down: an invalid profile must leave
-        # the live connection untouched.
-        entry, plan = self._check(profile)
         # An IPv6 server is refused before anything is torn down, so the live
         # connection survives the refusal; a guard already held stays held.
         if not serverless.is_only(entry) and _is_ipv6(entry.address):
@@ -471,6 +486,9 @@ class Connection:
             raise ConnectError("MASQUE profile has invalid TLS or credential settings")
         if entry.protocol == "wireguard" and not entry.pbk:
             raise ConnectError("WireGuard profile is missing the peer public key")
+        message = _warp_refusal(entry, plan, app_settings.load())
+        if message:
+            raise ConnectError(message)
         return entry, plan
 
     def remember_addresses(self, profiles) -> None:

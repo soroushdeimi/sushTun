@@ -213,6 +213,37 @@ def test_an_invalid_profile_leaves_the_live_connection_untouched(rig):
     assert rig.conn.guard_held is False
 
 
+def _refused_by_serverless(rig):
+    rig.cfg["serverless"]["enabled"] = True  # the server has no TLS
+    return "Serverless needs"
+
+
+def _refused_by_warp_and_mux(rig):
+    rig.cfg["warp"] = {"enabled": True}
+    rig.cfg["core"]["mux"]["enabled"] = True
+    return "Multiplexing"
+
+
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.parametrize("refuse", [_refused_by_serverless, _refused_by_warp_and_mux])
+def test_a_switch_the_server_cannot_do_leaves_the_connection_up(rig, refuse, protected):
+    # Seen live: Serverless on, Reconnect now, and the working tunnel was gone
+    # before the app found that the server cannot do it.
+    if protected:
+        _killswitch(rig)
+    server = rig.profile()
+    server.protocol, server.network, server.security = "vless", "tcp", "none"
+    if refuse is _refused_by_warp_and_mux:
+        server.security, server.sni = "tls", "old.example"
+    rig.conn.connect(server)
+    del rig.calls[:]
+    message = refuse(rig)
+    with pytest.raises(connection.ConnectError, match=message):
+        rig.conn.reconnect(server)
+    assert rig.calls == []
+    assert rig.conn.state.is_connected()
+
+
 def test_a_plain_reconnect_with_nothing_up_is_disconnect_then_connect(rig):
     rig = _rig(rig)
     _killswitch(rig)
