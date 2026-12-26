@@ -92,6 +92,8 @@ def _normalise(entry) -> str | None:
         text = netloc.rsplit("@", 1)[-1].rsplit(":", 1)[0]
         if not text.strip():
             return None
+    # "example.com:443" would be saved as a name no request ever has.
+    text = re.sub(r"^((?:domain:|full:)?[^:/]+):\d+$", r"\1", text)
     return _sanitize_simple_domain(text)
 
 
