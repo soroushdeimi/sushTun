@@ -116,6 +116,10 @@ def test_fa_metric_value_and_unit_share_one_line():
     # lines. The fa tile unit stays short so value+unit fit on one line,
     # even with long values at a narrow card width.
     app = QApplication.instance() or QApplication([])
+    # Measured without a style sheet: one left on by another test stretches
+    # the unit to the height of the bigger number beside it.
+    sheet = app.styleSheet()
+    app.setStyleSheet('')
     i18n.set_language('fa')
     try:
         assert len(i18n.tr('Mbit/s')) <= 8, i18n.tr('Mbit/s')
@@ -139,6 +143,7 @@ def test_fa_metric_value_and_unit_share_one_line():
         card.close()
         card.deleteLater()
     finally:
+        app.setStyleSheet(sheet)
         i18n.set_language('en')
     app.processEvents()
 
